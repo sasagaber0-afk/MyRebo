@@ -1,7 +1,36 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  screen: {
+    getPrimaryDisplay: () => ({
+      id: 1,
+      label: 'Primary',
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+      size: { width: 1920, height: 1080 },
+      scaleFactor: 1,
+      internal: true,
+    }),
+    getAllDisplays: () => [],
+    on: () => undefined,
+    removeListener: () => undefined,
+  },
+}));
+
+import {
+  boundsDiffer,
+  computeAudienceBounds,
+  computeStudioWindowBounds,
+  DisplayManager,
+  type ElectronDisplayLike,
+  type PositionableWindow,
+  type ScreenLike,
+  shouldRecreateAudienceWindow,
+  type WindowBounds,
+} from '../src/main/displayManager';
 import {
   isTempFileActive,
   SafeFileWriteError,
@@ -432,5 +461,320 @@ describe('T1 Platform Safety: safeWriteFileAtomic, launchArgs & StorageAndRecove
         { existsSync: (p) => existing.has(p) }
       )
     ).toBeNull();
+  });
+});
+
+function createMockScreen(initialDisplays: ElectronDisplayLike[]) {
+  let displays = [...initialDisplays];
+  const handlers: Record<string, Set<(...args: unknown[]) => void>> = {
+    'display-added': new Set(),
+    'display-removed': new Set(),
+    'display-metrics-changed': new Set(),
+  };
+
+  const screenAdapter: ScreenLike = {
+    getPrimaryDisplay: () => displays[0],
+    getAllDisplays: () => displays,
+    on: ((event: string, listener: (...args: unknown[]) => void) => {
+      handlers[event]?.add(listener);
+    }) as ScreenLike['on'],
+    removeListener: ((event: string, listener: (...args: unknown[]) => void) => {
+      handlers[event]?.delete(listener);
+    }) as ScreenLike['removeListener'],
+  };
+
+  return {
+    screenAdapter,
+    setDisplays(next: ElectronDisplayLike[]) {
+      displays = [...next];
+    },
+    emit(event: 'display-added' | 'display-removed' | 'display-metrics-changed', ...args: unknown[]) {
+      for (const fn of [...(handlers[event] ?? [])]) {
+        fn({}, ...args);
+      }
+    },
+    listenerCount(event: 'display-added' | 'display-removed' | 'display-metrics-changed') {
+      return handlers[event]?.size ?? 0;
+    },
+  };
+}
+
+function makeFakeWindow(opts?: {
+  initialFullScreen?: boolean;
+  simulateWinDpiDriftOnFirstSet?: boolean;
+}) {
+  let fullScreen = opts?.initialFullScreen ?? false;
+  let currentBounds: WindowBounds = { x: 0, y: 0, width: 800, height: 600 };
+  let setBoundsCount = 0;
+  const callLog: string[] = [];
+
+  const win: PositionableWindow = {
+    isFullScreen: () => fullScreen,
+    setFullScreen: (flag: boolean) => {
+      fullScreen = flag;
+      callLog.push(`setFullScreen(${String(flag)})`);
+    },
+    setBounds: (b: WindowBounds) => {
+      setBoundsCount += 1;
+      callLog.push(`setBounds(${b.x},${b.y},${b.width}x${b.height})`);
+      if (opts?.simulateWinDpiDriftOnFirstSet && setBoundsCount === 1) {
+        // Simulate Windows WM_DPICHANGED rescaling on the first cross-monitor setBounds call
+        currentBounds = {
+          x: b.x + 140,
+          y: b.y,
+          width: Math.round(b.width * 1.5),
+          height: Math.round(b.height * 1.5),
+        };
+      } else {
+        currentBounds = { ...b };
+      }
+    },
+    getBounds: () => ({ ...currentBounds }),
+  };
+
+  return {
+    win,
+    getCallLog: () => callLog,
+    getSetBoundsCount: () => setBoundsCount,
+  };
+}
+
+describe('T3 Display Geometry, Mixed-DPI Positioning & Audience Lifecycle', () => {
+  it('computeAudienceBounds handles standard, negative secondary coordinates, and small high-DPI workAreas', () => {
+    const standardPrimary = {
+      id: 1,
+      label: 'Primary',
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+      size: { width: 1920, height: 1080 },
+      scaleFactor: 1,
+      isPrimary: true,
+      internal: true,
+    };
+    expect(computeAudienceBounds(standardPrimary, true)).toEqual({
+      x: 320,
+      y: 160,
+      width: 1280,
+      height: 720,
+    });
+    expect(computeAudienceBounds(standardPrimary, false)).toEqual({
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+    });
+
+    // Windows extended monitor positioned to the left and slightly above primary (negative DIP origin)
+    const negativeSecondary = {
+      id: 2,
+      label: 'Projector Left',
+      bounds: { x: -1920, y: -200, width: 1920, height: 1080 },
+      workArea: { x: -1920, y: -200, width: 1920, height: 1040 },
+      size: { width: 1920, height: 1080 },
+      scaleFactor: 1.5,
+      isPrimary: false,
+      internal: false,
+    };
+    expect(computeAudienceBounds(negativeSecondary, true)).toEqual({
+      x: -1600,
+      y: -40,
+      width: 1280,
+      height: 720,
+    });
+    expect(computeAudienceBounds(negativeSecondary, false)).toEqual({
+      x: -1920,
+      y: -200,
+      width: 1920,
+      height: 1080,
+    });
+
+    // Small Windows high-DPI laptop workArea (e.g. 1280x720 at 150% DPI -> ~853x440 DIPs)
+    const smallHighDpi = {
+      id: 3,
+      label: 'Compact Laptop',
+      bounds: { x: 0, y: 0, width: 853, height: 480 },
+      workArea: { x: 0, y: 0, width: 853, height: 380 },
+      size: { width: 853, height: 480 },
+      scaleFactor: 1.5,
+      isPrimary: true,
+      internal: true,
+    };
+    const clamped = computeAudienceBounds(smallHighDpi, true);
+    expect(clamped.width).toBeLessThanOrEqual(smallHighDpi.workArea.width);
+    expect(clamped.height).toBeLessThanOrEqual(smallHighDpi.workArea.height);
+    expect(clamped.x).toBeGreaterThanOrEqual(smallHighDpi.workArea.x);
+    expect(clamped.y).toBeGreaterThanOrEqual(smallHighDpi.workArea.y);
+  });
+
+  it('computeStudioWindowBounds preserves macOS defaults and clamps safely on high-DPI small Windows screens', () => {
+    const macDefault = computeStudioWindowBounds({ x: 0, y: 25, width: 1440, height: 875 });
+    expect(macDefault.minWidth).toBe(1024);
+    expect(macDefault.minHeight).toBe(680);
+    expect(macDefault.width).toBeLessThanOrEqual(1440);
+    expect(macDefault.height).toBeLessThanOrEqual(875);
+
+    // 1920x1080 Windows display at 175% scaling (~1097x577 usable workArea)
+    const win175 = computeStudioWindowBounds({ x: 0, y: 0, width: 1097, height: 577 });
+    expect(win175.minHeight).toBeLessThanOrEqual(577);
+    expect(win175.height).toBeLessThanOrEqual(577);
+    expect(win175.y + win175.height).toBeLessThanOrEqual(577);
+    expect(win175.x + win175.width).toBeLessThanOrEqual(1097);
+  });
+
+  it('shouldRecreateAudienceWindow recreates only on missing, destroyed, or Windowed<->Fullscreen changes', () => {
+    expect(shouldRecreateAudienceWindow(undefined, { windowed: true })).toBe(true);
+    expect(shouldRecreateAudienceWindow({ windowed: true, isDestroyed: true }, { windowed: true })).toBe(true);
+    expect(shouldRecreateAudienceWindow({ windowed: true, isDestroyed: false }, { windowed: false })).toBe(true);
+    expect(shouldRecreateAudienceWindow({ windowed: false, isDestroyed: false }, { windowed: true })).toBe(true);
+    expect(shouldRecreateAudienceWindow({ windowed: true, isDestroyed: false }, { windowed: true })).toBe(false);
+    expect(shouldRecreateAudienceWindow({ windowed: false, isDestroyed: false }, { windowed: false })).toBe(false);
+  });
+
+  it('boundsDiffer compares rectangles accurately within tolerance', () => {
+    const a = { x: 100, y: 200, width: 1280, height: 720 };
+    expect(boundsDiffer(a, { x: 101, y: 199, width: 1280, height: 721 }, 2)).toBe(false);
+    expect(boundsDiffer(a, { x: 105, y: 200, width: 1280, height: 720 }, 2)).toBe(true);
+  });
+
+  it('positionAudienceWindow settles Windows mixed-DPI WM_DPICHANGED drift and preserves macOS single-apply behavior', () => {
+    const mock = createMockScreen([
+      {
+        id: 1,
+        label: 'Primary 100%',
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+        size: { width: 1920, height: 1080 },
+        scaleFactor: 1,
+        internal: true,
+      },
+      {
+        id: 2,
+        label: '4K Projector 200%',
+        bounds: { x: 1920, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 1920, y: 0, width: 1920, height: 1040 },
+        size: { width: 1920, height: 1080 },
+        scaleFactor: 2,
+        internal: false,
+      },
+    ]);
+    const dm = new DisplayManager({}, mock.screenAdapter);
+    const target = dm.resolveAudienceDisplay()!;
+    expect(target.id).toBe(2);
+
+    // Windows mixed-DPI drift causes second setBounds call to settle exact target rectangle before fullscreen
+    const winFake = makeFakeWindow({ simulateWinDpiDriftOnFirstSet: true });
+    dm.positionAudienceWindow(winFake.win, false, target, 'win32');
+    expect(winFake.getSetBoundsCount()).toBe(2);
+    expect(winFake.win.getBounds()).toEqual({ x: 1920, y: 0, width: 1920, height: 1080 });
+    expect(winFake.getCallLog()).toEqual([
+      'setBounds(1920,0,1920x1080)',
+      'setBounds(1920,0,1920x1080)',
+      'setFullScreen(true)',
+    ]);
+
+    // Windows without drift does not make a redundant second setBounds call
+    const winExactFake = makeFakeWindow({ simulateWinDpiDriftOnFirstSet: false });
+    dm.positionAudienceWindow(winExactFake.win, true, target, 'win32');
+    expect(winExactFake.getSetBoundsCount()).toBe(1);
+
+    // macOS keeps single setBounds + setFullScreen(true) behavior
+    const macFake = makeFakeWindow({ simulateWinDpiDriftOnFirstSet: true });
+    dm.positionAudienceWindow(macFake.win, false, target, 'darwin');
+    expect(macFake.getSetBoundsCount()).toBe(1);
+    expect(macFake.getCallLog()).toEqual([
+      'setBounds(1920,0,1920x1080)',
+      'setFullScreen(true)',
+    ]);
+
+    // Fullscreen -> Windowed exits fullscreen before applying bounds
+    const exitFsFake = makeFakeWindow({ initialFullScreen: true });
+    dm.positionAudienceWindow(exitFsFake.win, true, target, 'win32');
+    expect(exitFsFake.getCallLog()[0]).toBe('setFullScreen(false)');
+    expect(exitFsFake.getCallLog()[1]).toBe('setBounds(2240,160,1280x720)');
+
+    // Safely returns undefined when 0 displays are reported
+    mock.setDisplays([]);
+    expect(dm.positionAudienceWindow(exitFsFake.win, true, undefined, 'win32')).toBeUndefined();
+  });
+
+  it('DisplayManager handles disconnect fallback, hot-reconnect preference restore, metrics changes, and dispose cleanup', () => {
+    const primary: ElectronDisplayLike = {
+      id: 10,
+      label: 'Built-in',
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      size: { width: 1440, height: 900 },
+      scaleFactor: 2,
+      internal: true,
+    };
+    const projector: ElectronDisplayLike = {
+      id: 20,
+      label: 'Lecture Hall HDMI',
+      bounds: { x: 1440, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 1440, y: 0, width: 1920, height: 1040 },
+      size: { width: 1920, height: 1080 },
+      scaleFactor: 1.25,
+      internal: false,
+    };
+
+    const mock = createMockScreen([primary, projector]);
+    const dm = new DisplayManager(
+      {
+        presenterDisplayId: 10,
+        audienceDisplayId: 20,
+        audienceDisplayIds: [20],
+        interactiveDisplayIds: [20],
+      },
+      mock.screenAdapter
+    );
+    dm.init();
+    expect(mock.listenerCount('display-added')).toBe(1);
+    expect(mock.listenerCount('display-removed')).toBe(1);
+    expect(mock.listenerCount('display-metrics-changed')).toBe(1);
+
+    const events: string[] = [];
+    dm.onChange((_displays, reason) => events.push(reason));
+
+    // Disconnect external projector -> fallback cleanly to primary without stale preference IDs
+    mock.setDisplays([primary]);
+    mock.emit('display-removed', projector);
+    expect(events.at(-1)).toBe('display-removed:20');
+    expect(dm.getPreferences().audienceDisplayIds).toEqual([]);
+    expect(dm.getPreferences().interactiveDisplayIds).toEqual([]);
+    expect(dm.resolveAudienceDisplays().map((d) => d.id)).toEqual([10]);
+
+    // DPI metrics change on primary reflects updated scaleFactor
+    const primaryScaled = { ...primary, scaleFactor: 1.5 };
+    mock.setDisplays([primaryScaled]);
+    mock.emit('display-metrics-changed', primaryScaled);
+    expect(events.at(-1)).toBe('display-metrics-changed:10');
+    expect(dm.resolvePresenterDisplay()?.scaleFactor).toBe(1.5);
+
+    // Reconnect projector -> remembered audience & interactive IDs restore automatically
+    mock.setDisplays([primaryScaled, projector]);
+    mock.emit('display-added', projector);
+    expect(events.at(-1)).toBe('display-added:20');
+    expect(dm.getPreferences().audienceDisplayIds).toEqual([20]);
+    expect(dm.getPreferences().interactiveDisplayIds).toEqual([20]);
+    expect(dm.resolveAudienceDisplays().map((d) => d.id)).toEqual([20]);
+
+    // Explicit user preference change clears disconnect memory so removed monitor does not override user choice
+    mock.setDisplays([primaryScaled]);
+    mock.emit('display-removed', projector);
+    dm.updatePreferences({ audienceDisplayIds: [10], audienceDisplayId: 10, interactiveDisplayIds: [] });
+    mock.setDisplays([primaryScaled, projector]);
+    mock.emit('display-added', projector);
+    expect(dm.getPreferences().audienceDisplayIds).toEqual([10]);
+    expect(dm.getPreferences().interactiveDisplayIds).toEqual([]);
+
+    // dispose removes all screen listeners and stops notifying subscribers
+    dm.dispose();
+    expect(mock.listenerCount('display-added')).toBe(0);
+    expect(mock.listenerCount('display-removed')).toBe(0);
+    expect(mock.listenerCount('display-metrics-changed')).toBe(0);
+
+    const countBefore = events.length;
+    mock.emit('display-added', projector);
+    expect(events.length).toBe(countBefore);
   });
 });

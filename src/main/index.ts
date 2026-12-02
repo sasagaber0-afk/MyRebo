@@ -12,7 +12,7 @@ import type {
   SaveFileOptions,
 } from '../shared/ipc';
 import type { AppSettings } from '../shared/settings';
-import { DisplayManager } from './displayManager';
+import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow } from './displayManager';
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
@@ -24,8 +24,21 @@ if (!hasSingleInstanceLock) {
   app.quit();
 }
 
+interface ManagedAudienceWindow {
+  win: BrowserWindow;
+  displayId: number;
+  target: DisplayDescriptor;
+  windowed: boolean;
+  interactive: boolean;
+  readyToShow: boolean;
+  replacing: boolean;
+  resizeListener: () => void;
+}
+
 let studioWindow: BrowserWindow | null = null;
-const audienceWindows = new Map<number, BrowserWindow>();
+const audienceWindows = new Map<number, ManagedAudienceWindow>();
+let lastRequestedAudienceWindowed: boolean | null = null;
+let forcedSingleDisplayFallback = false;
 let lastAudienceDoc: SlideFlowDocument | null = null;
 let lastAudienceAnnotations: Record<string, AnnotationItem[]> = {};
 let lastAudiencePdfBase64: string | null = null;
@@ -84,16 +97,17 @@ function createStudioWindow(): void {
   const isMac = process.platform === 'darwin';
   const windowIcon = resolveWindowIconPath();
   const presenterDisplay = displayManager.resolvePresenterDisplay();
-  const { workArea } = presenterDisplay;
+  const workArea = presenterDisplay?.workArea ?? { x: 0, y: 0, width: 1440, height: 900 };
+  const studioBounds = computeStudioWindowBounds(workArea);
 
   studioWindow = new BrowserWindow({
     title: 'SlideFlow Studio',
-    x: workArea.x + Math.round(workArea.width * 0.04),
-    y: workArea.y + Math.round(workArea.height * 0.04),
-    width: Math.min(1600, Math.round(workArea.width * 0.92)),
-    height: Math.min(1000, Math.round(workArea.height * 0.92)),
-    minWidth: 1024,
-    minHeight: 680,
+    x: studioBounds.x,
+    y: studioBounds.y,
+    width: studioBounds.width,
+    height: studioBounds.height,
+    minWidth: studioBounds.minWidth,
+    minHeight: studioBounds.minHeight,
     backgroundColor: '#0E0F11',
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     autoHideMenuBar: !isMac,
@@ -121,10 +135,7 @@ function createStudioWindow(): void {
 
   studioWindow.on('closed', () => {
     studioWindow = null;
-    for (const win of audienceWindows.values()) {
-      if (!win.isDestroyed()) win.close();
-    }
-    audienceWindows.clear();
+    closeAllAudienceWindows(true);
   });
 }
 
@@ -139,27 +150,82 @@ function sendMetricsForWindow(displayId: number, win: BrowserWindow): void {
   studioWindow.webContents.send('audience:metrics', metrics);
 }
 
-function createOrUpdateAudienceWindows(windowed: boolean): DisplayDescriptor[] {
+function sendCachedAudienceState(win: BrowserWindow): void {
+  if (win.isDestroyed() || !lastAudiencePayload) return;
+  win.webContents.send('audience:state', {
+    ...lastAudiencePayload,
+    document: lastAudienceDoc,
+    annotations: lastAudienceAnnotations,
+    pdfBytesBase64: lastAudiencePdfBase64,
+  });
+}
+
+function closeManagedAudienceWindow(dispId: number, entry: ManagedAudienceWindow, replacing: boolean): void {
+  entry.replacing = replacing;
+  if (audienceWindows.get(dispId) === entry) {
+    audienceWindows.delete(dispId);
+  }
+  if (!entry.win.isDestroyed()) {
+    entry.win.removeListener('resize', entry.resizeListener);
+    entry.win.close();
+  }
+}
+
+function closeAllAudienceWindows(suppressClosedEvent: boolean): void {
+  const entries = [...audienceWindows.entries()];
+  for (let i = 0; i < entries.length; i++) {
+    const [dispId, entry] = entries[i];
+    const replacing = i < entries.length - 1 ? true : suppressClosedEvent;
+    closeManagedAudienceWindow(dispId, entry, replacing);
+  }
+  audienceWindows.clear();
+  lastRequestedAudienceWindowed = null;
+  forcedSingleDisplayFallback = false;
+}
+
+function createOrUpdateAudienceWindows(
+  windowed: boolean,
+  options?: { preserveRequestedMode?: boolean }
+): DisplayDescriptor[] {
+  if (!options?.preserveRequestedMode) {
+    lastRequestedAudienceWindowed = windowed;
+    forcedSingleDisplayFallback = false;
+  }
+
   const allTargets = displayManager.resolveAudienceDisplays();
-  const targets = windowed ? [allTargets[0]] : allTargets;
+  const targets = windowed ? allTargets.slice(0, 1) : allTargets;
+  if (targets.length === 0) {
+    closeAllAudienceWindows(false);
+    return [];
+  }
+
   const targetIds = new Set(targets.map((t) => t.id));
   const interactiveSet = new Set(displayManager.getPreferences().interactiveDisplayIds ?? []);
 
-  // Close stale windows no longer selected
-  for (const [dispId, win] of audienceWindows.entries()) {
+  // Close stale windows no longer selected without triggering false audience:closed events.
+  for (const [dispId, entry] of [...audienceWindows.entries()]) {
     if (!targetIds.has(dispId)) {
-      audienceWindows.delete(dispId);
-      if (!win.isDestroyed()) win.close();
+      closeManagedAudienceWindow(dispId, entry, true);
     }
   }
 
   const windowIcon = resolveWindowIconPath();
   for (const target of targets) {
     const isInteractive = interactiveSet.has(target.id);
+    const expectedTitle = isInteractive ? 'SlideFlow Smart Board Output' : 'SlideFlow Audience Display';
     const existing = audienceWindows.get(target.id);
-    if (!existing || existing.isDestroyed()) {
+    const needsRecreate = shouldRecreateAudienceWindow(
+      existing ? { windowed: existing.windowed, isDestroyed: existing.win.isDestroyed() } : undefined,
+      { windowed }
+    );
+
+    if (needsRecreate) {
+      if (existing) {
+        closeManagedAudienceWindow(target.id, existing, true);
+      }
+
       const win = new BrowserWindow({
-        title: isInteractive ? 'SlideFlow Smart Board Output' : 'SlideFlow Audience Display',
+        title: expectedTitle,
         frame: windowed,
         fullscreenable: true,
         autoHideMenuBar: true,
@@ -173,48 +239,65 @@ function createOrUpdateAudienceWindows(windowed: boolean): DisplayDescriptor[] {
           sandbox: false,
         },
       });
-      audienceWindows.set(target.id, win);
+
+      const resizeListener = (): void => sendMetricsForWindow(target.id, win);
+      const entry: ManagedAudienceWindow = {
+        win,
+        displayId: target.id,
+        target,
+        windowed,
+        interactive: isInteractive,
+        readyToShow: false,
+        replacing: false,
+        resizeListener,
+      };
+      // Register synchronously before loadURL so rapid repeated open calls never create duplicates.
+      audienceWindows.set(target.id, entry);
+
       win.setMenuBarVisibility(false);
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       win.webContents.on('did-finish-load', () => {
-        void win.webContents.setVisualZoomLevelLimits(1, 1);
+        if (!win.isDestroyed()) {
+          void win.webContents.setVisualZoomLevelLimits(1, 1);
+        }
       });
       const hash = `#audience?displayId=${target.id}&interactive=${isInteractive ? '1' : '0'}`;
       void win.loadURL(getRendererEntryUrl(hash));
 
       win.once('ready-to-show', () => {
-        if (win.isDestroyed()) return;
-        displayManager.positionAudienceWindow(win, windowed, target);
+        if (entry.replacing || win.isDestroyed()) return;
+        entry.readyToShow = true;
+        displayManager.positionAudienceWindow(win, entry.windowed, entry.target);
         win.show();
         sendMetricsForWindow(target.id, win);
-        if (lastAudiencePayload) {
-          win.webContents.send('audience:state', {
-            ...lastAudiencePayload,
-            document: lastAudienceDoc,
-            annotations: lastAudienceAnnotations,
-            pdfBytesBase64: lastAudiencePdfBase64,
-          });
-        }
+        sendCachedAudienceState(win);
       });
 
-      win.on('resize', () => sendMetricsForWindow(target.id, win));
+      win.on('resize', resizeListener);
       win.on('closed', () => {
-        audienceWindows.delete(target.id);
-        if (audienceWindows.size === 0) {
-          studioWindow?.webContents.send('audience:closed');
+        if (!win.isDestroyed()) {
+          win.removeListener('resize', resizeListener);
+        }
+        if (audienceWindows.get(target.id) === entry) {
+          audienceWindows.delete(target.id);
+        }
+        if (!entry.replacing && audienceWindows.size === 0 && studioWindow && !studioWindow.isDestroyed()) {
+          studioWindow.webContents.send('audience:closed');
         }
       });
-    } else {
-      displayManager.positionAudienceWindow(existing, windowed, target);
-      existing.show();
-      sendMetricsForWindow(target.id, existing);
-      if (lastAudiencePayload) {
-        existing.webContents.send('audience:state', {
-          ...lastAudiencePayload,
-          document: lastAudienceDoc,
-          annotations: lastAudienceAnnotations,
-          pdfBytesBase64: lastAudiencePdfBase64,
-        });
+    } else if (existing) {
+      existing.target = target;
+      if (existing.interactive !== isInteractive) {
+        existing.interactive = isInteractive;
+        if (!existing.win.isDestroyed()) {
+          existing.win.setTitle(expectedTitle);
+        }
+      }
+      if (existing.readyToShow && !existing.win.isDestroyed()) {
+        displayManager.positionAudienceWindow(existing.win, windowed, target);
+        existing.win.show();
+        sendMetricsForWindow(target.id, existing.win);
+        sendCachedAudienceState(existing.win);
       }
     }
   }
@@ -409,10 +492,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('audience:close', () => {
-    for (const win of audienceWindows.values()) {
-      if (!win.isDestroyed()) win.close();
-    }
-    audienceWindows.clear();
+    closeAllAudienceWindows(true);
   });
 
   ipcMain.on('audience:sync', (_e, payload: AudienceSyncPayload) => {
@@ -431,9 +511,9 @@ function registerIpcHandlers(): void {
       annotations: lastAudienceAnnotations,
       pdfBytesBase64: lastAudiencePdfBase64,
     };
-    for (const win of audienceWindows.values()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('audience:state', payload);
+    for (const entry of audienceWindows.values()) {
+      if (!entry.replacing && !entry.win.isDestroyed()) {
+        entry.win.webContents.send('audience:state', payload);
       }
     }
   });
@@ -526,11 +606,51 @@ if (hasSingleInstanceLock) {
     displayManager.init();
 
     displayManager.onChange((displays, reason) => {
-      studioWindow?.webContents.send('displays:changed', displays, reason);
-      if (reason.startsWith('display-removed:') && audienceWindows.size > 0) {
-        const remaining = displays.length;
-        if (remaining > 0) {
-          createOrUpdateAudienceWindows(remaining === 1 ? true : displayManager.getPreferences().windowedAudience);
+      if (studioWindow && !studioWindow.isDestroyed()) {
+        studioWindow.webContents.send('displays:changed', displays, reason);
+      }
+      if (audienceWindows.size === 0) return;
+
+      if (reason.startsWith('display-removed:')) {
+        if (displays.length > 0) {
+          const singleDisplayOnly = displays.length === 1;
+          if (singleDisplayOnly) {
+            forcedSingleDisplayFallback = true;
+          }
+          const fallbackWindowed = singleDisplayOnly
+            ? true
+            : (lastRequestedAudienceWindowed ?? displayManager.getPreferences().windowedAudience);
+          createOrUpdateAudienceWindows(fallbackWindowed, { preserveRequestedMode: singleDisplayOnly });
+        } else {
+          closeAllAudienceWindows(false);
+        }
+        return;
+      }
+
+      if (reason.startsWith('display-metrics-changed:')) {
+        for (const [dispId, entry] of audienceWindows.entries()) {
+          const updated = displays.find((d) => d.id === dispId);
+          if (!updated || entry.replacing || entry.win.isDestroyed()) continue;
+          entry.target = updated;
+          if (entry.readyToShow) {
+            displayManager.positionAudienceWindow(entry.win, entry.windowed, updated);
+            sendMetricsForWindow(dispId, entry.win);
+          }
+        }
+        return;
+      }
+
+      if (reason.startsWith('display-added:')) {
+        const nextAllTargets = displayManager.resolveAudienceDisplays();
+        const desiredWindowed = lastRequestedAudienceWindowed ?? displayManager.getPreferences().windowedAudience;
+        const desiredTargets = desiredWindowed ? nextAllTargets.slice(0, 1) : nextAllTargets;
+        const openIds = new Set(audienceWindows.keys());
+        const targetSetChanged =
+          desiredTargets.length !== openIds.size || desiredTargets.some((t) => !openIds.has(t.id));
+
+        if (targetSetChanged || (forcedSingleDisplayFallback && displays.length > 1)) {
+          forcedSingleDisplayFallback = false;
+          createOrUpdateAudienceWindows(desiredWindowed);
         }
       }
     });
@@ -551,6 +671,10 @@ if (hasSingleInstanceLock) {
         createStudioWindow();
       }
     });
+  });
+
+  app.on('will-quit', () => {
+    displayManager?.dispose();
   });
 }
 
