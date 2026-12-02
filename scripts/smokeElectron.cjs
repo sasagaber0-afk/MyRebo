@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 function resolveElectronBinary() {
   if (process.env.ELECTRON_BIN) {
@@ -44,24 +44,28 @@ async function fetchTargets(port) {
 async function terminateChild(child) {
   if (!child || child.exitCode !== null) return;
   await new Promise((resolve) => {
-    const onExit = () => resolve();
-    child.once('exit', onExit);
-    try {
-      child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-    } catch {
-      resolve();
-      return;
-    }
-    setTimeout(() => {
+    const forceKill = () => {
       if (child.exitCode === null) {
         try {
-          child.kill('SIGKILL');
+          if (process.platform === 'win32' && child.pid) {
+            spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+          } else {
+            child.kill('SIGKILL');
+          }
         } catch {
           // ignore
         }
       }
-      setTimeout(resolve, 250);
-    }, 2000).unref();
+      setTimeout(resolve, 250).unref();
+    };
+    child.once('exit', () => resolve());
+    try {
+      child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+    } catch {
+      forceKill();
+      return;
+    }
+    setTimeout(forceKill, 2000).unref();
   });
 }
 
@@ -71,6 +75,11 @@ async function run() {
   const samplePptx = path.join(appPath, 'samples', 'SlideFlow_Showcase.pptx');
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slideflow-smoke-'));
   const port = await getFreePort();
+  const isCiSmoke = process.env.CI === 'true' || process.env.SLIDEFLOW_CI_SMOKE === '1';
+  const electronFlags = [`--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`];
+  if (isCiSmoke) {
+    electronFlags.push('--disable-gpu', '--no-sandbox');
+  }
 
   let child = null;
   let ws = null;
@@ -78,7 +87,7 @@ async function run() {
   try {
     child = spawn(
       electronBin,
-      [appPath, `--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`, samplePptx],
+      [...electronFlags, appPath, samplePptx],
       {
         env: { ...process.env, SLIDEFLOW_SMOKE: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -287,6 +296,8 @@ async function run() {
     ) {
       throw new Error('Smoke verification failed assertions: ' + JSON.stringify(v));
     }
+
+    await callCdp('Browser.close').catch(() => {});
   } finally {
     try {
       ws?.close();
@@ -294,7 +305,11 @@ async function run() {
       // ignore
     }
     await terminateChild(child);
-    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+    } catch {
+      // ignore transient OS temp-folder lock on teardown
+    }
   }
 }
 

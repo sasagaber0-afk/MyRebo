@@ -858,3 +858,48 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     expect(exts).toEqual(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
   });
 });
+
+describe('T6 Cross-Platform GitHub Actions Workflow', () => {
+  const repoRoot = path.resolve(__dirname, '..');
+
+  it('maintains a single cross-platform build-installers.yml referencing valid npm scripts and artifact rules', () => {
+    const workflowsDir = path.join(repoRoot, '.github', 'workflows');
+    const workflowFiles = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'));
+    expect(workflowFiles).toEqual(['build-installers.yml']);
+
+    const ymlPath = path.join(workflowsDir, 'build-installers.yml');
+    const raw = fs.readFileSync(ymlPath, 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+
+    expect(raw).toContain('macos-latest');
+    expect(raw).toContain('windows-latest');
+    expect(raw).toContain('npm ci');
+    expect(raw).toContain('npm test');
+    expect(raw).toContain('retention-days: 14');
+    expect(raw).toContain('if-no-files-found: error');
+    expect(raw).toContain('!release/__uninstaller*');
+    expect(raw).toContain('!release/*.blockmap');
+
+    // Every `npm run <script>` referenced in the workflow must exist in package.json scripts
+    const referencedScripts = Array.from(raw.matchAll(/npm run ([a-zA-Z0-9:_-]+)/g)).map((m) => m[1]);
+    expect(referencedScripts).toEqual(
+      expect.arrayContaining([
+        'typecheck',
+        'generate:icon',
+        'generate:samples',
+        'build',
+        'smoke:electron',
+        'package:mac',
+        'package:win',
+      ])
+    );
+    for (const scriptName of referencedScripts) {
+      expect(pkg.scripts).toHaveProperty(scriptName);
+    }
+
+    // Must not contain local machine paths or leaked tokens
+    expect(raw).not.toContain('/Users/');
+    expect(raw).not.toContain('C:\\Users\\');
+    expect(raw).not.toMatch(/ghp_|github_pat_|AKIA[0-9A-Z]{16}/);
+  });
+});
