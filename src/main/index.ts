@@ -13,6 +13,8 @@ import type {
 } from '../shared/ipc';
 import type { AppSettings } from '../shared/settings';
 import { DisplayManager } from './displayManager';
+import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
+import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
 
 app.setName('SlideFlow Studio');
@@ -31,12 +33,11 @@ let storageManager: StorageAndRecoveryManager;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
 
 function getRendererEntryUrl(hash = ''): string {
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devUrl) {
-    return `${devUrl}${hash}`;
-  }
-  const indexPath = path.join(__dirname, '../../dist/index.html');
-  return `file://${indexPath}${hash}`;
+  return resolveRendererEntryUrl({
+    devServerUrl: process.env.VITE_DEV_SERVER_URL,
+    distIndexPath: path.join(__dirname, '../../dist/index.html'),
+    hash,
+  });
 }
 
 function readFileAsResult(filePath: string): FileOpenResult {
@@ -286,14 +287,12 @@ function registerIpcHandlers(): void {
     };
     const result = studioWindow ? await dialog.showSaveDialog(studioWindow, opts) : await dialog.showSaveDialog(opts);
     if (result.canceled || !result.filePath) return null;
-    fs.writeFileSync(result.filePath, Buffer.from(options.base64, 'base64'));
+    await safeWriteFileAtomic(result.filePath, Buffer.from(options.base64, 'base64'));
     return result.filePath;
   });
 
-  ipcMain.handle('file:write-direct', (_e, filePath: string, base64: string) => {
-    const tmp = `${filePath}.slideflow.tmp`;
-    fs.writeFileSync(tmp, Buffer.from(base64, 'base64'));
-    fs.renameSync(tmp, filePath);
+  ipcMain.handle('file:write-direct', async (_e, filePath: string, base64: string) => {
+    await safeWriteFileAtomic(filePath, Buffer.from(base64, 'base64'));
     return true;
   });
 
@@ -354,11 +353,11 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('displays:list', () => displayManager.getDisplays());
   ipcMain.handle('displays:get-prefs', () => displayManager.getPreferences());
-  ipcMain.handle('displays:set-prefs', (_e, prefs) => {
+  ipcMain.handle('displays:set-prefs', async (_e, prefs) => {
     const next = displayManager.updatePreferences(prefs);
     const settings = storageManager.loadSettings();
     settings.displays = next;
-    storageManager.saveSettings(settings);
+    await storageManager.saveSettings(settings);
     if (audienceWindows.size > 0) {
       createOrUpdateAudienceWindows(next.windowedAudience);
     }
@@ -424,8 +423,8 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('settings:load', () => storageManager.loadSettings());
-  ipcMain.handle('settings:save', (_e, settings: AppSettings) => {
-    storageManager.saveSettings(settings);
+  ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
+    await storageManager.saveSettings(settings);
     displayManager.updatePreferences(settings.displays);
   });
 
@@ -489,7 +488,10 @@ app.whenReady().then(() => {
   registerIpcHandlers();
   buildAppMenu();
 
-  const cliArg = process.argv.slice(1).find((a) => /\.(pptx|ppsx|pptm|ppt|pdf)$/i.test(a) && fs.existsSync(a));
+  const cliArg = extractLaunchFilePath(process.argv, {
+    appPath: app.getAppPath(),
+    existsSync: fs.existsSync,
+  });
   if (cliArg) pendingFileToOpen = cliArg;
 
   createStudioWindow();

@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { RecoveryEntry } from '../shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '../shared/settings';
+import {
+  safeWriteFileAtomic,
+  sweepAbandonedTempFiles as sweepTempFilesInDir,
+} from './platform/safeFileWrite';
 
 export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
@@ -36,35 +40,29 @@ export class StorageAndRecoveryManager {
     }
   }
 
-  public saveSettings(settings: AppSettings): void {
-    const tmpPath = `${this.settingsFile}.tmp`;
+  public async saveSettings(settings: AppSettings): Promise<void> {
     try {
-      fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
-      fs.writeFileSync(tmpPath, JSON.stringify(settings, null, 2), 'utf8');
-      fs.renameSync(tmpPath, this.settingsFile);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure when storage is full or read-only
-      }
+      await safeWriteFileAtomic(this.settingsFile, JSON.stringify(settings, null, 2));
+    } catch (err) {
+      console.warn('Failed to persist settings:', err instanceof Error ? err.message : err);
     }
   }
 
-  public writeRecoverySnapshot(entry: RecoveryEntry): void {
+  public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {
     const safeId = entry.docId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const targetPath = path.join(this.recoveryDir, `${safeId}.json`);
-    const tmpPath = `${targetPath}.tmp`;
     try {
-      fs.writeFileSync(tmpPath, JSON.stringify(entry), 'utf8');
-      fs.renameSync(tmpPath, targetPath);
-    } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // Ignore cleanup failure when storage is full or read-only
-      }
+      await safeWriteFileAtomic(targetPath, JSON.stringify(entry));
+    } catch (err) {
+      console.warn('Failed to write recovery snapshot:', err instanceof Error ? err.message : err);
     }
+  }
+
+  public async sweepAbandonedTempFiles(minAgeMs?: number): Promise<string[]> {
+    const userDataDir = path.dirname(this.settingsFile);
+    const removedRoot = await sweepTempFilesInDir(userDataDir, { minAgeMs });
+    const removedRecovery = await sweepTempFilesInDir(this.recoveryDir, { minAgeMs });
+    return [...removedRoot, ...removedRecovery];
   }
 
   public clearRecoverySnapshot(docId: string): void {
