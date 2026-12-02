@@ -6,6 +6,15 @@ import {
   createAnnotationItem,
   DEFAULT_ANNOTATION_SETTINGS,
 } from '../src/engine/annotations/annotationEngine';
+import { SafeFileWriteError } from '../src/main/platform/safeFileWrite';
+import {
+  computeWheelZoomFactor,
+  formatFileWriteErrorMessage,
+  formatMenuShortcut,
+  getAltKeyLabel,
+  getModKeyLabel,
+  getRuntimePlatform,
+} from '../src/shared/platform';
 import {
   areBindingsEqual,
   eventToBinding,
@@ -69,7 +78,8 @@ describe('Layout-Independent Editable Shortcuts & Focus Mask Annotations', () =>
       altKey: false,
     });
     expect(captured).toEqual({ code: 'KeyF', mod: true, shift: true });
-    expect(formatShortcut(captured)).toBe('⌘⇧F');
+    expect(formatShortcut(captured, 'darwin')).toBe('⌘⇧F');
+    expect(formatShortcut(captured, 'win32')).toBe('Ctrl+Shift+F');
 
     // Ignores standalone modifier keydown
     expect(
@@ -353,5 +363,250 @@ describe('Layout-Independent Editable Shortcuts & Focus Mask Annotations', () =>
     expect(
       store.updateFocusMaskStyle(slideId, { dimOpacity: 0.85, borderOpacity: 0.35, dashed: false })
     ).toBe(false);
+  });
+});
+
+describe('T4 Cross-Platform Shortcuts, Wheel Normalization & File Error Messaging', () => {
+  it('formats shortcuts, menu hints, and modifier labels distinctly for macOS and Windows', () => {
+    expect(getRuntimePlatform('darwin')).toBe('darwin');
+    expect(getRuntimePlatform('win32')).toBe('win32');
+    expect(getRuntimePlatform('Win64')).toBe('win32');
+    expect(getModKeyLabel('darwin')).toBe('Cmd');
+    expect(getModKeyLabel('win32')).toBe('Ctrl');
+    expect(getAltKeyLabel('darwin')).toBe('Option');
+    expect(getAltKeyLabel('win32')).toBe('Alt');
+
+    expect(formatMenuShortcut({ mod: true, key: 'N' }, 'darwin')).toBe('Cmd+N');
+    expect(formatMenuShortcut({ mod: true, key: 'N' }, 'win32')).toBe('Ctrl+N');
+    expect(formatMenuShortcut({ mod: true, shift: true, key: '\\' }, 'darwin')).toBe('Cmd+Shift+\\');
+    expect(formatMenuShortcut({ mod: true, shift: true, key: '\\' }, 'win32')).toBe('Ctrl+Shift+\\');
+    expect(formatMenuShortcut({ mod: true, key: '/' }, 'win32')).toBe('Ctrl+/');
+
+    expect(formatShortcut({ code: 'Slash', mod: true }, 'darwin')).toBe('⌘/');
+    expect(formatShortcut({ code: 'Slash', mod: true }, 'win32')).toBe('Ctrl+/');
+    expect(formatShortcut({ code: 'Backslash', mod: true, shift: true }, 'darwin')).toBe('⌘⇧\\');
+    expect(formatShortcut({ code: 'Backslash', mod: true, shift: true }, 'win32')).toBe('Ctrl+Shift+\\');
+    expect(formatShortcut({ code: 'Digit1', alt: true }, 'darwin')).toBe('⌥1');
+    expect(formatShortcut({ code: 'Digit1', alt: true }, 'win32')).toBe('Alt+1');
+    expect(formatShortcut({ code: 'Backspace' }, 'darwin')).toBe('⌫');
+    expect(formatShortcut({ code: 'Backspace' }, 'win32')).toBe('Backspace');
+    expect(formatShortcut({ code: 'Enter' }, 'darwin')).toBe('↩');
+    expect(formatShortcut({ code: 'Enter' }, 'win32')).toBe('Enter');
+    expect(formatShortcut({ code: 'KeyL' }, 'win32')).toBe('L');
+    expect(formatShortcut(null, 'win32')).toBe('');
+  });
+
+  it('matches Windows Ctrl/Alt/Shift shortcuts cleanly without AltGr or Ctrl+P conflicts', () => {
+    const keymap = resolveShortcuts();
+
+    expect(
+      matchesAction(
+        { code: 'KeyN', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'newDeck',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'KeyO', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'openFile',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'KeyS', key: 'س', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'saveFile',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'KeyZ', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'undo',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'KeyY', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'redo',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'KeyZ', metaKey: false, ctrlKey: true, shiftKey: true, altKey: false },
+        'redo',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'Slash', key: 'ظ', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'openShortcuts',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'Backslash', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+        'toggleLeftPanel',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'Backslash', metaKey: false, ctrlKey: true, shiftKey: true, altKey: false },
+        'toggleRightPanel',
+        keymap
+      )
+    ).toBe(true);
+    expect(
+      matchesAction(
+        { code: 'Digit1', metaKey: false, ctrlKey: false, shiftKey: true, altKey: true },
+        'saveCameraView1',
+        keymap
+      )
+    ).toBe(true);
+
+    // Windows AltGr (Ctrl+Alt together) must NOT falsely fire Ctrl+/ or Ctrl+Shift+...
+    expect(
+      matchesAction(
+        { code: 'Slash', metaKey: false, ctrlKey: true, shiftKey: false, altKey: true },
+        'openShortcuts',
+        keymap
+      )
+    ).toBe(false);
+
+    // Ctrl+P / Cmd+P print shortcut must NOT hijack toolPen ('P') or startPresenter ('Shift+P')
+    const ctrlPEvent = { code: 'KeyP', key: 'p', metaKey: false, ctrlKey: true, shiftKey: false, altKey: false };
+    expect(matchesAction(ctrlPEvent, 'toolPen', keymap)).toBe(false);
+    expect(matchesAction(ctrlPEvent, 'startPresenter', keymap)).toBe(false);
+  });
+
+  it('normalizes Windows mouse Ctrl+Wheel notches while preserving macOS and touchpad pinch physics', () => {
+    // macOS trackpad pinch (exact baseline formula)
+    expect(
+      computeWheelZoomFactor({
+        deltaY: -10,
+        deltaMode: 0,
+        ctrlKey: true,
+        metaKey: false,
+        speed: 1.0,
+        invertWheelZoom: false,
+        platform: 'darwin',
+      })
+    ).toBeCloseTo(Math.exp(10 * 0.011), 8);
+
+    // macOS Cmd+Wheel (exact baseline formula)
+    expect(
+      computeWheelZoomFactor({
+        deltaY: -100,
+        deltaMode: 0,
+        ctrlKey: false,
+        metaKey: true,
+        speed: 1.0,
+        invertWheelZoom: false,
+        platform: 'darwin',
+      })
+    ).toBeCloseTo(Math.exp(45 * 0.004), 8);
+
+    // Windows mouse Ctrl+Wheel notch (-120 px) must NOT over-zoom with 0.011 pinch curve (~1.64x);
+    // instead it normalizes smoothly to ~1.20x like Cmd+Wheel on macOS and obeys invert/speed.
+    const winNotchIn = computeWheelZoomFactor({
+      deltaY: -120,
+      deltaMode: 0,
+      ctrlKey: true,
+      metaKey: false,
+      speed: 1.0,
+      invertWheelZoom: false,
+      platform: 'win32',
+    });
+    expect(winNotchIn).toBeCloseTo(Math.exp(45 * 0.004), 8);
+    expect(winNotchIn).toBeLessThan(1.25);
+
+    const winNotchInverted = computeWheelZoomFactor({
+      deltaY: -120,
+      deltaMode: 0,
+      ctrlKey: true,
+      metaKey: false,
+      speed: 1.0,
+      invertWheelZoom: true,
+      platform: 'win32',
+    });
+    expect(winNotchInverted).toBeCloseTo(Math.exp(-45 * 0.004), 8);
+
+    // Windows DOM_DELTA_LINE mouse Ctrl+Wheel (deltaMode === 1, deltaY === -3 -> -48px clamped to -45px)
+    expect(
+      computeWheelZoomFactor({
+        deltaY: -3,
+        deltaMode: 1,
+        ctrlKey: true,
+        metaKey: false,
+        speed: 1.0,
+        invertWheelZoom: false,
+        platform: 'win32',
+      })
+    ).toBeCloseTo(Math.exp(45 * 0.004), 8);
+
+    // Windows Precision Touchpad pinch (fractional small deltaY with ctrlKey) keeps smooth pinch gain
+    expect(
+      computeWheelZoomFactor({
+        deltaY: -8.5,
+        deltaMode: 0,
+        ctrlKey: true,
+        metaKey: false,
+        speed: 1.0,
+        invertWheelZoom: false,
+        platform: 'win32',
+      })
+    ).toBeCloseTo(Math.exp(8.5 * 0.011), 8);
+  });
+
+  it('formats FILE_LOCKED and safe-write errors clearly without exposing stack traces or IPC internals', () => {
+    const lockedErr = new SafeFileWriteError(
+      'FILE_LOCKED',
+      'C:\\Decks\\GrandRounds.pptx',
+      6,
+      'Destination "GrandRounds.pptx" is locked by another process (close it or use Save As): EPERM'
+    );
+    const lockedMsg = formatFileWriteErrorMessage(lockedErr, { action: 'save', fileName: 'GrandRounds.pptx' });
+    expect(lockedMsg).toContain('GrandRounds.pptx');
+    expect(lockedMsg).toContain('locked by another app');
+    expect(lockedMsg).toContain('Save As');
+    expect(lockedMsg).toContain('original file was not modified');
+
+    // Electron ipcRenderer serializes thrown errors into multiline strings with IPC prefix + stack trace
+    const ipcLockedErr = new Error(
+      "Error invoking remote method 'file:write-direct': SafeFileWriteError: Destination \"Case.pptx\" is locked by another process (close it or use Save As): EBUSY\n    at C:\\app\\safeFileWrite.js:179:17\n    at async Session.<anonymous>"
+    );
+    const ipcMsg = formatFileWriteErrorMessage(ipcLockedErr, { action: 'save', fileName: 'Case.pptx' });
+    expect(ipcMsg).toContain('Case.pptx');
+    expect(ipcMsg).toContain('Save As');
+    expect(ipcMsg).not.toContain('Error invoking remote method');
+    expect(ipcMsg).not.toContain('SafeFileWriteError');
+    expect(ipcMsg).not.toContain('at C:');
+
+    const fullDiskMsg = formatFileWriteErrorMessage(new Error('ENOSPC: no space left on device\n    at write'), {
+      action: 'export',
+      fileName: 'Lecture',
+    });
+    expect(fullDiskMsg).toContain('export "Lecture"');
+    expect(fullDiskMsg).toContain('disk is full');
+    expect(fullDiskMsg).not.toContain('at write');
+
+    const permMsg = formatFileWriteErrorMessage(new Error('EACCES: permission denied'), {
+      action: 'save',
+      fileName: 'Locked.pptx',
+    });
+    expect(permMsg).toContain('permission denied');
+
+    const unknownMsg = formatFileWriteErrorMessage(new Error('INTERNAL WEIRD STACK\n    at foo.ts:99:1'), {
+      action: 'save',
+    });
+    expect(unknownMsg).toContain('Could not save');
+    expect(unknownMsg).not.toContain('INTERNAL WEIRD STACK');
+    expect(unknownMsg).not.toContain('foo.ts');
   });
 });

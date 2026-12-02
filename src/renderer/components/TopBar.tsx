@@ -28,6 +28,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { AppMode, ShapeKind, SlideFlowDocument, SlideLayoutKind } from '@shared/documentModel';
+import { formatMenuShortcut, isMacPlatform } from '@shared/platform';
 import type { EditorGridSettings, RecentFileEntry } from '@shared/settings';
 import type { AlignMode } from '@engine/editor/selectionEngine';
 import { ZOOM_PRESETS_PERCENT } from '@engine/zoom/zoomEngine';
@@ -157,15 +158,22 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleShortcutHints,
   onOpenShortcuts,
 }) => {
+  const isMac = isMacPlatform();
+
   const fileMenuItems: MenuEntry[] = [
-    { id: 'new', label: 'New Presentation', shortcut: 'Cmd+N', onSelect: onNewDeck },
-    { id: 'open', label: 'Open File…', shortcut: 'Cmd+O', onSelect: onOpenFile },
+    { id: 'new', label: 'New Presentation', shortcut: formatMenuShortcut({ mod: true, key: 'N' }), onSelect: onNewDeck },
+    { id: 'open', label: 'Open File…', shortcut: formatMenuShortcut({ mod: true, key: 'O' }), onSelect: onOpenFile },
     { id: 'import', label: 'Import Slides from PPTX…', onSelect: onImportSlides },
     { id: 'd1', label: '', divider: true },
-    { id: 'save', label: 'Save', shortcut: 'Cmd+S', onSelect: onSave },
-    { id: 'saveas', label: 'Save As PPTX…', shortcut: 'Shift+Cmd+S', onSelect: onSaveAs },
+    { id: 'save', label: 'Save', shortcut: formatMenuShortcut({ mod: true, key: 'S' }), onSelect: onSave },
+    {
+      id: 'saveas',
+      label: 'Save As PPTX…',
+      shortcut: formatMenuShortcut({ mod: true, shift: true, key: 'S' }),
+      onSelect: onSaveAs,
+    },
     { id: 'export', label: 'Export PDF / PNG / JPEG…', onSelect: onOpenExport },
-    { id: 'print', label: 'Print…', shortcut: 'Cmd+P', onSelect: onPrint },
+    { id: 'print', label: 'Print…', shortcut: formatMenuShortcut({ mod: true, key: 'P' }), onSelect: onPrint },
     { id: 'd2', label: '', divider: true },
     { id: 'warn', label: `Compatibility Report (${activeDoc?.warnings.length ?? 0})`, onSelect: onOpenWarnings },
     ...(recentFiles.length > 0
@@ -229,8 +237,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
 
   const arrangeMenuItems: MenuEntry[] = [
-    { id: 'grp', label: 'Group Selected', shortcut: 'Cmd+G', disabled: !canGroup, onSelect: () => onArrange('group') },
-    { id: 'ungrp', label: 'Ungroup', shortcut: 'Shift+Cmd+G', disabled: !canUngroup, onSelect: () => onArrange('ungroup') },
+    {
+      id: 'grp',
+      label: 'Group Selected',
+      shortcut: formatMenuShortcut({ mod: true, key: 'G' }),
+      disabled: !canGroup,
+      onSelect: () => onArrange('group'),
+    },
+    {
+      id: 'ungrp',
+      label: 'Ungroup',
+      shortcut: formatMenuShortcut({ mod: true, shift: true, key: 'G' }),
+      disabled: !canUngroup,
+      onSelect: () => onArrange('ungroup'),
+    },
     { id: 'd1', label: '', divider: true },
     { id: 'fwd', label: 'Bring Forward', disabled: !hasSelectedElements, onSelect: () => onArrange('forward') },
     { id: 'front', label: 'Bring to Front', disabled: !hasSelectedElements, onSelect: () => onArrange('front') },
@@ -248,7 +268,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
 
   const viewMenuItems: MenuEntry[] = [
-    { id: 'fit', label: 'Fit Slide', shortcut: 'Cmd+0', onSelect: onFitSlide },
+    { id: 'fit', label: 'Fit Slide', shortcut: formatMenuShortcut({ mod: true, key: '0' }), onSelect: onFitSlide },
     { id: 'fitw', label: 'Fit Width', onSelect: onFitWidth },
     { id: 'fith', label: 'Fit Height', onSelect: onFitHeight },
     { id: 'z100', label: 'Actual Size (100%)', onSelect: () => onSetZoomPercent(100) },
@@ -303,12 +323,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     >
       {/* Document Tabs + Window Title Row */}
       <div
-        className="sf-drag-region"
+        className={isMac ? 'sf-drag-region' : undefined}
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          padding: '0 12px 0 76px',
+          padding: isMac ? '0 12px 0 76px' : '0 12px',
           height: 38,
           borderBottom: '1px solid var(--border-hairline)',
         }}
@@ -419,7 +439,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               className="sf-btn sf-icon-btn"
               onClick={onOpenShortcuts}
-              title="Keyboard Shortcuts & Customize (? / Cmd+/)"
+              title={`Keyboard Shortcuts & Customize (? / ${formatMenuShortcut({ mod: true, key: '/' })})`}
             >
               <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -538,7 +558,11 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="sf-btn sf-icon-btn"
               disabled={!canUndo}
               onClick={onUndo}
-              title={undoLabel ? `Undo: ${undoLabel} (Cmd/Ctrl+Z)` : 'Undo'}
+              title={
+                undoLabel
+                  ? `Undo: ${undoLabel} (${formatMenuShortcut({ mod: true, key: 'Z' })})`
+                  : `Undo (${formatMenuShortcut({ mod: true, key: 'Z' })})`
+              }
             >
               <Undo2 size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -547,7 +571,11 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="sf-btn sf-icon-btn"
               disabled={!canRedo}
               onClick={onRedo}
-              title={redoLabel ? `Redo: ${redoLabel} (Cmd/Ctrl+Shift+Z)` : 'Redo'}
+              title={
+                redoLabel
+                  ? `Redo: ${redoLabel} (${formatMenuShortcut({ mod: true, shift: true, key: 'Z' })})`
+                  : `Redo (${formatMenuShortcut({ mod: true, shift: true, key: 'Z' })})`
+              }
             >
               <Redo2 size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>

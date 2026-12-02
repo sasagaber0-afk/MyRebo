@@ -45,6 +45,7 @@ import {
   type WhiteboardState,
 } from '@shared/ipc';
 import type { SmartBoardSettings } from '@shared/settings';
+import { getAltKeyLabel, isMacPlatform } from '@shared/platform';
 import {
   formatShortcut,
   type ResolvedShortcutMap,
@@ -671,7 +672,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 aria-pressed={cineScrollMode}
                 onClick={onToggleCineScrollMode}
                 style={{ minHeight: 26, fontSize: 11 }}
-                title="2-finger wheel scrolls CT slices (always available with Option+Scroll)"
+                title={`2-finger wheel scrolls CT slices (always available with ${getAltKeyLabel()}+Scroll)`}
               >
                 <span>Scroll Slices</span>
               </button>
@@ -708,7 +709,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           {onSaveCameraBookmark && onJumpCameraBookmark && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <span className="sf-section-title">
-                Slide Camera Bookmarks (⌥1–4 Jump, ⌥⇧1–4 Save)
+                {isMacPlatform()
+                  ? 'Slide Camera Bookmarks (⌥1–4 Jump, ⌥⇧1–4 Save)'
+                  : 'Slide Camera Bookmarks (Alt+1–4 Jump, Alt+Shift+1–4 Save)'}
               </span>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
                 {([1, 2, 3, 4] as const).map((slot) => {
@@ -972,7 +975,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               e.currentTarget.blur();
               onToggleSplitCompare();
             }}
-            title={`1x2 Side-by-Side Comparison (${hintFor('toggleSplitCompare') || '⇧D'})`}
+            title={`1x2 Side-by-Side Comparison (${hintFor('toggleSplitCompare') || formatShortcut({ code: 'KeyD', shift: true })})`}
             style={smartBoardMode ? undefined : { gap: 4, padding: '2px 6px', fontSize: 11.5 }}
           >
             <Columns2 size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -989,7 +992,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               e.currentTarget.blur();
               onToggleWhiteboard();
             }}
-            title={`Instant Teaching Whiteboard (${hintFor('toggleWhiteboard') || '⇧W'})`}
+            title={`Instant Teaching Whiteboard (${hintFor('toggleWhiteboard') || formatShortcut({ code: 'KeyW', shift: true })})`}
             style={smartBoardMode ? undefined : { gap: 4, padding: '2px 6px', fontSize: 11.5 }}
           >
             <Presentation size={13} strokeWidth={1.75} aria-hidden="true" />

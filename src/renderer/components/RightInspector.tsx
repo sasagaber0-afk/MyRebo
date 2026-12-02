@@ -36,6 +36,7 @@ import type {
   TextParagraph,
   TextRun,
 } from '@shared/documentModel';
+import { formatMenuShortcut } from '@shared/platform';
 import type { AlignMode } from '@engine/editor/selectionEngine';
 
 interface RightInspectorProps {
@@ -165,7 +166,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="sf-btn sf-icon-btn"
               style={{ minWidth: 22, minHeight: 22, padding: 2 }}
               onClick={onCollapse}
-              title="Collapse Inspector Panel (Cmd+Shift+\\)"
+              title={`Collapse Inspector Panel (${formatMenuShortcut({ mod: true, shift: true, key: '\\' })})`}
               aria-label="Collapse inspector panel"
             >
               <PanelRightClose size={13} aria-hidden="true" />

@@ -38,6 +38,7 @@ import type {
   WhiteboardState,
 } from '@shared/ipc';
 import type { SmartBoardSettings } from '@shared/settings';
+import { formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, type ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
@@ -414,7 +415,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 e.currentTarget.blur();
                 setLeftOpen(!isLeftOpen);
               }}
-              title={`Toggle Slides Panel (${formatShortcut(keymap?.toggleLeftPanel) || 'Cmd+\\'})`}
+              title={`Toggle Slides Panel (${formatShortcut(keymap?.toggleLeftPanel) || formatMenuShortcut({ mod: true, key: '\\' })})`}
             >
               <PanelLeft size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -617,7 +618,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 e.currentTarget.blur();
                 setRightOpen(!isRightOpen);
               }}
-              title={`Toggle Right Preview & Notes (${formatShortcut(keymap?.toggleRightPanel) || 'Cmd+Shift+\\'})`}
+              title={`Toggle Right Preview & Notes (${formatShortcut(keymap?.toggleRightPanel) || formatMenuShortcut({ mod: true, shift: true, key: '\\' })})`}
             >
               <PanelRight size={14} aria-hidden="true" />
             </button>
@@ -859,7 +860,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                                   e.stopPropagation();
                                   onToggleFavorite(slide.id);
                                 }}
-                                title="Toggle Favorite Slide (⇧S)"
+                                title={`Toggle Favorite Slide (${formatShortcut(keymap?.toggleFavoriteSlide) || formatShortcut({ code: 'KeyS', shift: true })})`}
                               >
                                 <Star
                                   size={11}
@@ -897,7 +898,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
             type="button"
             className="sf-btn sf-btn-outline"
             onClick={() => setLeftOpen(true)}
-            title="Show Slides Panel (Cmd+\\)"
+            title={`Show Slides Panel (${formatShortcut(keymap?.toggleLeftPanel) || formatMenuShortcut({ mod: true, key: '\\' })})`}
             aria-label="Expand presenter slides panel"
             style={{
               position: 'absolute',
@@ -1039,7 +1040,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                   className="sf-btn sf-icon-btn"
                   style={{ minWidth: 22, minHeight: 22 }}
                   onClick={() => onUpdateSplitCompare?.({ active: false })}
-                  title="Close Split Compare (⇧D)"
+                  title={`Close Split Compare (${formatShortcut(keymap?.toggleSplitCompare) || formatShortcut({ code: 'KeyD', shift: true })})`}
                 >
                   <X size={12} aria-hidden="true" />
                 </button>
@@ -1319,7 +1320,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                       className="sf-btn sf-icon-btn"
                       style={{ minWidth: 22, minHeight: 22, padding: 2 }}
                       onClick={() => setRightOpen(false)}
-                      title="Collapse Right Panel (Cmd+Shift+\\)"
+                      title={`Collapse Right Panel (${formatShortcut(keymap?.toggleRightPanel) || formatMenuShortcut({ mod: true, shift: true, key: '\\' })})`}
                       aria-label="Collapse presenter right panel"
                     >
                       <PanelRightClose size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -1429,7 +1430,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
             type="button"
             className="sf-btn sf-btn-outline"
             onClick={() => setRightOpen(true)}
-            title="Show Next Slide & Speaker Notes (Cmd+Shift+\\)"
+            title={`Show Next Slide & Speaker Notes (${formatShortcut(keymap?.toggleRightPanel) || formatMenuShortcut({ mod: true, shift: true, key: '\\' })})`}
             aria-label="Expand presenter right panel"
             style={{
               position: 'absolute',

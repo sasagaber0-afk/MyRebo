@@ -1,3 +1,5 @@
+import { isMacPlatform } from './platform';
+
 export interface ShortcutBinding {
   code: string;
   mod?: boolean;
@@ -740,7 +742,13 @@ const CODE_LABELS: Record<string, string> = {
   NumpadSubtract: 'Num-',
 };
 
-function formatCodeLabel(code: string): string {
+const WIN_CODE_LABELS: Record<string, string> = {
+  Backspace: 'Backspace',
+  Enter: 'Enter',
+};
+
+function formatCodeLabel(code: string, isMac: boolean): string {
+  if (!isMac && WIN_CODE_LABELS[code]) return WIN_CODE_LABELS[code];
   if (CODE_LABELS[code]) return CODE_LABELS[code];
   if (code.startsWith('Key') && code.length === 4) return code.slice(3);
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
@@ -748,11 +756,20 @@ function formatCodeLabel(code: string): string {
   return code;
 }
 
-export function formatShortcut(binding: ShortcutBinding | null | undefined): string {
+export function formatShortcut(binding: ShortcutBinding | null | undefined, platform?: string): string {
   if (!binding) return '';
+  const isMac = isMacPlatform(platform);
+  const label = formatCodeLabel(binding.code, isMac);
+  if (isMac) {
+    const mods: string[] = [];
+    if (binding.mod) mods.push('⌘');
+    if (binding.alt) mods.push('⌥');
+    if (binding.shift) mods.push('⇧');
+    return `${mods.join('')}${label}`;
+  }
   const mods: string[] = [];
-  if (binding.mod) mods.push('⌘');
-  if (binding.alt) mods.push('⌥');
-  if (binding.shift) mods.push('⇧');
-  return `${mods.join('')}${formatCodeLabel(binding.code)}`;
+  if (binding.mod) mods.push('Ctrl');
+  if (binding.alt) mods.push('Alt');
+  if (binding.shift) mods.push('Shift');
+  return mods.length > 0 ? `${mods.join('+')}+${label}` : label;
 }

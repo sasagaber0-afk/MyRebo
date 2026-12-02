@@ -1,6 +1,6 @@
 :root {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Courier New", monospace;
 
   /* True Neutral Dark Graphite Surfaces */
   --bg-app: #0e0f11;
@@ -717,6 +717,7 @@ input[type='color']::-webkit-color-swatch {
   position: fixed;
   bottom: 42px;
   right: 16px;
+  max-width: min(440px, calc(100vw - 32px));
   background: var(--bg-floating);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
@@ -724,6 +725,7 @@ input[type='color']::-webkit-color-swatch {
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.45;
   box-shadow: var(--shadow-lg);
   z-index: 60;
 }

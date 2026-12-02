@@ -23,7 +23,8 @@ import {
   type WhiteboardState,
 } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@shared/settings';
-import { matchesAction, resolveShortcuts } from '@shared/shortcuts';
+import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
+import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { AnnotationStore, DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   cloneElementWithNewIds,
@@ -311,15 +312,28 @@ export const App: React.FC = () => {
     [activeSlide, activeSession.selectedElementIds]
   );
 
-  const showToast = useCallback((msg: string) => {
+  const toastDurationRef = useRef(3500);
+  const showToast = useCallback((msg: string, durationMs = 3500) => {
+    toastDurationRef.current = durationMs;
     setStatusToast(msg);
   }, []);
 
   useEffect(() => {
     if (!statusToast) return;
-    const t = window.setTimeout(() => setStatusToast(null), 3500);
+    const t = window.setTimeout(() => setStatusToast(null), toastDurationRef.current);
     return () => window.clearTimeout(t);
   }, [statusToast]);
+
+  // Block accidental Chromium page-level Ctrl+Wheel zoom anywhere outside SlideCanvas
+  useEffect(() => {
+    const preventBrowserCtrlZoom = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('wheel', preventBrowserCtrlZoom, { passive: false });
+    return () => window.removeEventListener('wheel', preventBrowserCtrlZoom);
+  }, []);
 
   // Apply theme token attribute
   useEffect(() => {
@@ -863,27 +877,34 @@ export const App: React.FC = () => {
   }, [openFileResult]);
 
   const handleSaveAs = useCallback(async () => {
-    const base64 = await exportDocumentToPptxBase64(activeDoc);
-    if (!window.slideflow) return;
-    const savedPath = await window.slideflow.saveFileDialog({
-      defaultPath: `${activeDoc.title}.pptx`,
-      base64,
-      filters: [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }],
-    });
-    if (savedPath) {
-      updateActiveSession((sess) => ({
-        ...sess,
-        doc: {
-          ...sess.doc,
-          filePath: savedPath,
-          sourceFormat: 'pptx',
-          readOnlySource: false,
-          dirty: false,
-          originalPptxBase64: base64,
-        },
-      }));
-      void window.slideflow.clearRecovery(activeDoc.id);
-      showToast(`Saved "${savedPath.split(/[\\/]/).pop()}"`);
+    try {
+      const base64 = await exportDocumentToPptxBase64(activeDoc);
+      if (!window.slideflow) return;
+      const savedPath = await window.slideflow.saveFileDialog({
+        defaultPath: `${activeDoc.title}.pptx`,
+        base64,
+        filters: [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }],
+      });
+      if (savedPath) {
+        updateActiveSession((sess) => ({
+          ...sess,
+          doc: {
+            ...sess.doc,
+            filePath: savedPath,
+            sourceFormat: 'pptx',
+            readOnlySource: false,
+            dirty: false,
+            originalPptxBase64: base64,
+          },
+        }));
+        void window.slideflow.clearRecovery(activeDoc.id);
+        showToast(`Saved "${savedPath.split(/[\\/]/).pop()}"`);
+      }
+    } catch (err) {
+      showToast(
+        formatFileWriteErrorMessage(err, { action: 'save', fileName: `${activeDoc.title}.pptx` }),
+        6500
+      );
     }
   }, [activeDoc, updateActiveSession, showToast]);
 
@@ -893,8 +914,9 @@ export const App: React.FC = () => {
       await handleSaveAs();
       return;
     }
+    const targetName = activeDoc.filePath.split(/[\\/]/).pop() ?? activeDoc.title;
     const decision = await window.slideflow.confirmOverwriteOriginal(
-      activeDoc.filePath.split(/[\\/]/).pop() ?? activeDoc.title,
+      targetName,
       'Original file protection is active. You can save a new .pptx copy or explicitly confirm overwriting the original file.'
     );
     if (decision === 'cancel') return;
@@ -902,14 +924,18 @@ export const App: React.FC = () => {
       await handleSaveAs();
       return;
     }
-    const base64 = await exportDocumentToPptxBase64(activeDoc);
-    await window.slideflow.writeFileDirect(activeDoc.filePath, base64);
-    updateActiveSession((sess) => ({
-      ...sess,
-      doc: { ...sess.doc, dirty: false, originalPptxBase64: base64 },
-    }));
-    void window.slideflow.clearRecovery(activeDoc.id);
-    showToast('Saved changes to original PPTX.');
+    try {
+      const base64 = await exportDocumentToPptxBase64(activeDoc);
+      await window.slideflow.writeFileDirect(activeDoc.filePath, base64);
+      updateActiveSession((sess) => ({
+        ...sess,
+        doc: { ...sess.doc, dirty: false, originalPptxBase64: base64 },
+      }));
+      void window.slideflow.clearRecovery(activeDoc.id);
+      showToast('Saved changes to original PPTX.');
+    } catch (err) {
+      showToast(formatFileWriteErrorMessage(err, { action: 'save', fileName: targetName }), 6500);
+    }
   }, [activeDoc, handleSaveAs, updateActiveSession, showToast]);
 
   const handleUndo = useCallback(() => {
@@ -1193,7 +1219,7 @@ export const App: React.FC = () => {
           [activeSlide.id]: [...list, bm].sort((a, b) => a.slot - b.slot),
         };
       });
-      showToast(`Saved Camera Bookmark ${slot} (⌥⇧${slot})`);
+      showToast(`Saved Camera Bookmark ${slot} (${formatShortcut({ code: `Digit${slot}`, alt: true, shift: true })})`);
     },
     [activeDoc.slideWidth, activeDoc.slideHeight, activeSlide.id, showToast]
   );
@@ -1538,6 +1564,11 @@ export const App: React.FC = () => {
       if (hit(e, 'openFile')) {
         e.preventDefault();
         void handleOpenFileDialog();
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyP') {
+        e.preventDefault();
+        void window.slideflow?.printCurrentWindow();
         return;
       }
       if (hit(e, 'toggleLeftPanel')) {
@@ -2190,45 +2221,53 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (opts.format === 'pdf') {
-        const bytes = await exportSlidesToPdfBytes(activeDoc, {
-          slideIndices: indices,
-          scaleFactor: opts.scaleFactor,
-          includeAnnotations: opts.includeAnnotations,
-          annotationsBySlide: annotationStore.getAll(),
-          layout: opts.layout ?? 'standard',
-        });
-        if (window.slideflow) {
-          const out = await window.slideflow.saveFileDialog({
-            defaultPath: `${activeDoc.title}${opts.layout === 'handout' ? '_handout' : ''}.pdf`,
-            base64: uint8ArrayToBase64(bytes),
-            filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      try {
+        if (opts.format === 'pdf') {
+          const bytes = await exportSlidesToPdfBytes(activeDoc, {
+            slideIndices: indices,
+            scaleFactor: opts.scaleFactor,
+            includeAnnotations: opts.includeAnnotations,
+            annotationsBySlide: annotationStore.getAll(),
+            layout: opts.layout ?? 'standard',
           });
-          if (out) {
-            showToast(
-              `Exported ${opts.layout === 'handout' ? 'Study Handout PDF' : 'PDF'} (${indices.length} slide${indices.length === 1 ? '' : 's'})`
-            );
-          }
-        }
-      } else {
-        for (const idx of indices) {
-          const slide = activeDoc.slides[idx];
-          const bytes = await exportSlideToImageBytes(
-            activeDoc,
-            idx,
-            opts.format,
-            opts.scaleFactor,
-            opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined
-          );
           if (window.slideflow) {
-            await window.slideflow.saveFileDialog({
-              defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
+            const out = await window.slideflow.saveFileDialog({
+              defaultPath: `${activeDoc.title}${opts.layout === 'handout' ? '_handout' : ''}.pdf`,
               base64: uint8ArrayToBase64(bytes),
-              filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
+              filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
             });
+            if (out) {
+              showToast(
+                `Exported ${opts.layout === 'handout' ? 'Study Handout PDF' : 'PDF'} (${indices.length} slide${indices.length === 1 ? '' : 's'})`
+              );
+            }
+          }
+        } else {
+          let exportedCount = 0;
+          for (const idx of indices) {
+            const slide = activeDoc.slides[idx];
+            const bytes = await exportSlideToImageBytes(
+              activeDoc,
+              idx,
+              opts.format,
+              opts.scaleFactor,
+              opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined
+            );
+            if (window.slideflow) {
+              const out = await window.slideflow.saveFileDialog({
+                defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
+                base64: uint8ArrayToBase64(bytes),
+                filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
+              });
+              if (out) exportedCount += 1;
+            }
+          }
+          if (exportedCount > 0) {
+            showToast(`Exported ${exportedCount} ${opts.format.toUpperCase()} image(s)`);
           }
         }
-        showToast(`Exported ${indices.length} ${opts.format.toUpperCase()} image(s)`);
+      } catch (err) {
+        showToast(formatFileWriteErrorMessage(err, { action: 'export', fileName: activeDoc.title }), 6500);
       }
     },
     [activeDoc, activeSession, annotationStore, showToast]
@@ -2761,7 +2800,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="sf-btn sf-icon-btn sf-rail-toggle"
                 onClick={() => setLeftPanelOpen(true)}
-                title="Expand Slides Panel (Cmd+\\)"
+                title={`Expand Slides Panel (${formatMenuShortcut({ mod: true, key: '\\' })})`}
                 aria-label="Expand slides panel"
                 style={{
                   position: 'absolute',
@@ -2779,7 +2818,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="sf-btn sf-icon-btn sf-rail-toggle"
                 onClick={() => setRightPanelOpen(true)}
-                title="Expand Inspector Panel (Cmd+Shift+\\)"
+                title={`Expand Inspector Panel (${formatMenuShortcut({ mod: true, shift: true, key: '\\' })})`}
                 aria-label="Expand inspector panel"
                 style={{
                   position: 'absolute',

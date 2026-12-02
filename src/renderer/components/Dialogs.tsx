@@ -3,6 +3,7 @@ import { AlertTriangle, Check, CheckCircle2, Monitor, RotateCcw, Trash2, X } fro
 import type { CompatibilityWarning, SlideFlowDocument } from '@shared/documentModel';
 import type { DisplayDescriptor, DisplayPreferences, RecoveryEntry } from '@shared/ipc';
 import type { AppSettings } from '@shared/settings';
+import { getAltKeyLabel, isMacPlatform } from '@shared/platform';
 import {
   areBindingsEqual,
   eventToBinding,
@@ -671,14 +672,6 @@ interface ShortcutsDialogProps {
   onClose: () => void;
 }
 
-const GESTURE_SUMMARY: Array<[string, string]> = [
-  ['2-Finger Up / Down or Pinch', 'Zoom In / Out centered at cursor'],
-  ['Press + Drag / 3-Finger Drag / Space+Drag', 'Pan zoomed slide anywhere'],
-  ['Option + Scroll (Spotlight / Magnifier)', 'Resize Spotlight or Loupe circle live'],
-  ['Right-Click + Drag', 'Live CT/MRI Window (Contrast) & Level (Brightness)'],
-  ['Smart Board Stylus / Finger Touch', 'Stylus writes ink directly; fingers pan & pinch-zoom'],
-];
-
 export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
   open,
   customShortcuts,
@@ -687,6 +680,19 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
   onUpdateCustomShortcuts,
   onClose,
 }) => {
+  const gestureSummary: Array<[string, string]> = useMemo(
+    () => [
+      [
+        isMacPlatform() ? '2-Finger Up / Down or Pinch' : '2-Finger Up / Down, Pinch, or Ctrl + Wheel',
+        'Zoom In / Out centered at cursor',
+      ],
+      ['Press + Drag / 3-Finger Drag / Space+Drag', 'Pan zoomed slide anywhere'],
+      [`${getAltKeyLabel()} + Scroll (Spotlight / Magnifier)`, 'Resize Spotlight or Loupe circle live'],
+      ['Right-Click + Drag', 'Live CT/MRI Window (Contrast) & Level (Brightness)'],
+      ['Smart Board Stylus / Finger Touch', 'Stylus writes ink directly; fingers pan & pinch-zoom'],
+    ],
+    []
+  );
   const ref = useRef<HTMLDialogElement | null>(null);
   const [query, setQuery] = useState('');
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
@@ -813,7 +819,7 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
               gap: '8px 16px',
             }}
           >
-            {GESTURE_SUMMARY.map(([gKey, gDesc]) => (
+            {gestureSummary.map(([gKey, gDesc]) => (
               <div key={gKey} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <strong style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-primary)' }}>{gKey}</strong>
                 <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.35 }}>{gDesc}</span>

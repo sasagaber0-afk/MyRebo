@@ -11,6 +11,7 @@ import type {
 } from '@shared/documentModel';
 import type { SmartBoardSettings, EditorGridSettings } from '@shared/settings';
 import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
+import { computeWheelZoomFactor } from '@shared/platform';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   computeSnapAdjustment,
@@ -798,9 +799,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const invDir = inp.smartBoardSettings?.invertWheelZoom ? -1 : 1;
 
       if (e.ctrlKey || e.metaKey) {
-        const clampedDy = Math.max(-45, Math.min(45, e.deltaY));
-        const intensity = (e.ctrlKey ? 0.011 : 0.004 * speed * invDir);
-        const factor = Math.exp(-clampedDy * intensity);
+        const factor = computeWheelZoomFactor({
+          deltaY: e.deltaY,
+          deltaMode: e.deltaMode,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          speed,
+          invertWheelZoom: Boolean(inp.smartBoardSettings?.invertWheelZoom),
+        });
         const zoomed = zoomByFactor(cur, factor, pt.x, pt.y);
         pushInteractiveViewport(clampPanToSlide(zoomed, doc.slideWidth, doc.slideHeight));
         return;

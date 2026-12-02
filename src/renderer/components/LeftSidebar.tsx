@@ -27,6 +27,7 @@ import type {
   SlideFlowDocument,
   SlideLayoutKind,
 } from '@shared/documentModel';
+import { formatMenuShortcut } from '@shared/platform';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { searchPresentation } from '@engine/document/searchEngine';
 import { SlideThumbnail } from './SlideThumbnail';
@@ -246,7 +247,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
             className="sf-btn sf-icon-btn"
             style={{ minWidth: 22, minHeight: 22, padding: 2, marginLeft: 2 }}
             onClick={onCollapse}
-            title="Collapse Slides Panel (Cmd+\\)"
+            title={`Collapse Slides Panel (${formatMenuShortcut({ mod: true, key: '\\' })})`}
             aria-label="Collapse slides panel"
           >
             <PanelLeftClose size={13} strokeWidth={1.75} aria-hidden="true" />
