@@ -1,0 +1,138 @@
+import type { AnnotationItem, SlideFlowDocument } from './documentModel';
+
+export interface DisplayDescriptor {
+  id: number;
+  label: string;
+  bounds: { x: number; y: number; width: number; height: number };
+  workArea: { x: number; y: number; width: number; height: number };
+  size: { width: number; height: number };
+  scaleFactor: number;
+  isPrimary: boolean;
+  internal: boolean;
+}
+
+export type AudienceOutputState = 'normal' | 'black' | 'white' | 'frozen' | 'paused';
+
+export interface RadiologyFilter {
+  brightness: number; // 0.3..2.5, default 1
+  contrast: number; // 0.3..3.0, default 1
+  invert: boolean; // default false
+  grayscale: boolean; // default false
+}
+
+export const DEFAULT_RADIOLOGY_FILTER: RadiologyFilter = {
+  brightness: 1,
+  contrast: 1,
+  invert: false,
+  grayscale: false,
+};
+
+export interface NormalizedAudienceViewport {
+  centerSlideX: number;
+  centerSlideY: number;
+  relativeZoom: number; // presenterZoom / presenterFitZoom (1.0 = exact fit)
+}
+
+export interface CameraBookmark {
+  slot: 1 | 2 | 3 | 4;
+  label: string;
+  viewport: NormalizedAudienceViewport;
+  filter?: RadiologyFilter;
+}
+
+export interface WhiteboardState {
+  active: boolean;
+  theme: 'dark' | 'light';
+  showGrid: boolean;
+}
+
+export interface SplitCompareState {
+  active: boolean;
+  compareSlideIndex: number;
+  linkZoomPan: boolean;
+}
+
+export interface LivePresenterState {
+  isPresenting: boolean;
+  documentId: string | null;
+  currentSlideIndex: number;
+  totalSlides: number;
+  outputState: AudienceOutputState;
+  showPointer: boolean;
+  annotationsVisible?: boolean;
+  whiteboard?: WhiteboardState;
+  splitCompare?: SplitCompareState;
+  mmPerPt?: number | null;
+  laserPoint: { x: number; y: number; active: boolean } | null;
+  spotlightPoint: { x: number; y: number; radius: number; dimOpacity?: number; active: boolean } | null;
+  magnifierPoint: { x: number; y: number; scale: number; radius: number; active: boolean } | null;
+  audienceDisplayId: number | null;
+  presenterDisplayId: number | null;
+  interactiveDisplayIds?: number[];
+  windowedAudience: boolean;
+  mirrorMode: boolean;
+  audienceConnected: boolean;
+  audienceViewport: { zoom: number; panX: number; panY: number };
+  normalizedViewport?: NormalizedAudienceViewport | null;
+  compareNormalizedViewport?: NormalizedAudienceViewport | null;
+  radiologyFilter?: RadiologyFilter;
+  elapsedSeconds: number;
+  countdownSeconds: number;
+  timerRunning: boolean;
+  hasPendingEdits: boolean;
+}
+
+export interface AudienceMetrics {
+  displayId: number;
+  width: number;
+  height: number;
+}
+
+export type AudienceInputEvent =
+  | { type: 'annotation-add'; item: AnnotationItem }
+  | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number }
+  | { type: 'annotation-undo' }
+  | { type: 'annotation-redo' }
+  | { type: 'annotation-clear'; slideId: string }
+  | { type: 'pin-toggle'; slideId: string; itemId: string }
+  | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport }
+  | { type: 'slide-nav'; delta: 1 | -1 }
+  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null };
+
+export interface AudienceSyncPayload {
+  document?: SlideFlowDocument | null;
+  annotations?: Record<string, AnnotationItem[]>;
+  pdfBytesBase64?: string | null;
+  presenterState: LivePresenterState;
+}
+
+export interface FileOpenResult {
+  filePath: string;
+  fileName: string;
+  extension: string;
+  base64: string;
+  sizeBytes: number;
+}
+
+export interface SaveFileOptions {
+  defaultPath?: string;
+  base64: string;
+  filters?: Array<{ name: string; extensions: string[] }>;
+}
+
+export interface RecoveryEntry {
+  docId: string;
+  title: string;
+  filePath?: string;
+  savedAt: number;
+  documentJson: string;
+}
+
+export interface DisplayPreferences {
+  presenterDisplayId: number | null;
+  audienceDisplayId: number | null;
+  audienceDisplayIds?: number[];
+  interactiveDisplayIds?: number[];
+  windowedAudience: boolean;
+  mirrorMode: boolean;
+}

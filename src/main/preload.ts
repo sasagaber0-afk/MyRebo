@@ -1,0 +1,114 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AudienceInputEvent,
+  AudienceMetrics,
+  AudienceSyncPayload,
+  DisplayDescriptor,
+  DisplayPreferences,
+  FileOpenResult,
+  RecoveryEntry,
+  SaveFileOptions,
+} from '../shared/ipc';
+import type { AppSettings } from '../shared/settings';
+
+export interface SlideFlowBridge {
+  openPresentationDialog: () => Promise<FileOpenResult | null>;
+  openImageDialog: () => Promise<FileOpenResult | null>;
+  readFileByPath: (filePath: string) => Promise<FileOpenResult>;
+  saveFileDialog: (options: SaveFileOptions) => Promise<string | null>;
+  writeFileDirect: (filePath: string, base64: string) => Promise<boolean>;
+  confirmOverwriteOriginal: (fileName: string, reason: string) => Promise<'save-copy' | 'overwrite' | 'cancel'>;
+  openExternalSafe: (url: string) => Promise<boolean>;
+  listSampleFiles: () => Promise<Array<{ name: string; path: string }>>;
+  getDisplays: () => Promise<DisplayDescriptor[]>;
+  getDisplayPreferences: () => Promise<DisplayPreferences>;
+  setDisplayPreferences: (prefs: Partial<DisplayPreferences>) => Promise<DisplayPreferences>;
+  onDisplaysChanged: (cb: (displays: DisplayDescriptor[], reason: string) => void) => () => void;
+  openAudienceWindow: (windowed: boolean) => Promise<{ ok: boolean; display: DisplayDescriptor; displays?: DisplayDescriptor[] }>;
+  closeAudienceWindow: () => Promise<void>;
+  syncAudienceState: (payload: AudienceSyncPayload) => void;
+  onAudienceSync: (cb: (payload: AudienceSyncPayload) => void) => () => void;
+  onAudienceClosed: (cb: () => void) => () => void;
+  sendAudienceMetrics: (metrics: AudienceMetrics) => void;
+  onAudienceMetrics: (cb: (metrics: AudienceMetrics) => void) => () => void;
+  sendAudienceInput: (ev: AudienceInputEvent) => void;
+  onAudienceInput: (cb: (ev: AudienceInputEvent) => void) => () => void;
+  notifyAudienceReady: () => void;
+  onOpenFileRequest: (cb: (file: FileOpenResult) => void) => () => void;
+  consumePendingFile: () => Promise<FileOpenResult | null>;
+  loadSettings: () => Promise<AppSettings>;
+  saveSettings: (settings: AppSettings) => Promise<void>;
+  writeRecovery: (entry: RecoveryEntry) => Promise<void>;
+  clearRecovery: (docId: string) => Promise<void>;
+  listRecoveries: () => Promise<RecoveryEntry[]>;
+  clearAllRecoveries: () => Promise<void>;
+  printCurrentWindow: () => Promise<void>;
+  getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
+}
+
+const locHash =
+  (globalThis as unknown as { location?: { hash?: string } }).location?.hash ?? '';
+const windowRole: 'studio' | 'audience' = locHash.includes('audience') ? 'audience' : 'studio';
+
+const api: SlideFlowBridge = {
+  openPresentationDialog: () => ipcRenderer.invoke('dialog:open-presentation'),
+  openImageDialog: () => ipcRenderer.invoke('dialog:open-image'),
+  readFileByPath: (filePath) => ipcRenderer.invoke('file:read-path', filePath),
+  saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),
+  writeFileDirect: (filePath, base64) => ipcRenderer.invoke('file:write-direct', filePath, base64),
+  confirmOverwriteOriginal: (fileName, reason) =>
+    ipcRenderer.invoke('dialog:confirm-overwrite', fileName, reason),
+  openExternalSafe: (url) => ipcRenderer.invoke('shell:open-external-safe', url),
+  listSampleFiles: () => ipcRenderer.invoke('samples:list'),
+  getDisplays: () => ipcRenderer.invoke('displays:list'),
+  getDisplayPreferences: () => ipcRenderer.invoke('displays:get-prefs'),
+  setDisplayPreferences: (prefs) => ipcRenderer.invoke('displays:set-prefs', prefs),
+  onDisplaysChanged: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, displays: DisplayDescriptor[], reason: string) =>
+      cb(displays, reason);
+    ipcRenderer.on('displays:changed', handler);
+    return () => ipcRenderer.removeListener('displays:changed', handler);
+  },
+  openAudienceWindow: (windowed) => ipcRenderer.invoke('audience:open', windowed),
+  closeAudienceWindow: () => ipcRenderer.invoke('audience:close'),
+  syncAudienceState: (payload) => ipcRenderer.send('audience:sync', payload),
+  onAudienceSync: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: AudienceSyncPayload) => cb(payload);
+    ipcRenderer.on('audience:state', handler);
+    return () => ipcRenderer.removeListener('audience:state', handler);
+  },
+  onAudienceClosed: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('audience:closed', handler);
+    return () => ipcRenderer.removeListener('audience:closed', handler);
+  },
+  sendAudienceMetrics: (metrics) => ipcRenderer.send('audience:metrics', metrics),
+  onAudienceMetrics: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, metrics: AudienceMetrics) => cb(metrics);
+    ipcRenderer.on('audience:metrics', handler);
+    return () => ipcRenderer.removeListener('audience:metrics', handler);
+  },
+  sendAudienceInput: (ev) => ipcRenderer.send('audience:input', ev),
+  onAudienceInput: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: AudienceInputEvent) => cb(ev);
+    ipcRenderer.on('audience:input', handler);
+    return () => ipcRenderer.removeListener('audience:input', handler);
+  },
+  notifyAudienceReady: () => ipcRenderer.send('audience:ready'),
+  onOpenFileRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, file: FileOpenResult) => cb(file);
+    ipcRenderer.on('app:open-file', handler);
+    return () => ipcRenderer.removeListener('app:open-file', handler);
+  },
+  consumePendingFile: () => ipcRenderer.invoke('app:consume-pending-file'),
+  loadSettings: () => ipcRenderer.invoke('settings:load'),
+  saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
+  writeRecovery: (entry) => ipcRenderer.invoke('recovery:write', entry),
+  clearRecovery: (docId) => ipcRenderer.invoke('recovery:clear', docId),
+  listRecoveries: () => ipcRenderer.invoke('recovery:list'),
+  clearAllRecoveries: () => ipcRenderer.invoke('recovery:clear-all'),
+  printCurrentWindow: () => ipcRenderer.invoke('app:print'),
+  getAppInfo: () => ipcRenderer.invoke('app:info', windowRole),
+};
+
+contextBridge.exposeInMainWorld('slideflow', api);

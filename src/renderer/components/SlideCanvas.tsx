@@ -1,0 +1,1917 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnnotationItem,
+  AnnotationPoint,
+  ImageElement,
+  ShapeElement,
+  SlideElement,
+  SlideFlowDocument,
+  SlideModel,
+  TextElement,
+} from '@shared/documentModel';
+import type { SmartBoardSettings, EditorGridSettings } from '@shared/settings';
+import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
+import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import {
+  computeSnapAdjustment,
+  drawSelectionOverlay,
+  findElementsInMarquee,
+  getSelectionBounds,
+  hitTestSelectionHandles,
+  resizeElementWithHandle,
+  translateElement,
+  type HandleKind,
+  type SnapGuide,
+} from '@engine/editor/selectionEngine';
+import { getPdfBundle } from '@engine/parser/pdfParser';
+import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
+import {
+  clampPanToSlide,
+  fitSlide,
+  fromNormalizedViewport,
+  panBy,
+  screenToSlide,
+  slideToScreen,
+  toNormalizedViewport,
+  zoomAtPoint,
+  zoomByFactor,
+  type ViewportState,
+} from '@engine/zoom/zoomEngine';
+import { makeId } from '@engine/document/documentFactory';
+
+export type EditCanvasTool = 'select' | 'pan' | 'freeform' | 'crop';
+
+interface SlideCanvasProps {
+  doc: SlideFlowDocument;
+  slide: SlideModel;
+  mode: 'reading' | 'presenter' | 'smartboard' | 'edit' | 'audience';
+  renderer: SlideRenderer;
+  viewport: ViewportState;
+  onViewportChange: (next: ViewportState) => void;
+  onLiveViewportChange?: (next: ViewportState) => void;
+  annotations: AnnotationItem[];
+  annotationStore?: AnnotationStore;
+  annotationSettings?: AnnotationToolSettings;
+  onAnnotationsChanged?: () => void;
+  // CT/MRI Radiology adjustments
+  radiologyFilter?: RadiologyFilter;
+  onRadiologyFilterChange?: (next: RadiologyFilter) => void;
+  // Presenter pointer overlays
+  laserPoint?: { x: number; y: number; active: boolean } | null;
+  spotlightPoint?: { x: number; y: number; radius?: number; dimOpacity?: number; active: boolean } | null;
+  magnifierPoint?: { x: number; y: number; scale?: number; radius?: number; active: boolean } | null;
+  onPointerActivity?: (
+    kind: 'laser' | 'spotlight' | 'magnifier',
+    pt: { x: number; y: number; active: boolean } | null
+  ) => void;
+  // Navigation & links
+  onNextSlide?: () => void;
+  onPrevSlide?: () => void;
+  onJumpToSlide?: (index: number) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  // Edit mode controls
+  editTool?: EditCanvasTool;
+  selectedElementIds?: string[];
+  onSelectElements?: (ids: string[]) => void;
+  onPreviewElementsChange?: (elements: SlideElement[]) => void;
+  onCommitElementsChange?: (elements: SlideElement[], label: string) => void;
+  onCompleteFreeform?: (points: Array<{ x: number; y: number }>, bounds: { x: number; y: number; width: number; height: number }) => void;
+  gridSettings?: EditorGridSettings;
+  smartBoardSettings?: SmartBoardSettings;
+  hideAnnotations?: boolean;
+  whiteboard?: WhiteboardState | null;
+  cineScrollMode?: boolean;
+  calibratingRuler?: boolean;
+  audienceFrame?: {
+    visible: boolean;
+    aspectRatio: number;
+    mirrorMode: boolean;
+    outputState: AudienceOutputState;
+  } | null;
+  onAdjustPointerSize?: (delta: number) => void;
+  onAnnotationAdded?: (item: AnnotationItem) => void;
+  onAnnotationErased?: (slideId: string, pt: AnnotationPoint, radiusPt: number) => void;
+  onTogglePin?: (slideId: string, itemId: string) => void;
+  onCompleteCalibrationLine?: (distPt: number) => void;
+  onDiagnostics?: (diag: RenderDiagnostics) => void;
+  readOnly?: boolean;
+}
+
+type DragMode =
+  | { kind: 'none' }
+  | { kind: 'pan'; lastX: number; lastY: number }
+  | { kind: 'windowLevel'; startX: number; startY: number; initBrightness: number; initContrast: number }
+  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
+  | {
+      kind: 'move';
+      startSlideX: number;
+      startSlideY: number;
+      initialElements: SlideElement[];
+      moved: boolean;
+    }
+  | {
+      kind: 'handle';
+      handle: HandleKind;
+      startSlideX: number;
+      startSlideY: number;
+      initialElements: SlideElement[];
+      centerX: number;
+      centerY: number;
+      startAngleDeg: number;
+    }
+  | { kind: 'annotate'; kindName: AnnotationItem['kind']; points: AnnotationPoint[] }
+  | { kind: 'freeformDraw'; points: Array<{ x: number; y: number }> }
+  | { kind: 'touchSwipe'; startX: number; startY: number; pointerId: number };
+
+export const SlideCanvas: React.FC<SlideCanvasProps> = ({
+  doc,
+  slide,
+  mode,
+  renderer,
+  viewport,
+  onViewportChange,
+  onLiveViewportChange,
+  annotations,
+  annotationStore,
+  annotationSettings,
+  onAnnotationsChanged,
+  radiologyFilter,
+  onRadiologyFilterChange,
+  laserPoint,
+  spotlightPoint,
+  magnifierPoint,
+  onPointerActivity,
+  onNextSlide,
+  onPrevSlide,
+  onJumpToSlide,
+  onOpenExternalUrl,
+  editTool = 'select',
+  selectedElementIds = [],
+  onSelectElements,
+  onPreviewElementsChange,
+  onCommitElementsChange,
+  onCompleteFreeform,
+  gridSettings,
+  smartBoardSettings,
+  hideAnnotations = false,
+  whiteboard = null,
+  cineScrollMode = false,
+  calibratingRuler = false,
+  audienceFrame,
+  onAdjustPointerSize,
+  onAnnotationAdded,
+  onAnnotationErased,
+  onTogglePin,
+  onCompleteCalibrationLine,
+  onDiagnostics,
+  readOnly = false,
+}) => {
+  const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [isPanningUi, setIsPanningUi] = useState(false);
+  const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
+  const [guides, setGuides] = useState<SnapGuide[]>([]);
+  const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
+  const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [freeformPts, setFreeformPts] = useState<Array<{ x: number; y: number }>>([]);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editingTextValue, setEditingTextValue] = useState('');
+  const [textAnnotationPrompt, setTextAnnotationPrompt] = useState<{
+    slidePt: AnnotationPoint;
+    screenPt: { x: number; y: number };
+    value: string;
+    kind: 'text' | 'pin';
+  } | null>(null);
+  const [assetTick, setAssetTick] = useState(0);
+
+  const dragRef = useRef<DragMode>({ kind: 'none' });
+  const angleDraftRef = useRef<AnnotationPoint[] | null>(null);
+  const lastCineStepAtRef = useRef(0);
+  const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+  const threeFingerPanRef = useRef<{ midX: number; midY: number } | null>(null);
+
+  // Imperative viewport state for zero-lag 60-120fps pan/zoom without per-frame React re-renders
+  const liveViewportRef = useRef<ViewportState>(viewport);
+  const lastEmittedViewportRef = useRef<ViewportState | null>(null);
+  if (
+    lastEmittedViewportRef.current !== viewport &&
+    (viewport.zoom !== liveViewportRef.current.zoom ||
+      viewport.panX !== liveViewportRef.current.panX ||
+      viewport.panY !== liveViewportRef.current.panY ||
+      viewport.viewportWidth !== liveViewportRef.current.viewportWidth ||
+      viewport.viewportHeight !== liveViewportRef.current.viewportHeight)
+  ) {
+    liveViewportRef.current = viewport;
+  }
+
+  const onViewportChangeRef = useRef(onViewportChange);
+  onViewportChangeRef.current = onViewportChange;
+  const onLiveViewportChangeRef = useRef(onLiveViewportChange);
+  onLiveViewportChangeRef.current = onLiveViewportChange;
+  const onAdjustPointerSizeRef = useRef(onAdjustPointerSize);
+  onAdjustPointerSizeRef.current = onAdjustPointerSize;
+  const onNextSlideRef = useRef(onNextSlide);
+  onNextSlideRef.current = onNextSlide;
+  const onPrevSlideRef = useRef(onPrevSlide);
+  onPrevSlideRef.current = onPrevSlide;
+  const onCompleteCalibrationLineRef = useRef(onCompleteCalibrationLine);
+  onCompleteCalibrationLineRef.current = onCompleteCalibrationLine;
+  const marqueeRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const lastDiagAtRef = useRef(0);
+  const rafHandleRef = useRef<number | null>(null);
+  const interactiveFrameRef = useRef(false);
+  const settleTimerRef = useRef<number | null>(null);
+  const viewportSyncTimerRef = useRef<number | null>(null);
+  const lastPdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastPdfMetaRef = useRef<{
+    docId: string;
+    pageIndex: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+    dpr: number;
+  } | null>(null);
+  const pdfRenderSerialRef = useRef(0);
+
+  const activeElements = livePreviewElements ?? slide.elements;
+  const selectedElements = useMemo(
+    () => activeElements.filter((e) => selectedElementIds.includes(e.id)),
+    [activeElements, selectedElementIds]
+  );
+  const selectionBounds = useMemo(() => getSelectionBounds(selectedElements), [selectedElements]);
+
+  const renderInputsRef = useRef({
+    doc,
+    slide,
+    renderer,
+    mode,
+    readOnly,
+    annotations,
+    liveAnnotation,
+    livePreviewElements,
+    selectedElements,
+    guides,
+    marqueeBox,
+    freeformPts,
+    laserPoint,
+    spotlightPoint,
+    magnifierPoint,
+    annotationSettings,
+    gridSettings,
+    smartBoardSettings,
+    hideAnnotations,
+    whiteboard,
+    cineScrollMode,
+    calibratingRuler,
+    audienceFrame,
+    editingTextId,
+    onDiagnostics,
+  });
+  renderInputsRef.current = {
+    doc,
+    slide,
+    renderer,
+    mode,
+    readOnly,
+    annotations,
+    liveAnnotation,
+    livePreviewElements,
+    selectedElements,
+    guides,
+    marqueeBox,
+    freeformPts,
+    laserPoint,
+    spotlightPoint,
+    magnifierPoint,
+    annotationSettings,
+    gridSettings,
+    smartBoardSettings,
+    hideAnnotations,
+    whiteboard,
+    cineScrollMode,
+    calibratingRuler,
+    audienceFrame,
+    editingTextId,
+    onDiagnostics,
+  };
+
+  const drawFrame = useCallback((interactive: boolean) => {
+    const canvas = mainCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
+    const pdfCanvas = pdfCanvasRef.current;
+    if (!canvas || !overlayCanvas) return;
+
+    const inp = renderInputsRef.current;
+    const vp = liveViewportRef.current;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const w = Math.max(1, vp.viewportWidth);
+    const h = Math.max(1, vp.viewportHeight);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    if (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH) {
+      overlayCanvas.width = targetW;
+      overlayCanvas.height = targetH;
+    }
+
+    const pdfBundle = inp.doc.sourceFormat === 'pdf' ? getPdfBundle(inp.doc.id) : undefined;
+    const hasPdfBackdrop = Boolean(pdfBundle && inp.slide.pdfPageIndex && !inp.whiteboard?.active);
+
+    if (pdfCanvas) {
+      if (pdfCanvas.width !== targetW || pdfCanvas.height !== targetH) {
+        pdfCanvas.width = targetW;
+        pdfCanvas.height = targetH;
+      }
+      const pctx = pdfCanvas.getContext('2d');
+      if (pctx) {
+        if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
+          pctx.setTransform(1, 0, 0, 1, 0, 0);
+          pctx.clearRect(0, 0, targetW, targetH);
+          lastPdfMetaRef.current = null;
+        } else {
+          const pageIdx = inp.slide.pdfPageIndex - 1;
+          const meta = lastPdfMetaRef.current;
+          const snapshot = lastPdfCanvasRef.current;
+          const canBlitSnapshot =
+            Boolean(meta && snapshot && meta.docId === inp.doc.id && meta.pageIndex === pageIdx && snapshot.width > 0);
+
+          if (canBlitSnapshot && meta && snapshot) {
+            const zoomRatio = vp.zoom / Math.max(0.01, meta.zoom);
+            const scaleFactor = (vp.zoom * dpr) / Math.max(0.01, meta.zoom * meta.dpr);
+            const tx = (vp.panX - meta.panX * zoomRatio) * dpr;
+            const ty = (vp.panY - meta.panY * zoomRatio) * dpr;
+            pctx.setTransform(1, 0, 0, 1, 0, 0);
+            pctx.clearRect(0, 0, targetW, targetH);
+            pctx.save();
+            pctx.setTransform(scaleFactor, 0, 0, scaleFactor, tx, ty);
+            pctx.imageSmoothingEnabled = true;
+            pctx.imageSmoothingQuality = interactive ? 'low' : 'high';
+            pctx.drawImage(snapshot, 0, 0);
+            pctx.restore();
+          } else {
+            pctx.setTransform(1, 0, 0, 1, 0, 0);
+            pctx.clearRect(0, 0, targetW, targetH);
+          }
+
+          const needsCrispRender =
+            !interactive &&
+            (!meta ||
+              meta.docId !== inp.doc.id ||
+              meta.pageIndex !== pageIdx ||
+              Math.abs(meta.zoom - vp.zoom) > 0.0005 ||
+              Math.abs(meta.panX - vp.panX) > 0.4 ||
+              Math.abs(meta.panY - vp.panY) > 0.4 ||
+              meta.dpr !== dpr ||
+              snapshot?.width !== targetW ||
+              snapshot?.height !== targetH);
+
+          if (needsCrispRender) {
+            const serial = ++pdfRenderSerialRef.current;
+            const offscreen = lastPdfCanvasRef.current ?? document.createElement('canvas');
+            lastPdfCanvasRef.current = offscreen;
+            if (offscreen.width !== targetW || offscreen.height !== targetH) {
+              offscreen.width = targetW;
+              offscreen.height = targetH;
+            }
+            const octx = offscreen.getContext('2d');
+            if (octx) {
+              octx.setTransform(1, 0, 0, 1, 0, 0);
+              octx.clearRect(0, 0, targetW, targetH);
+              const snapVp = { ...vp };
+              void pdfBundle.renderPageViewport(pageIdx, octx, snapVp.zoom, snapVp.panX, snapVp.panY, dpr).then(() => {
+                if (pdfRenderSerialRef.current !== serial) return;
+                lastPdfMetaRef.current = {
+                  docId: inp.doc.id,
+                  pageIndex: pageIdx,
+                  zoom: snapVp.zoom,
+                  panX: snapVp.panX,
+                  panY: snapVp.panY,
+                  dpr,
+                };
+                const livePdfCanvas = pdfCanvasRef.current;
+                const livePctx = livePdfCanvas?.getContext('2d');
+                if (livePdfCanvas && livePctx && livePdfCanvas.width === targetW && livePdfCanvas.height === targetH) {
+                  livePctx.setTransform(1, 0, 0, 1, 0, 0);
+                  livePctx.clearRect(0, 0, targetW, targetH);
+                  livePctx.drawImage(offscreen, 0, 0);
+                }
+              });
+            }
+          }
+        }
+      }
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const renderSlide: SlideModel = inp.livePreviewElements
+        ? { ...inp.slide, elements: inp.livePreviewElements }
+        : inp.slide;
+      const allAnnotations = inp.liveAnnotation ? [...inp.annotations, inp.liveAnnotation] : inp.annotations;
+
+      const diag = inp.renderer.renderSlideToCanvas(
+        ctx,
+        inp.doc,
+        renderSlide,
+        vp,
+        dpr,
+        {
+          laserPoint: inp.laserPoint,
+          spotlightPoint: inp.spotlightPoint
+            ? {
+                ...inp.spotlightPoint,
+                radius: inp.spotlightPoint.radius ?? inp.annotationSettings?.spotlightRadius ?? 64,
+                dimOpacity: inp.spotlightPoint.dimOpacity ?? inp.annotationSettings?.focusDimOpacity ?? 0.56,
+              }
+            : null,
+          magnifierPoint: inp.magnifierPoint
+            ? {
+                ...inp.magnifierPoint,
+                scale: inp.magnifierPoint.scale ?? inp.annotationSettings?.magnifierScale ?? 2.5,
+                radius: inp.magnifierPoint.radius ?? inp.annotationSettings?.magnifierRadius ?? 68,
+              }
+            : null,
+          showGrid: inp.mode === 'edit' && inp.gridSettings?.showGrid,
+          gridSizePt: inp.gridSettings?.gridSizePt ?? 12,
+          editingElementId: inp.editingTextId,
+          skipBaseBackdrop: hasPdfBackdrop,
+          pdfBackdropCanvas: hasPdfBackdrop ? pdfCanvas : null,
+          hideAnnotations: inp.hideAnnotations,
+          whiteboard: inp.whiteboard,
+          interactive,
+        },
+        allAnnotations
+      );
+      if (inp.onDiagnostics) {
+        const now = performance.now();
+        if (now - lastDiagAtRef.current >= 180) {
+          lastDiagAtRef.current = now;
+          inp.onDiagnostics(diag);
+        }
+      }
+    }
+
+    const octx = overlayCanvas.getContext('2d');
+    if (octx) {
+      octx.setTransform(1, 0, 0, 1, 0, 0);
+      octx.clearRect(0, 0, targetW, targetH);
+      if (inp.mode === 'presenter' && inp.audienceFrame?.visible) {
+        const af = inp.audienceFrame;
+        const aspect = Math.max(0.4, Math.min(4.0, af.aspectRatio || 16 / 9));
+        const audW = 1000;
+        const audH = Math.max(220, Math.round(1000 / aspect));
+        const audVp = af.mirrorMode
+          ? fromNormalizedViewport(
+              toNormalizedViewport(vp, inp.doc.slideWidth, inp.doc.slideHeight, 32),
+              audW,
+              audH,
+              inp.doc.slideWidth,
+              inp.doc.slideHeight,
+              0
+            )
+          : fitSlide(audW, audH, inp.doc.slideWidth, inp.doc.slideHeight, 0);
+
+        const tlSlide = screenToSlide(audVp, 0, 0);
+        const brSlide = screenToSlide(audVp, audW, audH);
+        const minX = Math.max(0, Math.min(inp.doc.slideWidth, tlSlide.x));
+        const minY = Math.max(0, Math.min(inp.doc.slideHeight, tlSlide.y));
+        const maxX = Math.max(0, Math.min(inp.doc.slideWidth, brSlide.x));
+        const maxY = Math.max(0, Math.min(inp.doc.slideHeight, brSlide.y));
+
+        if (maxX - minX > 2 && maxY - minY > 2) {
+          const tl = slideToScreen(vp, minX, minY);
+          const br = slideToScreen(vp, maxX, maxY);
+          const pad = 2;
+          const bx = Math.max(pad, Math.min(w - pad, tl.x));
+          const by = Math.max(pad, Math.min(h - pad, tl.y));
+          const bx2 = Math.max(pad, Math.min(w - pad, br.x));
+          const by2 = Math.max(pad, Math.min(h - pad, br.y));
+          const bw = Math.max(8, bx2 - bx);
+          const bh = Math.max(8, by2 - by);
+
+          const isHalted = af.outputState === 'black' || af.outputState === 'white' || af.outputState === 'frozen';
+          const accent =
+            af.outputState === 'frozen'
+              ? '#F59E0B'
+              : af.outputState === 'black' || af.outputState === 'white'
+              ? '#EF4444'
+              : af.mirrorMode
+              ? '#38BDF8'
+              : '#10B981';
+          const tagLabel =
+            af.outputState === 'frozen'
+              ? 'AUDIENCE FROZEN'
+              : af.outputState === 'black'
+              ? 'AUDIENCE BLACK'
+              : af.outputState === 'white'
+              ? 'AUDIENCE WHITE'
+              : af.mirrorMode
+              ? 'AUDIENCE VIEW'
+              : 'AUDIENCE FULL SLIDE';
+
+          octx.save();
+          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          // Outer dark contrast halo
+          octx.strokeStyle = 'rgba(2, 6, 23, 0.78)';
+          octx.lineWidth = 4;
+          octx.setLineDash([8, 5]);
+          octx.strokeRect(bx, by, bw, bh);
+
+          // Colored dashed frame
+          octx.strokeStyle = accent;
+          octx.lineWidth = 1.8;
+          octx.strokeRect(bx, by, bw, bh);
+
+          // Crisp corner brackets
+          octx.setLineDash([]);
+          const cs = Math.min(14, bw * 0.2, bh * 0.2);
+          octx.lineWidth = 2.6;
+          octx.beginPath();
+          octx.moveTo(bx, by + cs);
+          octx.lineTo(bx, by);
+          octx.lineTo(bx + cs, by);
+          octx.moveTo(bx + bw - cs, by);
+          octx.lineTo(bx + bw, by);
+          octx.lineTo(bx + bw, by + cs);
+          octx.moveTo(bx + bw, by + bh - cs);
+          octx.lineTo(bx + bw, by + bh);
+          octx.lineTo(bx + bw - cs, by + bh);
+          octx.moveTo(bx + cs, by + bh);
+          octx.lineTo(bx, by + bh);
+          octx.lineTo(bx, by + bh - cs);
+          octx.stroke();
+
+          // Tag pill
+          octx.font = '700 10px Inter, sans-serif';
+          const tw = octx.measureText(tagLabel).width;
+          const pw = tw + 14;
+          const ph = 18;
+          const px = Math.min(w - pw - 6, Math.max(6, bx + 6));
+          const py = by + 6 + ph < h ? by + 6 : Math.max(6, by - ph - 4);
+          octx.fillStyle = isHalted ? 'rgba(127, 29, 29, 0.9)' : 'rgba(2, 6, 23, 0.86)';
+          octx.strokeStyle = accent;
+          octx.lineWidth = 1;
+          octx.beginPath();
+          octx.roundRect(px, py, pw, ph, 5);
+          octx.fill();
+          octx.stroke();
+          octx.fillStyle = '#F8FAFC';
+          octx.textAlign = 'left';
+          octx.textBaseline = 'middle';
+          octx.fillText(tagLabel, px + 7, py + ph / 2);
+          octx.restore();
+        }
+      }
+
+      if (inp.mode === 'edit' && !inp.readOnly) {
+        drawSelectionOverlay(octx, inp.selectedElements, vp, dpr, inp.guides, inp.marqueeBox);
+
+        if (inp.freeformPts.length > 0) {
+          octx.save();
+          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          octx.strokeStyle = '#3B82F6';
+          octx.lineWidth = 2;
+          octx.beginPath();
+          inp.freeformPts.forEach((p, idx) => {
+            const sp = slideToScreen(vp, p.x, p.y);
+            if (idx === 0) octx.moveTo(sp.x, sp.y);
+            else octx.lineTo(sp.x, sp.y);
+          });
+          octx.stroke();
+          octx.restore();
+        }
+      }
+    }
+  }, []);
+
+  const scheduleFrame = useCallback(
+    (interactive: boolean) => {
+      if (interactive) interactiveFrameRef.current = true;
+      if (rafHandleRef.current !== null) return;
+      rafHandleRef.current = window.requestAnimationFrame(() => {
+        rafHandleRef.current = null;
+        const isInter = interactiveFrameRef.current;
+        interactiveFrameRef.current = false;
+        drawFrame(isInter);
+        if (isInter) {
+          onLiveViewportChangeRef.current?.(liveViewportRef.current);
+        }
+      });
+    },
+    [drawFrame]
+  );
+
+  const pushInteractiveViewport = useCallback(
+    (next: ViewportState) => {
+      liveViewportRef.current = next;
+      scheduleFrame(true);
+
+      if (viewportSyncTimerRef.current === null) {
+        viewportSyncTimerRef.current = window.setTimeout(() => {
+          viewportSyncTimerRef.current = null;
+          lastEmittedViewportRef.current = liveViewportRef.current;
+          onViewportChangeRef.current(liveViewportRef.current);
+        }, 80);
+      }
+
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null;
+        if (viewportSyncTimerRef.current !== null) {
+          window.clearTimeout(viewportSyncTimerRef.current);
+          viewportSyncTimerRef.current = null;
+        }
+        lastEmittedViewportRef.current = liveViewportRef.current;
+        onViewportChangeRef.current(liveViewportRef.current);
+        onLiveViewportChangeRef.current?.(liveViewportRef.current);
+        scheduleFrame(false);
+      }, 120);
+    },
+    [scheduleFrame]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rafHandleRef.current !== null) window.cancelAnimationFrame(rafHandleRef.current);
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+      if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
+    };
+  }, []);
+
+  // Subscribe to progressive image decoding readiness
+  useEffect(() => {
+    return renderer.imageCache.subscribeReady(() => {
+      setAssetTick((t) => t + 1);
+    });
+  }, [renderer]);
+
+  // Track viewport container resizing smoothly without re-subscribing on every pan/zoom
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(100, Math.round(entry.contentRect.width));
+        const h = Math.max(100, Math.round(entry.contentRect.height));
+        const vp = liveViewportRef.current;
+        if (w !== vp.viewportWidth || h !== vp.viewportHeight) {
+          if (mode === 'audience') {
+            return;
+          }
+          const norm = toNormalizedViewport(vp, doc.slideWidth, doc.slideHeight, 32);
+          const next = fromNormalizedViewport(norm, w, h, doc.slideWidth, doc.slideHeight, 32);
+          liveViewportRef.current = next;
+          lastEmittedViewportRef.current = next;
+          onViewportChangeRef.current(next);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [doc.slideWidth, doc.slideHeight, mode, readOnly]);
+
+  // Spacebar panning support
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Reset inline editing and angle draft when switching slides or tools
+  useEffect(() => {
+    setEditingTextId(null);
+    setLivePreviewElements(null);
+    setGuides([]);
+    setMarqueeBox(null);
+    angleDraftRef.current = null;
+    setLiveAnnotation(null);
+  }, [effectiveSlideId, annotationSettings?.tool]);
+
+  const lastScheduledVpRef = useRef<ViewportState>(viewport);
+
+  // Main vector + PDF + selection rendering loop (driven by scheduleFrame)
+  useEffect(() => {
+    const vpOnlyChanged = lastScheduledVpRef.current !== viewport;
+    lastScheduledVpRef.current = viewport;
+    if (!vpOnlyChanged || (viewportSyncTimerRef.current === null && settleTimerRef.current === null)) {
+      scheduleFrame(false);
+    }
+  }, [
+    doc,
+    slide,
+    viewport,
+    renderer,
+    mode,
+    readOnly,
+    annotations,
+    liveAnnotation,
+    livePreviewElements,
+    selectedElements,
+    guides,
+    marqueeBox,
+    freeformPts,
+    laserPoint,
+    spotlightPoint,
+    magnifierPoint,
+    annotationSettings,
+    gridSettings,
+    smartBoardSettings,
+    hideAnnotations,
+    whiteboard,
+    cineScrollMode,
+    calibratingRuler,
+    audienceFrame,
+    editingTextId,
+    assetTick,
+    onDiagnostics,
+    scheduleFrame,
+  ]);
+
+  const getLocalScreenCoords = useCallback((clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return { x: clientX, y: clientY };
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }, []);
+
+  // Native non-passive wheel listener:
+  // - Trackpad pinch / Cmd+Wheel / 2-finger Up-Down = Zoom at cursor
+  // - Option+Wheel with Spotlight/Magnifier active = Adjust circle radius
+  // - Shift+Wheel / Pure horizontal 2-finger = Pan
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || (mode === 'audience' && readOnly)) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const inp = renderInputsRef.current;
+      const activeTool = inp.annotationSettings?.tool ?? 'none';
+
+      if (e.altKey && mode !== 'edit' && (activeTool === 'spotlight' || activeTool === 'magnifier')) {
+        const curR =
+          activeTool === 'magnifier'
+            ? inp.annotationSettings?.magnifierRadius ?? 68
+            : inp.annotationSettings?.spotlightRadius ?? 64;
+        const mag = curR <= 42 ? 4 : 8;
+        onAdjustPointerSizeRef.current?.(e.deltaY < 0 ? mag : -mag);
+        return;
+      }
+
+      // Cine Stack Scroll (Option+Scroll outside loupe, OR when Cine Scroll Mode is toggled on)
+      if (mode !== 'edit' && (inp.cineScrollMode || e.altKey) && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        const now = performance.now();
+        if (now - lastCineStepAtRef.current >= 90 && Math.abs(e.deltaY) > 4) {
+          lastCineStepAtRef.current = now;
+          if (e.deltaY > 0) onNextSlideRef.current?.();
+          else onPrevSlideRef.current?.();
+        }
+        return;
+      }
+
+      const pt = getLocalScreenCoords(e.clientX, e.clientY);
+      const cur = liveViewportRef.current;
+      const speed = Math.max(0.4, Math.min(2.2, inp.smartBoardSettings?.wheelZoomSpeed ?? 1.0));
+      const invDir = inp.smartBoardSettings?.invertWheelZoom ? -1 : 1;
+
+      if (e.ctrlKey || e.metaKey) {
+        const clampedDy = Math.max(-45, Math.min(45, e.deltaY));
+        const intensity = (e.ctrlKey ? 0.011 : 0.004 * speed * invDir);
+        const factor = Math.exp(-clampedDy * intensity);
+        const zoomed = zoomByFactor(cur, factor, pt.x, pt.y);
+        pushInteractiveViewport(clampPanToSlide(zoomed, doc.slideWidth, doc.slideHeight));
+        return;
+      }
+
+      if (e.shiftKey) {
+        const panned = panBy(cur, -e.deltaX - e.deltaY, 0);
+        pushInteractiveViewport(clampPanToSlide(panned, doc.slideWidth, doc.slideHeight));
+        return;
+      }
+
+      if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) * 0.85) {
+        const clampedDy = Math.max(-55, Math.min(55, e.deltaY));
+        const baseIntensity = e.deltaMode !== 0 ? 0.065 : 0.0042;
+        const factor = Math.exp(-clampedDy * baseIntensity * speed * invDir);
+        const zoomed = zoomByFactor(cur, factor, pt.x, pt.y);
+        pushInteractiveViewport(clampPanToSlide(zoomed, doc.slideWidth, doc.slideHeight));
+      } else {
+        const panned = panBy(cur, -e.deltaX, 0);
+        pushInteractiveViewport(clampPanToSlide(panned, doc.slideWidth, doc.slideHeight));
+      }
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleNativeWheel);
+  }, [mode, readOnly, getLocalScreenCoords, pushInteractiveViewport, doc.slideWidth, doc.slideHeight]);
+
+  const commitInlineTextEdit = useCallback(() => {
+    if (!editingTextId) return;
+    const target = slide.elements.find((e) => e.id === editingTextId);
+    if (target && (target.type === 'text' || target.type === 'shape')) {
+      const lines = editingTextValue.split('\n');
+      const templatePara =
+        target.type === 'text'
+          ? target.paragraphs[0]
+          : target.paragraphs?.[0] ?? {
+              id: makeId('p'),
+              align: 'center' as const,
+              listType: 'none' as const,
+              level: 0,
+              lineSpacing: 1.2,
+              spaceBefore: 0,
+              spaceAfter: 4,
+              runs: [
+                {
+                  id: makeId('r'),
+                  text: '',
+                  fontFamily: 'Inter',
+                  fontSize: 18,
+                  color: '#0F172A',
+                },
+              ],
+            };
+      const baseRun = templatePara.runs[0] ?? {
+        id: makeId('r'),
+        text: '',
+        fontFamily: 'Inter',
+        fontSize: 18,
+        color: '#0F172A',
+      };
+      const nextParagraphs = lines.map((ln, idx) => {
+        const existingP =
+          target.type === 'text' ? target.paragraphs[idx] : target.paragraphs?.[idx];
+        return {
+          ...(existingP ?? templatePara),
+          id: existingP?.id ?? makeId('p'),
+          runs: [
+            {
+              ...(existingP?.runs[0] ?? baseRun),
+              id: existingP?.runs[0]?.id ?? makeId('r'),
+              text: ln,
+            },
+          ],
+        };
+      });
+
+      const nextElements = slide.elements.map((el) =>
+        el.id === editingTextId ? { ...el, paragraphs: nextParagraphs } : el
+      );
+      onCommitElementsChange?.(nextElements, 'Edit Text');
+    }
+    setEditingTextId(null);
+  }, [editingTextId, editingTextValue, slide.elements, onCommitElementsChange]);
+
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (mode === 'audience' && readOnly) return;
+      const curVp = liveViewportRef.current;
+      const screen = getLocalScreenCoords(e.clientX, e.clientY);
+      const slidePt = screenToSlide(curVp, screen.x, screen.y);
+
+      if (mode === 'edit' && !readOnly) {
+        const hit = renderer.hitTestElementAtPoint(slide, slidePt.x, slidePt.y);
+        if (hit && !hit.locked && (hit.type === 'text' || hit.type === 'shape')) {
+          const textVal =
+            hit.type === 'text'
+              ? hit.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n')
+              : (hit.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join('')).join('\n');
+          setEditingTextId(hit.id);
+          setEditingTextValue(textVal);
+          onSelectElements?.([hit.id]);
+          return;
+        }
+      }
+
+      // Double-click zoom toggle between fitSlide and 250% cursor-centered
+      const fitVp = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
+      const nextVp =
+        curVp.zoom > fitVp.zoom * 1.35
+          ? fitVp
+          : clampPanToSlide(zoomAtPoint(curVp, 2.5, screen.x, screen.y), doc.slideWidth, doc.slideHeight);
+      liveViewportRef.current = nextVp;
+      lastEmittedViewportRef.current = nextVp;
+      onViewportChange(nextVp);
+      onLiveViewportChangeRef.current?.(nextVp);
+      scheduleFrame(false);
+    },
+    [mode, readOnly, getLocalScreenCoords, renderer, slide, onSelectElements, onViewportChange, doc.slideWidth, doc.slideHeight, scheduleFrame]
+  );
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (mode === 'audience' && readOnly) return;
+      const curVp = liveViewportRef.current;
+      const screen = getLocalScreenCoords(e.clientX, e.clientY);
+      const slidePt = screenToSlide(curVp, screen.x, screen.y);
+
+      // Track multi-touch pinch & 3-finger pan gestures (integrated across Reading, Presenter & Edit)
+      if (e.pointerType === 'touch') {
+        if (smartBoardSettings?.touchLock && annotationSettings?.tool === 'none') {
+          return;
+        }
+        activeTouchesRef.current.set(e.pointerId, screen);
+        if (activeTouchesRef.current.size === 3) {
+          const pts = [...activeTouchesRef.current.values()];
+          const midX = (pts[0].x + pts[1].x + pts[2].x) / 3;
+          const midY = (pts[0].y + pts[1].y + pts[2].y) / 3;
+          threeFingerPanRef.current = { midX, midY };
+          pinchStartRef.current = null;
+          dragRef.current = { kind: 'none' };
+          setLiveAnnotation(null);
+          setIsPanningUi(true);
+          return;
+        }
+        if (activeTouchesRef.current.size === 2 && (smartBoardSettings?.twoFingerPinchZoom ?? true)) {
+          const pts = [...activeTouchesRef.current.values()];
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          pinchStartRef.current = { dist: Math.max(1, dist), midX, midY };
+          threeFingerPanRef.current = null;
+          dragRef.current = { kind: 'none' };
+          setLiveAnnotation(null);
+          setIsPanningUi(false);
+          return;
+        }
+      }
+
+      if (editingTextId) {
+        commitInlineTextEdit();
+      }
+
+      // Right-click drag for CT/MRI Window/Level (Brightness & Contrast) in Reading / Presenter modes
+      if (e.button === 2 && mode !== 'edit') {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
+        dragRef.current = {
+          kind: 'windowLevel',
+          startX: screen.x,
+          startY: screen.y,
+          initBrightness: curFilter.brightness,
+          initContrast: curFilter.contrast,
+        };
+        setWlHud({ brightness: curFilter.brightness, contrast: curFilter.contrast });
+        return;
+      }
+
+      // Middle click or Space+Left click or explicit Pan tool
+      if (e.button === 1 || (e.button === 0 && (spacePressed || (mode === 'edit' && editTool === 'pan')))) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
+        setIsPanningUi(true);
+        return;
+      }
+
+      // Smart Board Stylus (pen) automatic eraser-tail & pen-auto-ink support even while touch pans
+      const rawTool = annotationSettings?.tool ?? 'none';
+      const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
+      const effectiveTool =
+        mode !== 'edit'
+          ? isStylusEraser
+            ? 'eraser'
+            : e.pointerType === 'pen' && rawTool === 'none' && (smartBoardSettings?.penAutoInk ?? true)
+            ? 'pen'
+            : rawTool
+          : 'none';
+
+      // Quiz Pin click-to-reveal (works in Pan or Pin tool, locally and on Smart Board)
+      if (mode !== 'edit' && (rawTool === 'none' || rawTool === 'pin') && e.button === 0) {
+        const pinHitRadius = 15 / curVp.zoom;
+        for (let i = annotations.length - 1; i >= 0; i--) {
+          const it = annotations[i];
+          if (it.kind === 'pin' && it.points.length > 0) {
+            if (Math.hypot(it.points[0].x - slidePt.x, it.points[0].y - slidePt.y) <= pinHitRadius) {
+              onTogglePin?.(effectiveSlideId, it.id);
+              return;
+            }
+          }
+        }
+      }
+
+      // Active Annotation / Pointer / Focus-Shape Tools (Reading / Presenter / SmartBoard / Interactive Audience)
+      if (mode !== 'edit' && effectiveTool !== 'none') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        if (effectiveTool === 'laser' || effectiveTool === 'spotlight' || effectiveTool === 'magnifier') {
+          onPointerActivity?.(effectiveTool, { x: slidePt.x, y: slidePt.y, active: true });
+          return;
+        }
+        if (effectiveTool === 'eraser') {
+          const eraseRadius = 16 / curVp.zoom;
+          if (annotationStore?.eraseAtPoint(effectiveSlideId, slidePt, eraseRadius)) {
+            onAnnotationsChanged?.();
+          }
+          onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
+          dragRef.current = { kind: 'annotate', kindName: 'pen', points: [] }; // track continuous erase
+          return;
+        }
+        if (effectiveTool === 'text' || effectiveTool === 'pin') {
+          setTextAnnotationPrompt({ slidePt, screenPt: screen, value: '', kind: effectiveTool });
+          return;
+        }
+        if (effectiveTool === 'angle') {
+          const draft = angleDraftRef.current;
+          if (!draft) {
+            const pts: AnnotationPoint[] = [{ x: slidePt.x, y: slidePt.y }];
+            angleDraftRef.current = pts;
+            dragRef.current = { kind: 'annotate', kindName: 'angle', points: pts };
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, [pts[0], pts[0]]));
+            }
+          } else if (draft.length === 1) {
+            const pts: AnnotationPoint[] = [draft[0], { x: slidePt.x, y: slidePt.y }];
+            angleDraftRef.current = pts;
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, [pts[0], pts[1], pts[1]]));
+            }
+          } else {
+            const finalPts: AnnotationPoint[] = [draft[0], draft[1], { x: slidePt.x, y: slidePt.y }];
+            angleDraftRef.current = null;
+            setLiveAnnotation(null);
+            if (annotationSettings) {
+              const item = createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, finalPts);
+              if (annotationStore) {
+                annotationStore.addItem(item);
+                onAnnotationsChanged?.();
+              }
+              onAnnotationAdded?.(item);
+            }
+          }
+          return;
+        }
+        const pressure = smartBoardSettings?.stylusPressureEnabled ? e.pressure || 0.5 : 0.5;
+        const annKind = effectiveTool as AnnotationItem['kind'];
+        const pts: AnnotationPoint[] = [{ x: slidePt.x, y: slidePt.y, pressure }];
+        dragRef.current = { kind: 'annotate', kindName: annKind, points: pts };
+        if (annotationSettings) {
+          setLiveAnnotation(createAnnotationItem(effectiveSlideId, annKind, annotationSettings, pts));
+        }
+        return;
+      }
+
+      // Integrated single-finger touch gestures when no annotation tool is active
+      if (mode !== 'edit' && e.pointerType === 'touch' && rawTool === 'none') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const fitZoom = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
+        if (curVp.zoom > fitZoom * 1.05) {
+          dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
+          setIsPanningUi(true);
+        } else {
+          dragRef.current = { kind: 'touchSwipe', startX: screen.x, startY: screen.y, pointerId: e.pointerId };
+        }
+        return;
+      }
+
+      // Reading/Presenter hyperlink click or one-hand mouse drag pan
+      if (mode !== 'edit' && e.button === 0) {
+        const linkHit = renderer.hitTestHyperlink(slide, slidePt.x, slidePt.y);
+        if (linkHit) {
+          if (linkHit.hyperlink.type === 'slide') {
+            const m = linkHit.hyperlink.target.match(/slide(\d+)\.xml/i);
+            const idx = m ? Math.max(0, parseInt(m[1], 10) - 1) : 0;
+            onJumpToSlide?.(idx);
+          } else {
+            onOpenExternalUrl?.(linkHit.hyperlink.target);
+          }
+          return;
+        }
+        // Left-click drag pans effortlessly when viewing zoomed CT/MRI slides
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
+        setIsPanningUi(true);
+        return;
+      }
+
+      // Edit Mode Interactions
+      if (mode === 'edit' && !readOnly && e.button === 0) {
+        if (editTool === 'freeform') {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragRef.current = { kind: 'freeformDraw', points: [{ x: slidePt.x, y: slidePt.y }] };
+          setFreeformPts([{ x: slidePt.x, y: slidePt.y }]);
+          return;
+        }
+
+        // 1. Check selection handles first (zoom-invariant!)
+        const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+        const hitHandle = hitTestSelectionHandles(selectedElements, slidePt.x, slidePt.y, curVp, isTouch);
+        if (hitHandle && selectionBounds && !selectedElements.some((el) => el.locked)) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const cx = selectionBounds.x + selectionBounds.width / 2;
+          const cy = selectionBounds.y + selectionBounds.height / 2;
+          const startAngleDeg = (Math.atan2(slidePt.y - cy, slidePt.x - cx) * 180) / Math.PI;
+          dragRef.current = {
+            kind: 'handle',
+            handle: hitHandle,
+            startSlideX: slidePt.x,
+            startSlideY: slidePt.y,
+            initialElements: structuredClone(slide.elements),
+            centerX: cx,
+            centerY: cy,
+            startAngleDeg,
+          };
+          return;
+        }
+
+        // 2. Check element hit
+        const hitEl = renderer.hitTestElementAtPoint(slide, slidePt.x, slidePt.y);
+        if (hitEl) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          let nextSel = selectedElementIds;
+          if (e.shiftKey) {
+            nextSel = selectedElementIds.includes(hitEl.id)
+              ? selectedElementIds.filter((id) => id !== hitEl.id)
+              : [...selectedElementIds, hitEl.id];
+            onSelectElements?.(nextSel);
+          } else if (!selectedElementIds.includes(hitEl.id)) {
+            nextSel = [hitEl.id];
+            onSelectElements?.(nextSel);
+          }
+
+          if (!hitEl.locked) {
+            dragRef.current = {
+              kind: 'move',
+              startSlideX: slidePt.x,
+              startSlideY: slidePt.y,
+              initialElements: structuredClone(slide.elements),
+              moved: false,
+            };
+          }
+          return;
+        }
+
+        // 3. Empty canvas click -> Marquee box selection
+        e.currentTarget.setPointerCapture(e.pointerId);
+        if (!e.shiftKey) onSelectElements?.([]);
+        dragRef.current = {
+          kind: 'marquee',
+          startX: slidePt.x,
+          startY: slidePt.y,
+          curX: slidePt.x,
+          curY: slidePt.y,
+        };
+        const initialBox = { x1: slidePt.x, y1: slidePt.y, x2: slidePt.x, y2: slidePt.y };
+        marqueeRef.current = initialBox;
+        setMarqueeBox(initialBox);
+      }
+    },
+    [
+      mode,
+      readOnly,
+      getLocalScreenCoords,
+      doc.slideWidth,
+      doc.slideHeight,
+      smartBoardSettings,
+      annotationSettings,
+      radiologyFilter,
+      editingTextId,
+      commitInlineTextEdit,
+      spacePressed,
+      editTool,
+      onPointerActivity,
+      annotationStore,
+      slide,
+      effectiveSlideId,
+      onAnnotationsChanged,
+      renderer,
+      annotations,
+      onJumpToSlide,
+      onOpenExternalUrl,
+      onAnnotationErased,
+      onAnnotationAdded,
+      onTogglePin,
+      selectedElements,
+      selectionBounds,
+      selectedElementIds,
+      onSelectElements,
+    ]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (mode === 'audience' && readOnly) return;
+      const curVp = liveViewportRef.current;
+      const screen = getLocalScreenCoords(e.clientX, e.clientY);
+      const slidePt = screenToSlide(curVp, screen.x, screen.y);
+
+      // Three-finger touch pan & two-finger pinch zoom
+      if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+        activeTouchesRef.current.set(e.pointerId, screen);
+        if (activeTouchesRef.current.size === 3 && threeFingerPanRef.current) {
+          const pts = [...activeTouchesRef.current.values()];
+          const midX = (pts[0].x + pts[1].x + pts[2].x) / 3;
+          const midY = (pts[0].y + pts[1].y + pts[2].y) / 3;
+          const dx = midX - threeFingerPanRef.current.midX;
+          const dy = midY - threeFingerPanRef.current.midY;
+          threeFingerPanRef.current = { midX, midY };
+          pushInteractiveViewport(clampPanToSlide(panBy(curVp, dx, dy), doc.slideWidth, doc.slideHeight));
+          return;
+        }
+        if (activeTouchesRef.current.size === 2 && pinchStartRef.current) {
+          const pts = [...activeTouchesRef.current.values()];
+          const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          const ratio = dist / pinchStartRef.current.dist;
+          const panDx = midX - pinchStartRef.current.midX;
+          const panDy = midY - pinchStartRef.current.midY;
+          const panned = panBy(curVp, panDx, panDy);
+          const next = clampPanToSlide(zoomByFactor(panned, ratio, midX, midY), doc.slideWidth, doc.slideHeight);
+          pushInteractiveViewport(next);
+          pinchStartRef.current = { dist, midX, midY };
+          return;
+        }
+      }
+
+      const tool = annotationSettings?.tool ?? 'none';
+      if (mode !== 'edit' && (tool === 'laser' || tool === 'spotlight' || tool === 'magnifier')) {
+        onPointerActivity?.(tool, {
+          x: slidePt.x,
+          y: slidePt.y,
+          active: e.pointerType === 'mouse' ? true : e.buttons > 0 || tool === 'laser',
+        });
+        if (e.buttons === 0) return;
+      }
+
+      if (mode !== 'edit' && tool === 'angle' && angleDraftRef.current && e.buttons === 0 && annotationSettings) {
+        setLiveAnnotation(
+          createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, [...angleDraftRef.current, slidePt])
+        );
+        return;
+      }
+
+      const d = dragRef.current;
+      if (d.kind === 'none') return;
+
+      if (d.kind === 'pan') {
+        const dx = screen.x - d.lastX;
+        const dy = screen.y - d.lastY;
+        d.lastX = screen.x;
+        d.lastY = screen.y;
+        pushInteractiveViewport(clampPanToSlide(panBy(curVp, dx, dy), doc.slideWidth, doc.slideHeight));
+        return;
+      }
+
+      if (d.kind === 'windowLevel') {
+        const dx = screen.x - d.startX;
+        const dy = screen.y - d.startY;
+        const contrast = Math.round(Math.min(3.0, Math.max(0.3, d.initContrast + dx * 0.006)) * 100) / 100;
+        const brightness = Math.round(Math.min(2.5, Math.max(0.3, d.initBrightness - dy * 0.005)) * 100) / 100;
+        const base = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
+        setWlHud({ brightness, contrast });
+        onRadiologyFilterChange?.({ ...base, brightness, contrast });
+        return;
+      }
+
+      if (d.kind === 'annotate') {
+        const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
+        if (tool === 'eraser' || isStylusEraser) {
+          const eraseRadius = 16 / curVp.zoom;
+          if (annotationStore?.eraseAtPoint(effectiveSlideId, slidePt, eraseRadius)) {
+            onAnnotationsChanged?.();
+          }
+          onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
+          return;
+        }
+        const pressure = smartBoardSettings?.stylusPressureEnabled ? e.pressure || 0.5 : 0.5;
+        if (d.kindName === 'pen' || d.kindName === 'highlighter' || d.kindName === 'focusFreehand') {
+          const lastPt = d.points[d.points.length - 1];
+          const minStep = 1.2 / Math.max(0.5, curVp.zoom);
+          if (!lastPt || Math.hypot(slidePt.x - lastPt.x, slidePt.y - lastPt.y) >= minStep) {
+            d.points.push({ x: slidePt.x, y: slidePt.y, pressure });
+          } else {
+            return;
+          }
+        } else {
+          d.points = [d.points[0], { x: slidePt.x, y: slidePt.y, pressure }];
+        }
+        if (annotationSettings) {
+          setLiveAnnotation(createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, [...d.points]));
+        }
+        return;
+      }
+
+      if (d.kind === 'freeformDraw') {
+        const last = d.points[d.points.length - 1];
+        if (!last || Math.hypot(slidePt.x - last.x, slidePt.y - last.y) > 4 / curVp.zoom) {
+          d.points.push({ x: slidePt.x, y: slidePt.y });
+          setFreeformPts([...d.points]);
+        }
+        return;
+      }
+
+      if (d.kind === 'marquee') {
+        d.curX = slidePt.x;
+        d.curY = slidePt.y;
+        const nextBox = { x1: d.startX, y1: d.startY, x2: slidePt.x, y2: slidePt.y };
+        marqueeRef.current = nextBox;
+        setMarqueeBox(nextBox);
+        return;
+      }
+
+      if (d.kind === 'move') {
+        const rawDx = slidePt.x - d.startSlideX;
+        const rawDy = slidePt.y - d.startSlideY;
+        if (Math.hypot(rawDx, rawDy) > 0.5) d.moved = true;
+
+        const initSelected = d.initialElements.filter((el) => selectedElementIds.includes(el.id));
+        const initSiblings = d.initialElements.filter((el) => !selectedElementIds.includes(el.id));
+        const initBounds = getSelectionBounds(initSelected);
+
+        let snapDx = rawDx;
+        let snapDy = rawDy;
+        let nextGuides: SnapGuide[] = [];
+
+        if (initBounds) {
+          const movedBounds = {
+            x: initBounds.x + rawDx,
+            y: initBounds.y + rawDy,
+            width: initBounds.width,
+            height: initBounds.height,
+          };
+          const snap = computeSnapAdjustment(movedBounds, initSiblings, {
+            snapToGrid: gridSettings?.snapToGrid ?? true,
+            snapToObjects: gridSettings?.snapToObjects ?? true,
+            showSmartGuides: gridSettings?.showSmartGuides ?? true,
+            gridSizePt: gridSettings?.gridSizePt ?? 12,
+            slideWidth: doc.slideWidth,
+            slideHeight: doc.slideHeight,
+            zoom: curVp.zoom,
+          });
+          snapDx += snap.dx;
+          snapDy += snap.dy;
+          nextGuides = snap.guides;
+        }
+
+        setGuides(nextGuides);
+        const nextElements = d.initialElements.map((el) =>
+          selectedElementIds.includes(el.id) && !el.locked ? translateElement(el, snapDx, snapDy) : el
+        );
+        setLivePreviewElements(nextElements);
+        onPreviewElementsChange?.(nextElements);
+        return;
+      }
+
+      if (d.kind === 'handle') {
+        const dx = slidePt.x - d.startSlideX;
+        const dy = slidePt.y - d.startSlideY;
+
+        if (d.handle === 'rotate') {
+          const curAngle = (Math.atan2(slidePt.y - d.centerY, slidePt.x - d.centerX) * 180) / Math.PI;
+          let deltaRot = curAngle - d.startAngleDeg;
+          const nextElements = d.initialElements.map((el) => {
+            if (!selectedElementIds.includes(el.id) || el.locked) return el;
+            let rot = (((el.rotation ?? 0) + deltaRot) % 360 + 360) % 360;
+            if (e.shiftKey) rot = Math.round(rot / 15) * 15;
+            return { ...el, rotation: Math.round(rot * 10) / 10 };
+          });
+          setLivePreviewElements(nextElements);
+          onPreviewElementsChange?.(nextElements);
+          return;
+        }
+
+        const nextElements = d.initialElements.map((el) => {
+          if (!selectedElementIds.includes(el.id) || el.locked) return el;
+          return resizeElementWithHandle(el, d.handle, dx, dy, e.shiftKey);
+        });
+        setLivePreviewElements(nextElements);
+        onPreviewElementsChange?.(nextElements);
+      }
+    },
+    [
+      mode,
+      getLocalScreenCoords,
+      pushInteractiveViewport,
+      annotationSettings,
+      onPointerActivity,
+      radiologyFilter,
+      onRadiologyFilterChange,
+      annotationStore,
+      effectiveSlideId,
+      onAnnotationsChanged,
+      smartBoardSettings,
+      selectedElementIds,
+      gridSettings,
+      doc.slideWidth,
+      doc.slideHeight,
+      onPreviewElementsChange,
+      onAnnotationErased,
+      readOnly,
+    ]
+  );
+
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size < 3) threeFingerPanRef.current = null;
+      if (activeTouchesRef.current.size < 2) pinchStartRef.current = null;
+
+      const d = dragRef.current;
+      dragRef.current = { kind: 'none' };
+      setIsPanningUi(false);
+      if (d.kind === 'windowLevel') {
+        setWlHud(null);
+        return;
+      }
+
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (d.kind === 'annotate') {
+        if (d.kindName === 'angle') {
+          // Wait for vertex / leg click unless dragged > 8pt on first leg
+          if (d.points.length >= 2 && computeDistancePt(d.points[0], d.points[d.points.length - 1]) > 8) {
+            angleDraftRef.current = [d.points[0], d.points[d.points.length - 1]];
+          }
+          return;
+        }
+        if (d.points.length > 0 && annotationSettings) {
+          if (d.kindName === 'ruler' && calibratingRuler) {
+            const distPt = d.points.length >= 2 ? computeDistancePt(d.points[0], d.points[d.points.length - 1]) : 0;
+            setLiveAnnotation(null);
+            if (distPt > 4) {
+              onCompleteCalibrationLineRef.current?.(distPt);
+            }
+            return;
+          }
+          const isFocus =
+            d.kindName === 'focusCircle' || d.kindName === 'focusRect' || d.kindName === 'focusFreehand';
+          let shouldCommit = true;
+          if (isFocus || d.kindName === 'ruler') {
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const p of d.points) {
+              minX = Math.min(minX, p.x);
+              minY = Math.min(minY, p.y);
+              maxX = Math.max(maxX, p.x);
+              maxY = Math.max(maxY, p.y);
+            }
+            shouldCommit = d.points.length >= 2 && (maxX - minX > 6 || maxY - minY > 6);
+          }
+          if (shouldCommit) {
+            const item = createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, d.points);
+            if (annotationStore) {
+              annotationStore.addItem(item);
+              onAnnotationsChanged?.();
+            }
+            onAnnotationAdded?.(item);
+          }
+        }
+        setLiveAnnotation(null);
+        return;
+      }
+
+      if (d.kind === 'touchSwipe') {
+        const screen = getLocalScreenCoords(e.clientX, e.clientY);
+        const dx = screen.x - d.startX;
+        const dy = screen.y - d.startY;
+        const sens = smartBoardSettings?.touchSensitivity ?? 1.0;
+        const threshold = 52 / sens;
+        if (smartBoardSettings?.swipeNavigation && Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < 0) onNextSlide?.();
+          else onPrevSlide?.();
+        } else if (smartBoardSettings?.tapToAdvance && Math.hypot(dx, dy) < 14) {
+          onNextSlide?.();
+        }
+        return;
+      }
+
+      if (d.kind === 'freeformDraw') {
+        const pts = d.points;
+        setFreeformPts([]);
+        if (pts.length >= 2) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const p of pts) {
+            minX = Math.min(minX, p.x);
+            minY = Math.min(minY, p.y);
+            maxX = Math.max(maxX, p.x);
+            maxY = Math.max(maxY, p.y);
+          }
+          const w = Math.max(12, maxX - minX);
+          const h = Math.max(12, maxY - minY);
+          const normalized = pts.map((p) => ({ x: (p.x - minX) / w, y: (p.y - minY) / h }));
+          onCompleteFreeform?.(normalized, { x: minX, y: minY, width: w, height: h });
+        }
+        return;
+      }
+
+      if (d.kind === 'marquee') {
+        const box = marqueeRef.current;
+        marqueeRef.current = null;
+        setMarqueeBox(null);
+        if (box && Math.hypot(box.x2 - box.x1, box.y2 - box.y1) > 4) {
+          const matched = findElementsInMarquee(slide, box.x1, box.y1, box.x2, box.y2).map((el) => el.id);
+          onSelectElements?.(matched);
+        }
+        return;
+      }
+
+      if (d.kind === 'move' || d.kind === 'handle') {
+        setGuides([]);
+        if (livePreviewElements) {
+          const finalElements = livePreviewElements;
+          setLivePreviewElements(null);
+          if (d.kind === 'handle' || (d.kind === 'move' && d.moved)) {
+            const label =
+              d.kind === 'move'
+                ? 'Move Object'
+                : d.handle === 'rotate'
+                ? 'Rotate Object'
+                : 'Resize Object';
+            onCommitElementsChange?.(finalElements, label);
+          }
+        }
+      }
+    },
+    [
+      annotationStore,
+      annotationSettings,
+      slide,
+      effectiveSlideId,
+      onAnnotationsChanged,
+      getLocalScreenCoords,
+      smartBoardSettings,
+      onNextSlide,
+      onPrevSlide,
+      onCompleteFreeform,
+      onSelectElements,
+      livePreviewElements,
+      onCommitElementsChange,
+      onAnnotationAdded,
+      calibratingRuler,
+    ]
+  );
+
+  // Inline text box screen geometry for double-click editing
+  const editingElement = useMemo(
+    () => (editingTextId ? slide.elements.find((e) => e.id === editingTextId) : undefined),
+    [editingTextId, slide.elements]
+  );
+  const editingScreenPos = useMemo(() => {
+    if (!editingElement) return null;
+    return slideToScreen(viewport, editingElement.x, editingElement.y);
+  }, [editingElement, viewport]);
+
+  const activeImageForCrop =
+    mode === 'edit' &&
+    editTool === 'crop' &&
+    selectedElements.length === 1 &&
+    selectedElements[0].type === 'image'
+      ? (selectedElements[0] as ImageElement)
+      : null;
+
+  const cssFilter = useMemo(() => {
+    const f = radiologyFilter;
+    if (!f) return undefined;
+    const parts: string[] = [];
+    if (Math.abs(f.brightness - 1) > 0.005) parts.push(`brightness(${f.brightness})`);
+    if (Math.abs(f.contrast - 1) > 0.005) parts.push(`contrast(${f.contrast})`);
+    if (f.grayscale) parts.push('grayscale(1)');
+    if (f.invert) parts.push('invert(1)');
+    return parts.length > 0 ? parts.join(' ') : undefined;
+  }, [radiologyFilter]);
+
+  const activeTool = annotationSettings?.tool ?? 'none';
+  const cursorStyle = wlHud
+    ? 'move'
+    : isPanningUi
+    ? 'grabbing'
+    : spacePressed ||
+      (mode === 'edit' && editTool === 'pan') ||
+      (mode !== 'edit' && (!readOnly || mode !== 'audience') && activeTool === 'none')
+    ? 'grab'
+    : editTool === 'freeform' ||
+      activeTool === 'focusCircle' ||
+      activeTool === 'focusRect' ||
+      activeTool === 'focusFreehand' ||
+      activeTool === 'ruler' ||
+      activeTool === 'angle' ||
+      activeTool === 'pin' ||
+      calibratingRuler
+    ? 'crosshair'
+    : 'default';
+
+  return (
+    <div
+      ref={containerRef}
+      className="sf-canvas-surface"
+      onContextMenu={(e) => {
+        if (mode !== 'edit') e.preventDefault();
+      }}
+      onDoubleClick={handleDoubleClick}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onPointerLeave={() => {
+        if (annotationSettings?.tool === 'laser' || annotationSettings?.tool === 'spotlight' || annotationSettings?.tool === 'magnifier') {
+          onPointerActivity?.(annotationSettings.tool, null);
+        }
+      }}
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        overflow: 'hidden',
+        background: mode === 'audience' ? '#000000' : 'var(--bg-canvas)',
+        cursor: cursorStyle,
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          filter: cssFilter,
+          willChange: cssFilter ? 'filter' : undefined,
+        }}
+      >
+        <canvas
+          ref={pdfCanvasRef}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+          }}
+        />
+        <canvas
+          ref={mainCanvasRef}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+          }}
+        />
+      </div>
+      <canvas
+        ref={overlayCanvasRef}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* CT/MRI Window/Level Live HUD */}
+      {wlHud && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+            pointerEvents: 'none',
+            zIndex: 35,
+          }}
+        >
+          W/L · Brightness {Math.round(wlHud.brightness * 100)}% · Contrast {Math.round(wlHud.contrast * 100)}%
+        </div>
+      )}
+
+      {/* Coordinate & Dimension Live HUD in Edit Mode */}
+      {mode === 'edit' && selectionBounds && !readOnly && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            left: Math.max(8, Math.min(viewport.viewportWidth - 260, slideToScreen(viewport, selectionBounds.x, selectionBounds.y).x)),
+            top: Math.max(8, slideToScreen(viewport, selectionBounds.x, selectionBounds.y).y - 34),
+            pointerEvents: 'none',
+            display: 'flex',
+            gap: 10,
+            zIndex: 35,
+          }}
+        >
+          <span>X:{Math.round(selectionBounds.x)}</span>
+          <span>Y:{Math.round(selectionBounds.y)}</span>
+          <span>W:{Math.round(selectionBounds.width)}</span>
+          <span>H:{Math.round(selectionBounds.height)}</span>
+          {selectionBounds.rotation !== 0 && <span>{Math.round(selectionBounds.rotation)}°</span>}
+        </div>
+      )}
+
+      {/* Interactive Crop Helper Bar when Crop Tool is active */}
+      {activeImageForCrop && !readOnly && (
+        <div
+          className="sf-dock"
+          style={{
+            position: 'absolute',
+            bottom: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '6px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            zIndex: 20,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span style={{ fontSize: 12, fontWeight: 600 }}>Crop Image:</span>
+          {(['top', 'right', 'bottom', 'left'] as const).map((side) => (
+            <label key={side} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+              <span style={{ textTransform: 'capitalize', color: 'var(--text-muted)' }}>{side[0].toUpperCase()}</span>
+              <input
+                type="range"
+                min={0}
+                max={40}
+                value={Math.round((activeImageForCrop.crop?.[side] ?? 0) * 100)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) / 100;
+                  const next = activeElements.map((el) =>
+                    el.id === activeImageForCrop.id && el.type === 'image'
+                      ? { ...el, crop: { ...el.crop, [side]: val } }
+                      : el
+                  );
+                  setLivePreviewElements(next);
+                  onPreviewElementsChange?.(next);
+                }}
+                onPointerUp={() => {
+                  if (livePreviewElements) {
+                    const finalElements = livePreviewElements;
+                    setLivePreviewElements(null);
+                    onCommitElementsChange?.(finalElements, 'Crop Image');
+                  }
+                }}
+                onKeyUp={() => {
+                  if (livePreviewElements) {
+                    const finalElements = livePreviewElements;
+                    setLivePreviewElements(null);
+                    onCommitElementsChange?.(finalElements, 'Crop Image');
+                  }
+                }}
+                style={{ width: 64 }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+
+      {/* Inline Rich Text Editor Overlay (Zoom-synced without large DOM scaling) */}
+      {editingElement && editingScreenPos && (
+        <textarea
+          autoFocus
+          value={editingTextValue}
+          onChange={(e) => setEditingTextValue(e.target.value)}
+          onBlur={commitInlineTextEdit}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              commitInlineTextEdit();
+            }
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: editingScreenPos.x,
+            top: editingScreenPos.y,
+            width: Math.max(80, editingElement.width * viewport.zoom),
+            height: Math.max(36, editingElement.height * viewport.zoom),
+            padding: `${6 * viewport.zoom}px ${8 * viewport.zoom}px`,
+            fontSize: `${
+              ((editingElement.type === 'text'
+                ? editingElement.paragraphs[0]?.runs[0]?.fontSize
+                : (editingElement as ShapeElement).paragraphs?.[0]?.runs[0]?.fontSize) ?? 18) *
+              viewport.zoom
+            }px`,
+            lineHeight: 1.2,
+            color:
+              (editingElement.type === 'text'
+                ? editingElement.paragraphs[0]?.runs[0]?.color
+                : '#0F172A') ?? '#0F172A',
+            background: 'rgba(255, 255, 255, 0.94)',
+            border: '2px solid var(--accent-primary)',
+            borderRadius: 4,
+            resize: 'none',
+            outline: 'none',
+            zIndex: 30,
+          }}
+        />
+      )}
+
+      {/* Text / Quiz Pin Annotation Popover */}
+      {textAnnotationPrompt && (
+        <div
+          className="sf-popover"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: Math.min(viewport.viewportWidth - 230, textAnnotationPrompt.screenPt.x),
+            top: Math.min(viewport.viewportHeight - 90, textAnnotationPrompt.screenPt.y),
+            padding: 6,
+            display: 'flex',
+            gap: 6,
+            zIndex: 40,
+          }}
+        >
+          <input
+            autoFocus
+            className="sf-input"
+            placeholder={textAnnotationPrompt.kind === 'pin' ? 'Pin structure name…' : 'Annotation text…'}
+            value={textAnnotationPrompt.value}
+            onChange={(e) =>
+              setTextAnnotationPrompt({ ...textAnnotationPrompt, value: e.target.value })
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && textAnnotationPrompt.value.trim() && annotationSettings) {
+                const pinNumber = textAnnotationPrompt.kind === 'pin'
+                  ? annotationStore?.nextPinNumber(effectiveSlideId) ??
+                    annotations.filter((a) => a.kind === 'pin').length + 1
+                  : undefined;
+                const item = createAnnotationItem(
+                  effectiveSlideId,
+                  textAnnotationPrompt.kind,
+                  annotationSettings,
+                  [textAnnotationPrompt.slidePt],
+                  textAnnotationPrompt.value.trim(),
+                  textAnnotationPrompt.kind === 'pin'
+                    ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
+                    : undefined
+                );
+                if (annotationStore) {
+                  annotationStore.addItem(item);
+                  onAnnotationsChanged?.();
+                }
+                onAnnotationAdded?.(item);
+                setTextAnnotationPrompt(null);
+              } else if (e.key === 'Escape') {
+                setTextAnnotationPrompt(null);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="sf-btn sf-btn-primary"
+            onClick={() => {
+              if (textAnnotationPrompt.value.trim() && annotationSettings) {
+                const pinNumber = textAnnotationPrompt.kind === 'pin'
+                  ? annotationStore?.nextPinNumber(effectiveSlideId) ??
+                    annotations.filter((a) => a.kind === 'pin').length + 1
+                  : undefined;
+                const item = createAnnotationItem(
+                  effectiveSlideId,
+                  textAnnotationPrompt.kind,
+                  annotationSettings,
+                  [textAnnotationPrompt.slidePt],
+                  textAnnotationPrompt.value.trim(),
+                  textAnnotationPrompt.kind === 'pin'
+                    ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
+                    : undefined
+                );
+                if (annotationStore) {
+                  annotationStore.addItem(item);
+                  onAnnotationsChanged?.();
+                }
+                onAnnotationAdded?.(item);
+              }
+              setTextAnnotationPrompt(null);
+            }}
+          >
+            Add
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
