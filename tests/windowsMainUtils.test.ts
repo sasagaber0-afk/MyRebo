@@ -400,4 +400,37 @@ describe('T1 Platform Safety: safeWriteFileAtomic, launchArgs & StorageAndRecove
       )
     ).toBeNull();
   });
+
+  it('extractLaunchFilePath handles Windows second-instance commandLine vectors accurately', () => {
+    const existing = new Set([
+      'E:\\Lectures 2026\\أشعة الصدر\\Chest_CT.pptm',
+      'C:\\Cases\\Legacy97.ppt',
+    ]);
+
+    expect(
+      extractLaunchFilePath(
+        [
+          'C:\\Users\\Doctor\\AppData\\Local\\Programs\\SlideFlow Studio\\SlideFlow Studio.exe',
+          '--allow-file-access-from-files',
+          '--user-data-dir=C:\\Users\\Doctor\\AppData\\Roaming\\SlideFlow Studio',
+          '"E:\\Lectures 2026\\أشعة الصدر\\Chest_CT.pptm"',
+        ],
+        { existsSync: (p) => existing.has(p) }
+      )
+    ).toBe('E:\\Lectures 2026\\أشعة الصدر\\Chest_CT.pptm');
+
+    expect(
+      extractLaunchFilePath(
+        ['SlideFlow Studio.exe', 'C:\\Cases\\Legacy97.ppt'],
+        { existsSync: (p) => existing.has(p) }
+      )
+    ).toBe('C:\\Cases\\Legacy97.ppt');
+
+    expect(
+      extractLaunchFilePath(
+        ['SlideFlow Studio.exe', '--original-process-start-time=13300000000'],
+        { existsSync: (p) => existing.has(p) }
+      )
+    ).toBeNull();
+  });
 });

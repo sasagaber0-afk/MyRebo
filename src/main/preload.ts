@@ -43,6 +43,7 @@ export interface SlideFlowBridge {
   listRecoveries: () => Promise<RecoveryEntry[]>;
   clearAllRecoveries: () => Promise<void>;
   printCurrentWindow: () => Promise<void>;
+  platform: NodeJS.Platform;
   getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
 }
 
@@ -108,6 +109,7 @@ const api: SlideFlowBridge = {
   listRecoveries: () => ipcRenderer.invoke('recovery:list'),
   clearAllRecoveries: () => ipcRenderer.invoke('recovery:clear-all'),
   printCurrentWindow: () => ipcRenderer.invoke('app:print'),
+  platform: process.platform,
   getAppInfo: () => ipcRenderer.invoke('app:info', windowRole),
 };
 

@@ -19,6 +19,11 @@ import { StorageAndRecoveryManager } from './recoveryManager';
 
 app.setName('SlideFlow Studio');
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+}
+
 let studioWindow: BrowserWindow | null = null;
 const audienceWindows = new Map<number, BrowserWindow>();
 let lastAudienceDoc: SlideFlowDocument | null = null;
@@ -40,6 +45,29 @@ function getRendererEntryUrl(hash = ''): string {
   });
 }
 
+function resolveWindowIconPath(): string | undefined {
+  if (process.platform === 'darwin') return undefined;
+  const candidates = [
+    path.join(__dirname, '../../build-resources/icon.ico'),
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(__dirname, '../../build-resources/icon.png'),
+    path.join(process.resourcesPath, 'icon.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+function openOrQueueFilePath(filePath: string): void {
+  if (studioWindow && !studioWindow.isDestroyed()) {
+    try {
+      studioWindow.webContents.send('app:open-file', readFileAsResult(filePath));
+    } catch {
+      // Ignore unreadable launch file
+    }
+  } else {
+    pendingFileToOpen = filePath;
+  }
+}
+
 function readFileAsResult(filePath: string): FileOpenResult {
   const buf = fs.readFileSync(filePath);
   const ext = path.extname(filePath).replace('.', '').toLowerCase();
@@ -53,6 +81,8 @@ function readFileAsResult(filePath: string): FileOpenResult {
 }
 
 function createStudioWindow(): void {
+  const isMac = process.platform === 'darwin';
+  const windowIcon = resolveWindowIconPath();
   const presenterDisplay = displayManager.resolvePresenterDisplay();
   const { workArea } = presenterDisplay;
 
@@ -64,8 +94,10 @@ function createStudioWindow(): void {
     height: Math.min(1000, Math.round(workArea.height * 0.92)),
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#0B1120',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    backgroundColor: '#0E0F11',
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    autoHideMenuBar: !isMac,
+    ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -73,6 +105,10 @@ function createStudioWindow(): void {
       sandbox: false,
     },
   });
+
+  if (!isMac) {
+    studioWindow.setMenuBarVisibility(false);
+  }
 
   const url = getRendererEntryUrl('');
   void studioWindow.loadURL(url);
@@ -117,6 +153,7 @@ function createOrUpdateAudienceWindows(windowed: boolean): DisplayDescriptor[] {
     }
   }
 
+  const windowIcon = resolveWindowIconPath();
   for (const target of targets) {
     const isInteractive = interactiveSet.has(target.id);
     const existing = audienceWindows.get(target.id);
@@ -128,6 +165,7 @@ function createOrUpdateAudienceWindows(windowed: boolean): DisplayDescriptor[] {
         autoHideMenuBar: true,
         backgroundColor: '#000000',
         show: false,
+        ...(windowIcon ? { icon: windowIcon } : {}),
         webPreferences: {
           preload: path.join(__dirname, 'preload.js'),
           contextIsolation: true,
@@ -185,24 +223,25 @@ function createOrUpdateAudienceWindows(windowed: boolean): DisplayDescriptor[] {
 }
 
 function buildAppMenu(): void {
-  const isMac = process.platform === 'darwin';
+  if (process.platform !== 'darwin') {
+    // Hide/disable redundant Win32 menu bar so all menus live inside React TopBar
+    // and Alt/Ctrl accelerators never conflict with native Win32 menu mnemonics.
+    Menu.setApplicationMenu(null);
+    return;
+  }
   const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: app.name,
-            submenu: [
-              { role: 'about' as const },
-              { type: 'separator' as const },
-              { role: 'hide' as const },
-              { role: 'hideOthers' as const },
-              { role: 'unhide' as const },
-              { type: 'separator' as const },
-              { role: 'quit' as const },
-            ],
-          },
-        ]
-      : []),
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' as const },
+        { type: 'separator' as const },
+        { role: 'hide' as const },
+        { role: 'hideOthers' as const },
+        { role: 'unhide' as const },
+        { type: 'separator' as const },
+        { role: 'quit' as const },
+      ],
+    },
     {
       label: 'File',
       submenu: [
@@ -216,7 +255,7 @@ function buildAppMenu(): void {
           },
         },
         { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' },
+        { role: 'close' },
       ],
     },
     {
@@ -458,50 +497,62 @@ function registerIpcHandlers(): void {
 
 app.on('open-file', (event, filePath) => {
   event.preventDefault();
-  if (studioWindow && !studioWindow.isDestroyed()) {
-    try {
-      studioWindow.webContents.send('app:open-file', readFileAsResult(filePath));
-    } catch {
-      // Ignore unreadable launch file
-    }
-  } else {
-    pendingFileToOpen = filePath;
-  }
+  if (!hasSingleInstanceLock) return;
+  openOrQueueFilePath(filePath);
 });
 
-app.whenReady().then(() => {
-  storageManager = new StorageAndRecoveryManager(app.getPath('userData'));
-  const settings = storageManager.loadSettings();
-  displayManager = new DisplayManager(settings.displays);
-  displayManager.init();
+if (hasSingleInstanceLock) {
+  app.on('second-instance', (_event, commandLine) => {
+    if (studioWindow && !studioWindow.isDestroyed()) {
+      if (studioWindow.isMinimized()) studioWindow.restore();
+      studioWindow.show();
+      studioWindow.focus();
+    }
+    const launchedFile = extractLaunchFilePath(commandLine, {
+      appPath: app.getAppPath(),
+      existsSync: fs.existsSync,
+    });
+    if (launchedFile) {
+      openOrQueueFilePath(launchedFile);
+    }
+  });
 
-  displayManager.onChange((displays, reason) => {
-    studioWindow?.webContents.send('displays:changed', displays, reason);
-    if (reason.startsWith('display-removed:') && audienceWindows.size > 0) {
-      const remaining = displays.length;
-      if (remaining > 0) {
-        createOrUpdateAudienceWindows(remaining === 1 ? true : displayManager.getPreferences().windowedAudience);
+  app.whenReady().then(async () => {
+    storageManager = new StorageAndRecoveryManager(app.getPath('userData'));
+    // Protected by single-instance lock AND executed before settings/recovery/IPC or any active save
+    await storageManager.sweepAbandonedTempFiles();
+    const settings = storageManager.loadSettings();
+    displayManager = new DisplayManager(settings.displays);
+    displayManager.init();
+
+    displayManager.onChange((displays, reason) => {
+      studioWindow?.webContents.send('displays:changed', displays, reason);
+      if (reason.startsWith('display-removed:') && audienceWindows.size > 0) {
+        const remaining = displays.length;
+        if (remaining > 0) {
+          createOrUpdateAudienceWindows(remaining === 1 ? true : displayManager.getPreferences().windowedAudience);
+        }
       }
-    }
+    });
+
+    registerIpcHandlers();
+    buildAppMenu();
+
+    const cliArg = extractLaunchFilePath(process.argv, {
+      appPath: app.getAppPath(),
+      existsSync: fs.existsSync,
+    });
+    if (cliArg) pendingFileToOpen = cliArg;
+
+    createStudioWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createStudioWindow();
+      }
+    });
   });
-
-  registerIpcHandlers();
-  buildAppMenu();
-
-  const cliArg = extractLaunchFilePath(process.argv, {
-    appPath: app.getAppPath(),
-    existsSync: fs.existsSync,
-  });
-  if (cliArg) pendingFileToOpen = cliArg;
-
-  createStudioWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createStudioWindow();
-    }
-  });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
