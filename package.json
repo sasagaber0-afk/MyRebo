@@ -15,8 +15,11 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "generate:samples": "npx tsx scripts/generateSamples.ts",
+    "generate:icon": "npx tsx scripts/generateIcon.ts",
+    "smoke:electron": "node scripts/smokeElectron.cjs",
     "package:mac": "npm run build && electron-builder --mac dmg --x64",
-    "package:win": "npm run build && electron-builder --win nsis",
+    "package:win": "npm run build && electron-builder --win nsis --x64",
+    "package:win:dir": "npm run build && electron-builder --win --x64 --dir",
     "package:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
@@ -78,19 +81,26 @@
       ]
     },
     "win": {
-      "icon": "build-resources/icon.png",
+      "icon": "build-resources/icon.ico",
       "target": [
         {
           "target": "nsis",
           "arch": ["x64"]
         }
-      ]
+      ],
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "shortcutName": "SlideFlow Studio",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build-resources/icon.ico",
+      "uninstallerIcon": "build-resources/icon.ico",
+      "installerHeaderIcon": "build-resources/icon.ico"
     },
     "fileAssociations": [
       {
@@ -106,6 +116,11 @@
       {
         "ext": "pptm",
         "name": "PowerPoint Macro-Enabled Presentation",
+        "role": "Viewer"
+      },
+      {
+        "ext": "ppt",
+        "name": "PowerPoint 97-2003 Presentation",
         "role": "Viewer"
       },
       {

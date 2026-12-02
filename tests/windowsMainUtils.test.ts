@@ -44,6 +44,7 @@ import {
 } from '../src/main/platform/launchArgs';
 import { StorageAndRecoveryManager } from '../src/main/recoveryManager';
 import { DEFAULT_APP_SETTINGS } from '../src/shared/settings';
+import { ICO_SIZES, parseIcoEntries, renderLogoPng } from '../scripts/generateIcon';
 
 function makeErrnoError(code: string, message: string): Error & { code: string } {
   const err = new Error(message) as Error & { code: string };
@@ -776,5 +777,84 @@ describe('T3 Display Geometry, Mixed-DPI Positioning & Audience Lifecycle', () =
     const countBefore = events.length;
     mock.emit('display-added', projector);
     expect(events.length).toBe(countBefore);
+  });
+});
+
+describe('T5 Windows Icon & Packaging Configuration', () => {
+  const repoRoot = path.resolve(__dirname, '..');
+
+  it('provides a multi-resolution Windows icon.ico while preserving 512x512 icon.png identity', () => {
+    const pngPath = path.join(repoRoot, 'build-resources', 'icon.png');
+    const icoPath = path.join(repoRoot, 'build-resources', 'icon.ico');
+
+    expect(fs.existsSync(pngPath)).toBe(true);
+    expect(fs.existsSync(icoPath)).toBe(true);
+
+    const pngBuf = fs.readFileSync(pngPath);
+    expect(pngBuf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true);
+    expect(pngBuf.readUInt32BE(16)).toBe(512);
+    expect(pngBuf.readUInt32BE(20)).toBe(512);
+    expect(pngBuf.equals(renderLogoPng(512, 1))).toBe(true);
+
+    const icoBuf = fs.readFileSync(icoPath);
+    const entries = parseIcoEntries(icoBuf);
+    expect(entries.map((e) => e.width)).toEqual([...ICO_SIZES]);
+    for (const entry of entries) {
+      expect(entry.width).toBe(entry.height);
+      expect(entry.bitCount).toBe(32);
+      expect(entry.pngWidth).toBe(entry.width);
+      expect(entry.pngHeight).toBe(entry.height);
+      expect(entry.byteLength).toBeGreaterThan(200);
+    }
+  });
+
+  it('preserves macOS packaging/identity and configures assisted NSIS x64 packaging safely', () => {
+    const pkgPath = path.join(repoRoot, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+
+    expect(pkg.name).toBe('slideflow-studio');
+    expect(pkg.version).toBe('2.0.0');
+    expect(pkg.main).toBe('dist-electron/main/index.js');
+
+    // Scripts
+    expect(pkg.scripts['package:mac']).toBe('npm run build && electron-builder --mac dmg --x64');
+    expect(pkg.scripts['package:win']).toBe('npm run build && electron-builder --win nsis --x64');
+    expect(pkg.scripts['package:win:dir']).toBe('npm run build && electron-builder --win --x64 --dir');
+    expect(pkg.scripts['generate:icon']).toBe('npx tsx scripts/generateIcon.ts');
+    expect(pkg.scripts['smoke:electron']).toBe('node scripts/smokeElectron.cjs');
+
+    // Preserved identity & macOS configuration
+    const build = pkg.build;
+    expect(build.appId).toBe('com.slideflow.studio');
+    expect(build.productName).toBe('SlideFlow Studio');
+    expect(build.mac).toEqual({
+      category: 'public.app-category.productivity',
+      icon: 'build-resources/icon.png',
+      target: [{ target: 'dmg', arch: ['x64'] }],
+      identity: null,
+    });
+    expect(build.dmg.title).toBe('SlideFlow Studio ${version}');
+
+    // Windows NSIS x64 configuration
+    expect(build.win).toEqual({
+      icon: 'build-resources/icon.ico',
+      target: [{ target: 'nsis', arch: ['x64'] }],
+      artifactName: '${productName}-Setup-${version}-${arch}.${ext}',
+    });
+    expect(build.nsis).toEqual({
+      oneClick: false,
+      perMachine: false,
+      allowToChangeInstallationDirectory: true,
+      createDesktopShortcut: true,
+      createStartMenuShortcut: true,
+      shortcutName: 'SlideFlow Studio',
+      deleteAppDataOnUninstall: false,
+      installerIcon: 'build-resources/icon.ico',
+      uninstallerIcon: 'build-resources/icon.ico',
+      installerHeaderIcon: 'build-resources/icon.ico',
+    });
+
+    const exts = build.fileAssociations.map((a: { ext: string }) => a.ext);
+    expect(exts).toEqual(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
   });
 });
