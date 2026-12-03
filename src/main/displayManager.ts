@@ -1,5 +1,12 @@
 import { screen } from 'electron';
-import type { DisplayDescriptor, DisplayPreferences } from '../shared/ipc';
+import {
+  resolvePresentationLaunchStrategy,
+  type DisplayDescriptor,
+  type DisplayPreferences,
+  type PresentationLaunchStrategy,
+} from '../shared/ipc';
+
+export { resolvePresentationLaunchStrategy, type PresentationLaunchStrategy };
 
 export interface WindowBounds {
   x: number;

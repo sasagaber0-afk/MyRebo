@@ -138,3 +138,34 @@ export interface DisplayPreferences {
   windowedAudience: boolean;
   mirrorMode: boolean;
 }
+
+export interface PresentationLaunchStrategy {
+  kind: 'smartboard-standalone' | 'dual-presenter-audience';
+  openAudienceWindow: boolean;
+  reason: string;
+}
+
+/**
+ * Prevents spawning a duplicate fullscreen Audience window over top of the teacher's Studio UI
+ * when running on a single standalone display (e.g. interactive classroom Smart Board or solo laptop),
+ * unless the user explicitly requested a windowed preview.
+ */
+export function resolvePresentationLaunchStrategy(
+  displays: Pick<DisplayDescriptor, 'id'>[],
+  prefs: Pick<DisplayPreferences, 'windowedAudience'>
+): PresentationLaunchStrategy {
+  if (displays.length <= 1 && !prefs.windowedAudience) {
+    return {
+      kind: 'smartboard-standalone',
+      openAudienceWindow: false,
+      reason: 'Single display active: using standalone Smart Board workspace without overlapping fullscreen Audience window',
+    };
+  }
+  return {
+    kind: 'dual-presenter-audience',
+    openAudienceWindow: true,
+    reason: displays.length > 1
+      ? 'Multiple displays connected: launching Presenter Dashboard + dedicated Audience window(s)'
+      : 'Windowed Audience preview requested',
+  };
+}

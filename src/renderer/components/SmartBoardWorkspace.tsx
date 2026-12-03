@@ -1,0 +1,532 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  LayoutGrid,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Presentation,
+  Search,
+  Settings,
+  Square,
+} from 'lucide-react';
+import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
+import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
+import type { ResolvedShortcutMap } from '@shared/shortcuts';
+import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import type { SlideRenderer } from '@engine/renderer/slideRenderer';
+import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
+import type { ViewportState } from '@engine/zoom/zoomEngine';
+import { FloatingAnnotationDock } from './AnnotationToolbar';
+import { SlideBrowser } from './SlideBrowser';
+import { SlideCanvas } from './SlideCanvas';
+import { SlideThumbnail } from './SlideThumbnail';
+
+export interface SmartBoardWorkspaceProps {
+  doc: SlideFlowDocument;
+  slideIndex: number;
+  renderer: SlideRenderer;
+  viewport: ViewportState;
+  onViewportChange: (next: ViewportState) => void;
+  onLiveViewportChange?: (next: ViewportState) => void;
+  annotationsBySlide: Record<string, AnnotationItem[]>;
+  annotationStore: AnnotationStore;
+  annotationSettings: AnnotationToolSettings;
+  onChangeAnnotationSettings: (next: AnnotationToolSettings) => void;
+  onAnnotationsChanged: () => void;
+  smartBoardSettings: SmartBoardSettings;
+  onChangeSmartBoardSettings: (patch: Partial<SmartBoardSettings>) => void;
+  gestureSettings: GestureSettings;
+  onGestureAction: (actionId: GestureActionId, direction: 'up' | 'down' | 'left' | 'right') => void;
+  radiologyFilter: RadiologyFilter;
+  onRadiologyFilterChange: (next: RadiologyFilter) => void;
+  whiteboard: WhiteboardState;
+  onToggleWhiteboard: () => void;
+  onChangeWhiteboardTheme: (theme: 'dark' | 'light') => void;
+  onToggleWhiteboardGrid: () => void;
+  onClearWhiteboard: () => void;
+  annotationsVisible: boolean;
+  onToggleAnnotationsVisible: () => void;
+  toolboxPlacement: ToolboxPlacementState;
+  onChangeToolboxPlacement: (next: ToolboxPlacementState) => void;
+  toolbarVisible: boolean;
+  onToggleToolbarVisible: () => void;
+  searchHighlight?: { elementIds: string[]; activeElementId?: string | null } | null;
+  keymap?: ResolvedShortcutMap;
+  showShortcutHints?: boolean;
+  onSelectSlide: (idx: number) => void;
+  onPrevSlide: () => void;
+  onNextSlide: () => void;
+  onOpenSlideBrowser: () => void;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onTogglePin: (slideId: string, itemId: string) => void;
+  onToggleFavorite?: (slideId: string) => void;
+  onExitSmartBoard: () => void;
+}
+
+export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
+  doc,
+  slideIndex,
+  renderer,
+  viewport,
+  onViewportChange,
+  onLiveViewportChange,
+  annotationsBySlide,
+  annotationStore,
+  annotationSettings,
+  onChangeAnnotationSettings,
+  onAnnotationsChanged,
+  smartBoardSettings,
+  onChangeSmartBoardSettings,
+  gestureSettings,
+  onGestureAction,
+  radiologyFilter,
+  onRadiologyFilterChange,
+  whiteboard,
+  onToggleWhiteboard,
+  onChangeWhiteboardTheme,
+  onToggleWhiteboardGrid,
+  onClearWhiteboard,
+  annotationsVisible,
+  onToggleAnnotationsVisible,
+  toolboxPlacement,
+  onChangeToolboxPlacement,
+  toolbarVisible,
+  onToggleToolbarVisible,
+  searchHighlight = null,
+  keymap,
+  showShortcutHints = false,
+  onSelectSlide,
+  onPrevSlide,
+  onNextSlide,
+  onOpenSlideBrowser,
+  onOpenSearch,
+  onOpenSettings,
+  onTogglePin,
+  onToggleFavorite,
+  onExitSmartBoard,
+}) => {
+  const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
+  const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
+  const [screenCover, setScreenCover] = useState<'none' | 'black' | 'white'>('none');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    void window.slideflow?.getWindowFullscreen?.().then(setIsFullscreen);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const scaleClass =
+    smartBoardSettings.toolbarScale === 'xl' ? 'sf-smartboard-xl' : 'sf-smartboard-large';
+
+  const curSlide = doc.slides[slideIndex] ?? doc.slides[0];
+  const nextSlide = slideIndex + 1 < doc.slides.length ? doc.slides[slideIndex + 1] : null;
+  const activeSlideId = whiteboard.active ? '__whiteboard__' : curSlide.id;
+  const activeAnnotations = annotationsBySlide[activeSlideId] ?? [];
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+  const clockLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  return (
+    <section
+      aria-label="Standalone Smart Board Classroom Workspace"
+      style={{
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        position: 'relative',
+        background: '#050811',
+      }}
+    >
+      {/* Large-Target Classroom Control Bar */}
+      <header
+        className={scaleClass}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 8,
+          padding: '6px 12px',
+          background: 'var(--bg-surface)',
+          borderBottom: '1px solid var(--border-strong)',
+          zIndex: 60,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className={`sf-btn ${slidesDrawerOpen ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={() => setSlidesDrawerOpen((v) => !v)}
+            aria-pressed={slidesDrawerOpen}
+            title="Toggle Slides Drawer"
+          >
+            <PanelLeft size={16} aria-hidden="true" />
+            <span>Slides</span>
+          </button>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={onOpenSlideBrowser}
+            title="Open Full-Screen Slide Grid (Shift+G)"
+          >
+            <LayoutGrid size={16} aria-hidden="true" />
+            <span>Grid</span>
+          </button>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={onOpenSearch}
+            title="Search Presentation (Ctrl/Cmd+F)"
+          >
+            <Search size={16} aria-hidden="true" />
+            <span>Find</span>
+          </button>
+        </div>
+
+        {/* Center Touch Navigation */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            disabled={slideIndex <= 0}
+            onClick={onPrevSlide}
+            aria-label="Previous slide"
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+            <span>Prev</span>
+          </button>
+          <span
+            className="sf-tabular sf-hud-pill"
+            style={{
+              padding: '6px 14px',
+              fontSize: 13.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+            onClick={onOpenSlideBrowser}
+            title="Tap to browse all slides"
+          >
+            {slideIndex + 1} / {doc.slides.length}
+          </span>
+          <button
+            type="button"
+            className="sf-btn sf-btn-primary"
+            disabled={slideIndex >= doc.slides.length - 1}
+            onClick={onNextSlide}
+            aria-label="Next slide"
+          >
+            <span>Next</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Right Teaching Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className={`sf-btn ${whiteboard.active ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={onToggleWhiteboard}
+            aria-pressed={whiteboard.active}
+            title="Instant Teaching Whiteboard"
+          >
+            <Presentation size={16} aria-hidden="true" />
+            <span>Board</span>
+          </button>
+          <button
+            type="button"
+            className={`sf-btn ${screenCover === 'black' ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={() => setScreenCover((c) => (c === 'black' ? 'none' : 'black'))}
+            aria-pressed={screenCover === 'black'}
+            title="Black Screen"
+          >
+            <Square size={15} fill="#000000" aria-hidden="true" />
+            <span>Black</span>
+          </button>
+          <button
+            type="button"
+            className={`sf-btn ${screenCover === 'white' ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={() => setScreenCover((c) => (c === 'white' ? 'none' : 'white'))}
+            aria-pressed={screenCover === 'white'}
+            title="White Screen"
+          >
+            <Square size={15} fill="#ffffff" aria-hidden="true" />
+            <span>White</span>
+          </button>
+          <button
+            type="button"
+            className={`sf-btn ${notesDrawerOpen ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={() => setNotesDrawerOpen((v) => !v)}
+            aria-pressed={notesDrawerOpen}
+            title="Collapsible Speaker Notes & Timer Drawer"
+          >
+            <FileText size={16} aria-hidden="true" />
+            <span>Notes</span>
+          </button>
+          <button
+            type="button"
+            className={`sf-btn ${isFullscreen ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            onClick={async () => {
+              const next = await window.slideflow?.toggleWindowFullscreen?.();
+              if (typeof next === 'boolean') setIsFullscreen(next);
+            }}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen Board Mode'}
+          >
+            {isFullscreen ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Open Settings"
+          >
+            <Settings size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={onExitSmartBoard}
+            title="Exit Smart Board Mode"
+          >
+            <LogOut size={16} aria-hidden="true" />
+            <span>Exit</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Stage */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}>
+        {slidesDrawerOpen && (
+          <aside
+            aria-label="Smart Board slide drawer"
+            style={{
+              width: 248,
+              flexShrink: 0,
+              background: 'var(--bg-surface)',
+              borderRight: '1px solid var(--border-strong)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <SlideBrowser
+              doc={doc}
+              renderer={renderer}
+              activeSlideIndex={slideIndex}
+              annotationsBySlide={annotationsBySlide}
+              allowOrganize={false}
+              onSelectLiveSlide={onSelectSlide}
+              onOpenFullScreenBrowser={onOpenSlideBrowser}
+              onToggleFavorite={onToggleFavorite}
+            />
+          </aside>
+        )}
+
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          {whiteboard.active && screenCover === 'none' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '6px 12px',
+                background: 'var(--bg-surface-2)',
+                borderBottom: '1px solid var(--border-hairline)',
+                fontSize: 12,
+              }}
+            >
+              <span style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>Whiteboard Surface</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-outline"
+                  onClick={() => onChangeWhiteboardTheme(whiteboard.theme === 'dark' ? 'light' : 'dark')}
+                >
+                  {whiteboard.theme === 'dark' ? 'Light Surface' : 'Dark Surface'}
+                </button>
+                <button type="button" className="sf-btn sf-btn-outline" onClick={onToggleWhiteboardGrid}>
+                  Grid {whiteboard.showGrid ? 'On' : 'Off'}
+                </button>
+                <button type="button" className="sf-btn sf-btn-outline" onClick={onClearWhiteboard}>
+                  Clear Ink
+                </button>
+              </div>
+            </div>
+          )}
+
+          {screenCover !== 'none' ? (
+            <div
+              onClick={() => setScreenCover('none')}
+              style={{
+                flex: 1,
+                background: screenCover === 'black' ? '#000000' : '#ffffff',
+                color: screenCover === 'black' ? '#94a3b8' : '#475569',
+                display: 'grid',
+                placeItems: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <button type="button" className="sf-btn sf-btn-outline" style={{ fontSize: 13 }}>
+                Tap anywhere to resume Smart Board stage
+              </button>
+            </div>
+          ) : (
+            <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
+              <SlideCanvas
+                doc={doc}
+                slide={curSlide}
+                mode="smartboard"
+                renderer={renderer}
+                viewport={viewport}
+                onViewportChange={onViewportChange}
+                onLiveViewportChange={onLiveViewportChange}
+                annotations={activeAnnotations}
+                annotationStore={annotationStore}
+                annotationSettings={annotationSettings}
+                onAnnotationsChanged={onAnnotationsChanged}
+                radiologyFilter={radiologyFilter}
+                onRadiologyFilterChange={onRadiologyFilterChange}
+                smartBoardSettings={smartBoardSettings}
+                gestureSettings={gestureSettings}
+                onGestureAction={onGestureAction}
+                hideAnnotations={!annotationsVisible}
+                whiteboard={whiteboard}
+                onTogglePin={onTogglePin}
+                onNextSlide={onNextSlide}
+                onPrevSlide={onPrevSlide}
+                onJumpToSlide={onSelectSlide}
+                searchHighlight={searchHighlight}
+              />
+            </div>
+          )}
+        </div>
+
+        {notesDrawerOpen && (
+          <aside
+            aria-label="Smart Board presenter notes and timer"
+            style={{
+              width: 300,
+              flexShrink: 0,
+              background: 'var(--bg-surface)',
+              borderLeft: '1px solid var(--border-strong)',
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
+                <Clock size={15} aria-hidden="true" />
+                <span className="sf-tabular">{clockLabel}</span>
+              </span>
+              <button
+                type="button"
+                className="sf-btn"
+                style={{ fontSize: 11, padding: '2px 8px' }}
+                onClick={() => setElapsedSec(0)}
+              >
+                Reset Timer
+              </button>
+            </div>
+
+            {nextSlide && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="sf-section-title">Next Slide (#{nextSlide.index + 1})</span>
+                <div
+                  style={{
+                    borderRadius: 8,
+                    padding: 6,
+                    background: 'var(--bg-canvas)',
+                    border: '1px solid var(--border-subtle)',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                  onClick={onNextSlide}
+                >
+                  <SlideThumbnail
+                    doc={doc}
+                    slide={nextSlide}
+                    renderer={renderer}
+                    width={252}
+                    annotations={annotationsBySlide[nextSlide.id]}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ flex: 1, minHeight: 80, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="sf-section-title">Speaker Notes</span>
+              <div
+                dir="auto"
+                className="sf-scroll"
+                style={{
+                  flex: 1,
+                  padding: 10,
+                  borderRadius: 8,
+                  background: 'var(--bg-elevated)',
+                  fontSize: 15.5,
+                  lineHeight: 1.55,
+                  color: 'var(--text-primary)',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {curSlide.notes?.trim() || 'No speaker notes for this slide.'}
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      <FloatingAnnotationDock
+        visible={toolbarVisible}
+        onToggleVisible={onToggleToolbarVisible}
+        defaultBottomPx={20}
+        placement={toolboxPlacement}
+        onChangePlacement={onChangeToolboxPlacement}
+        smartBoardMode
+        smartBoardSettings={smartBoardSettings}
+        onChangeSmartBoardSettings={onChangeSmartBoardSettings}
+        settings={annotationSettings}
+        onChange={onChangeAnnotationSettings}
+        canUndo={annotationStore.canUndo()}
+        canRedo={annotationStore.canRedo()}
+        onUndo={() => {
+          annotationStore.undo();
+          onAnnotationsChanged();
+        }}
+        onRedo={() => {
+          annotationStore.redo();
+          onAnnotationsChanged();
+        }}
+        onClearSlide={() => {
+          annotationStore.clearSlide(activeSlideId);
+          onAnnotationsChanged();
+        }}
+        radiologyFilter={radiologyFilter}
+        onRadiologyFilterChange={onRadiologyFilterChange}
+        annotationsVisible={annotationsVisible}
+        onToggleAnnotationsVisible={onToggleAnnotationsVisible}
+        whiteboard={whiteboard}
+        onToggleWhiteboard={onToggleWhiteboard}
+        keymap={keymap}
+        showShortcutHints={showShortcutHints}
+      />
+    </section>
+  );
+};

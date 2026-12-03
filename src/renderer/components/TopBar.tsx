@@ -409,6 +409,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             [
               { id: 'reading', label: 'Reading' },
               { id: 'presenter', label: 'Presenter' },
+              { id: 'smartboard', label: 'Smart Board' },
               { id: 'edit', label: 'Edit Mode' },
             ] as const
           ).map((m) => (

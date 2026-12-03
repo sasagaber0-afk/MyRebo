@@ -894,6 +894,33 @@ dialog.sf-dialog::backdrop {
   user-select: none;
 }
 
+/* Smart Board Touch Target Scaling (44px / 52px minimum accessible targets) */
+.sf-smartboard-large .sf-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.sf-smartboard-large .sf-icon-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px;
+}
+
+.sf-smartboard-xl .sf-btn {
+  min-height: 52px;
+  min-width: 52px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+
+.sf-smartboard-xl .sf-icon-btn {
+  min-height: 52px;
+  min-width: 52px;
+  padding: 8px;
+}
+
 /* Precision Keycap Shortcut Badges */
 .sf-btn .sf-kbd-hint,
 .sf-kbd-hint {

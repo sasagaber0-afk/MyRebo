@@ -567,6 +567,17 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('window:toggle-fullscreen', () => {
+    if (!studioWindow || studioWindow.isDestroyed()) return false;
+    const next = !studioWindow.isFullScreen();
+    studioWindow.setFullScreen(next);
+    return next;
+  });
+
+  ipcMain.handle('window:get-fullscreen', () =>
+    Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFullScreen())
+  );
+
   ipcMain.handle('app:consume-pending-file', () => {
     if (pendingFileToOpen && fs.existsSync(pendingFileToOpen)) {
       const res = readFileAsResult(pendingFileToOpen);

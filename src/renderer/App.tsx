@@ -12,6 +12,7 @@ import type {
 } from '@shared/documentModel';
 import {
   DEFAULT_RADIOLOGY_FILTER,
+  resolvePresentationLaunchStrategy,
   type CameraBookmark,
   type DisplayDescriptor,
   type DisplayPreferences,
@@ -93,6 +94,7 @@ import { PanelResizer } from './components/PanelResizer';
 import { PresenterDashboard } from './components/PresenterDashboard';
 import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
+import { SmartBoardWorkspace } from './components/SmartBoardWorkspace';
 import { TopBar } from './components/TopBar';
 
 interface OpenDocSession {
@@ -1441,6 +1443,15 @@ export const App: React.FC = () => {
   const handleStartPresentation = useCallback(
     async (fromCurrent: boolean) => {
       const startIdx = fromCurrent ? activeSession.activeSlideIndex : 0;
+      const strategy = resolvePresentationLaunchStrategy(displays, displayPrefs);
+
+      if (strategy.kind === 'smartboard-standalone') {
+        handleSelectSlide(startIdx, 'single');
+        setMode('smartboard');
+        showToast('Smart Board standalone mode active (connect a 2nd display for Dual Presenter View)');
+        return;
+      }
+
       const { originalPptxBase64: _omit, ...restDoc } = activeDoc;
       setLiveAudienceDoc(structuredClone(restDoc) as SlideFlowDocument);
       setMode('presenter');
@@ -1462,7 +1473,15 @@ export const App: React.FC = () => {
       }));
       handleSelectSlide(startIdx, 'single');
     },
-    [activeSession.activeSlideIndex, activeDoc, presenterState.audienceConnected, displayPrefs.windowedAudience, handleSelectSlide]
+    [
+      activeSession.activeSlideIndex,
+      activeDoc,
+      displays,
+      displayPrefs,
+      presenterState.audienceConnected,
+      handleSelectSlide,
+      showToast,
+    ]
   );
 
   const handleEndPresentation = useCallback(async () => {
@@ -2822,10 +2841,62 @@ export const App: React.FC = () => {
             onPointerActivity={handlePointerActivity}
           />
         </div>
+      ) : mode === 'smartboard' ? (
+        <SmartBoardWorkspace
+          doc={activeDoc}
+          slideIndex={activeSession.activeSlideIndex}
+          renderer={renderer}
+          viewport={viewport}
+          onViewportChange={handlePrimaryViewportChange}
+          onLiveViewportChange={sendLiveViewportToAudience}
+          annotationsBySlide={annotationStore.getAll()}
+          annotationStore={annotationStore}
+          annotationSettings={annotationSettings}
+          onChangeAnnotationSettings={handleChangeAnnotationSettings}
+          onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+          smartBoardSettings={settings.smartBoard}
+          onChangeSmartBoardSettings={(patch) => {
+            const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
+            setSettings(next);
+            void window.slideflow?.saveSettings(next);
+          }}
+          gestureSettings={settings.gestures}
+          onGestureAction={handleGestureAction}
+          radiologyFilter={radiologyFilter}
+          onRadiologyFilterChange={setRadiologyFilter}
+          whiteboard={whiteboard}
+          onToggleWhiteboard={toggleWhiteboard}
+          onChangeWhiteboardTheme={(theme) => setWhiteboard((w) => ({ ...w, theme }))}
+          onToggleWhiteboardGrid={() => setWhiteboard((w) => ({ ...w, showGrid: !w.showGrid }))}
+          onClearWhiteboard={clearWhiteboard}
+          annotationsVisible={annotationsVisible}
+          onToggleAnnotationsVisible={toggleAnnotationsVisible}
+          toolboxPlacement={toolboxPlacement}
+          onChangeToolboxPlacement={handleChangeToolboxPlacement}
+          toolbarVisible={toolbarVisible}
+          onToggleToolbarVisible={() => setToolbarVisible((v) => !v)}
+          searchHighlight={searchHighlightForActiveSlide}
+          keymap={keymap}
+          showShortcutHints={settings.showShortcutHints}
+          onSelectSlide={(idx) => handleSelectSlide(idx, 'single')}
+          onPrevSlide={() => stepSlideRelative(-1)}
+          onNextSlide={() => stepSlideRelative(1)}
+          onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
+          onOpenSearch={() => {
+            setSearchBarOpen(true);
+            setSearchFocusTrigger((v) => v + 1);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onTogglePin={handleTogglePin}
+          onToggleFavorite={toggleFavoriteSlide}
+          onExitSmartBoard={() => {
+            setMode('reading');
+          }}
+        />
       ) : (
         /* READING OR EDIT MODE WORKSPACE */
         <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
-          {leftPanelOpen && mode !== 'smartboard' && (
+          {leftPanelOpen && (
             <>
               <LeftSidebar
               doc={activeDoc}
@@ -2950,7 +3021,7 @@ export const App: React.FC = () => {
 
           {/* CENTER SLIDE CANVAS */}
           <main style={{ flex: 1, minWidth: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
-            {!leftPanelOpen && mode !== 'smartboard' && (
+            {!leftPanelOpen && (
               <button
                 type="button"
                 className="sf-btn sf-icon-btn sf-rail-toggle"
@@ -2968,7 +3039,7 @@ export const App: React.FC = () => {
                 <ChevronRight size={15} aria-hidden="true" />
               </button>
             )}
-            {!rightPanelOpen && mode !== 'smartboard' && (
+            {!rightPanelOpen && (
               <button
                 type="button"
                 className="sf-btn sf-icon-btn sf-rail-toggle"
@@ -3218,7 +3289,7 @@ export const App: React.FC = () => {
             </div>
 
             {/* Movable, Resizable, Toggleable Floating Dock (Integrated Smart Board & CT/MRI Tools) */}
-            {(mode === 'smartboard' || mode === 'reading') && (
+            {mode === 'reading' && (
               <FloatingAnnotationDock
                 visible={toolbarVisible}
                 onToggleVisible={() => setToolbarVisible((v) => !v)}
@@ -3282,7 +3353,7 @@ export const App: React.FC = () => {
             )}
           </main>
 
-          {rightPanelOpen && mode !== 'smartboard' && (
+          {rightPanelOpen && (
             <>
               <PanelResizer
                 ariaLabel="Resize right inspector panel"
@@ -3432,7 +3503,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {mode !== 'presenter' && (
+      {mode !== 'presenter' && mode !== 'smartboard' && (
         <BottomBar
           currentSlideIndex={activeSession.activeSlideIndex}
           totalSlides={activeDoc.slides.length}
