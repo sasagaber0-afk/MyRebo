@@ -154,14 +154,20 @@ async function run() {
       expression: `(async () => {
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const t0 = performance.now();
-        for (let i = 0; i < 60; i++) {
-          if (document.body.innerText.includes('SlideFlow_Showcase') && window.slideflow?.platform) break;
+        for (let i = 0; i < 100; i++) {
+          const ready =
+            document.readyState === 'complete' &&
+            Boolean(document.body) &&
+            (document.getElementById('root')?.childElementCount ?? 0) > 0 &&
+            (document.body.innerText || '').includes('SlideFlow_Showcase') &&
+            Boolean(window.slideflow?.platform);
+          if (ready) break;
           await sleep(150);
         }
         const loadWaitMs = Math.round(performance.now() - t0);
         const pendingDebug = await window.slideflow?.consumePendingFile?.();
         const platform = window.slideflow?.platform || null;
-        const titleText = document.body.innerText;
+        const titleText = document.body?.innerText || '';
         let canvases = [];
         let nonZeroPixels = 0;
         for (let attempt = 0; attempt < 25; attempt++) {
@@ -259,9 +265,17 @@ async function run() {
       })()`,
     });
 
+    if (checkResult.exceptionDetails) {
+      throw new Error(
+        `Smoke evaluate exception: ${
+          checkResult.exceptionDetails.exception?.description || checkResult.exceptionDetails.text
+        }`
+      );
+    }
+
     let hasAudienceWindow = false;
-    for (let i = 0; i < 20; i++) {
-      await sleep(200);
+    for (let i = 0; i < 30; i++) {
+      await sleep(250);
       const postTargets = await fetchTargets(port);
       if (postTargets.some((t) => t.type === 'page' && t.url.includes('#audience'))) {
         hasAudienceWindow = true;
@@ -276,7 +290,7 @@ async function run() {
     });
     await sleep(300);
 
-    const v = { ...checkResult.result.value, hasAudienceWindow, exceptions };
+    const v = { ...(checkResult.result?.value || {}), hasAudienceWindow, exceptions };
     console.log('Electron Smoke Test Result:', JSON.stringify(v, null, 2));
 
     if (
