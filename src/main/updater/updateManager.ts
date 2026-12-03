@@ -70,10 +70,17 @@ export function createFileUpdateLogger(userDataDir: string): UpdateLogger {
   };
 }
 
-export function createElectronUpdaterBackend(log: UpdateLogger): UpdaterBackend {
+type RawAutoUpdater = typeof import('electron-updater').autoUpdater;
+
+export function createElectronUpdaterBackend(
+  log: UpdateLogger,
+  autoUpdaterOverride?: RawAutoUpdater
+): UpdaterBackend {
   // Lazy require so Vitest / shared helpers stay decoupled from Electron runtime
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
+  const autoUpdater: RawAutoUpdater =
+    autoUpdaterOverride ??
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
 
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -145,11 +152,14 @@ export function createElectronUpdaterBackend(log: UpdateLogger): UpdaterBackend 
     configure: ({ allowPrerelease, channel }) => {
       autoUpdater.allowPrerelease = allowPrerelease;
       autoUpdater.channel = channel === 'beta' ? 'beta' : 'latest';
+      // Setting autoUpdater.channel in electron-updater silently flips allowDowngrade = true; re-enforce false.
+      autoUpdater.allowDowngrade = false;
       autoUpdater.setFeedURL({
         provider: 'github',
         owner: GITHUB_RELEASE_OWNER,
         repo: GITHUB_RELEASE_REPO,
       });
+      autoUpdater.allowDowngrade = false;
     },
     setCallbacks: (cb) => {
       callbacks = cb;
@@ -214,6 +224,8 @@ export class UpdateManager {
   private state: UpdateStateSnapshot;
   private presenterActive = false;
   private audienceWindowOpen = false;
+  private deferredAutoCheckPending = false;
+  private deferredAutoDownloadPending = false;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private activeCheckPromise: Promise<UpdateStateSnapshot> | null = null;
   private activeDownloadPromise: Promise<UpdateStateSnapshot> | null = null;
@@ -460,12 +472,28 @@ export class UpdateManager {
   }
 
   private syncPresentationFlag(): void {
+    const prev = this.state.presentationActive;
     const combined = this.presenterActive || this.audienceWindowOpen;
-    if (combined !== this.state.presentationActive) {
+    if (combined !== prev) {
       this.patchState({
         presentationActive: combined,
         restartRequiredConfirmation: combined ? this.state.restartRequiredConfirmation : false,
       });
+      if (prev && !combined) {
+        if (this.deferredAutoCheckPending && this.settings.autoCheck) {
+          this.deferredAutoCheckPending = false;
+          void this.checkForUpdates({ manual: false });
+        } else if (
+          this.deferredAutoDownloadPending &&
+          this.settings.autoDownload &&
+          this.state.canAutoInstall &&
+          this.state.status === 'available' &&
+          this.state.availableVersion !== this.state.dismissedVersion
+        ) {
+          this.deferredAutoDownloadPending = false;
+          void this.downloadUpdate({ automatic: true });
+        }
+      }
     }
   }
 
@@ -476,9 +504,13 @@ export class UpdateManager {
     }
     this.startupTimer = setTimeout(() => {
       this.startupTimer = null;
-      if (!this.disposed && this.settings.autoCheck) {
-        void this.checkForUpdates({ manual: false });
+      if (this.disposed || !this.settings.autoCheck) return;
+      if (this.state.presentationActive) {
+        this.deferredAutoCheckPending = true;
+        this.logger.info('Deferring automatic startup check because a presentation session is active');
+        return;
       }
+      void this.checkForUpdates({ manual: false });
     }, this.autoCheckDelayMs);
     this.startupTimer.unref?.();
   }
@@ -487,6 +519,12 @@ export class UpdateManager {
     const manual = Boolean(opts?.manual);
 
     if (this.state.status === 'downloading' || this.state.status === 'installing') {
+      return this.getState();
+    }
+
+    if (!manual && this.state.presentationActive) {
+      this.deferredAutoCheckPending = true;
+      this.logger.info('Deferring automatic update check while presentation session is active');
       return this.getState();
     }
 
@@ -504,6 +542,7 @@ export class UpdateManager {
 
     this.activeCheckPromise = (async () => {
       try {
+        this.deferredAutoCheckPending = false;
         this.patchState({
           status: 'checking',
           errorMessage: null,
@@ -523,7 +562,13 @@ export class UpdateManager {
           this.state.canAutoInstall &&
           this.state.availableVersion !== this.state.dismissedVersion
         ) {
-          void this.downloadUpdate();
+          if (this.state.presentationActive) {
+            this.deferredAutoDownloadPending = true;
+            this.logger.info('Deferring automatic background download while presentation session is active');
+          } else {
+            this.deferredAutoDownloadPending = false;
+            void this.downloadUpdate({ automatic: true });
+          }
         }
       } catch (err) {
         const classified = classifyUpdaterError(err);
@@ -647,7 +692,13 @@ export class UpdateManager {
     });
   }
 
-  public async downloadUpdate(): Promise<UpdateStateSnapshot> {
+  public async downloadUpdate(opts?: { automatic?: boolean }): Promise<UpdateStateSnapshot> {
+    if (opts?.automatic && this.state.presentationActive) {
+      this.deferredAutoDownloadPending = true;
+      this.logger.info('Blocked automatic download initiation during active presentation');
+      return this.getState();
+    }
+
     if (this.activeDownloadPromise) {
       return this.activeDownloadPromise;
     }
@@ -669,6 +720,12 @@ export class UpdateManager {
       return this.checkForUpdates({ manual: true });
     }
 
+    if (opts?.automatic && this.state.presentationActive) {
+      this.deferredAutoDownloadPending = true;
+      return this.getState();
+    }
+
+    this.deferredAutoDownloadPending = false;
     this.activeDownloadPromise = (async () => {
       try {
         this.patchState({

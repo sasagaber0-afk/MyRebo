@@ -14,6 +14,8 @@ import {
   sha512Base64,
 } from '../src/main/updater/differentialSimulator';
 import {
+  createElectronUpdaterBackend,
+  createFileUpdateLogger,
   UpdateManager,
   type UpdaterBackend,
   type UpdaterBackendCallbacks,
@@ -27,8 +29,29 @@ import {
   isNewerVersion,
   parseSemver,
   sanitizeReleaseNotes,
+  shouldShowUpdateBanner,
   validateUpdateSourceUrl,
 } from '../src/shared/updater';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {
+  resolveUpdateMetadataFilenames,
+  verifyReleaseArtifacts,
+} = require('../scripts/verifyReleaseArtifacts.cjs') as {
+  resolveUpdateMetadataFilenames: (version: string) => {
+    channel: string;
+    winYml: string;
+    macYml: string;
+    isPrerelease: boolean;
+  };
+  verifyReleaseArtifacts: (opts: {
+    platform: string;
+    releaseDir: string;
+    version: string;
+    allowMissingYml?: boolean;
+    minArtifactBytes?: number;
+  }) => { version: string; summary: string[] };
+};
 
 const tempDirs: string[] = [];
 const activeServers: http.Server[] = [];
@@ -642,5 +665,229 @@ describe('Phase 7 — Auto-Updater Core, Security & Lifecycle', () => {
     expect(fs.existsSync(logFile)).toBe(true);
     expect(fs.readFileSync(logFile, 'utf8')).toContain('Update available: v2.0.1');
     mgr.dispose();
+  });
+
+  it('17. keeps autoUpdater.allowDowngrade strictly false even when channel setter flips it', async () => {
+    const userData = await makeTempDir('sf-upd-downgrade-');
+    const log = createFileUpdateLogger(userData);
+    let internalChannel: string | null = null;
+    const fakeRawAutoUpdater = {
+      autoDownload: true,
+      autoInstallOnAppQuit: true,
+      allowPrerelease: false,
+      allowDowngrade: false,
+      disableWebInstaller: false,
+      disableDifferentialDownload: false,
+      logger: null as unknown,
+      get channel() {
+        return internalChannel;
+      },
+      set channel(val: string | null) {
+        internalChannel = val;
+        // Simulate real electron-updater side effect where setting channel turns allowDowngrade = true
+        (this as { allowDowngrade: boolean }).allowDowngrade = true;
+      },
+      setFeedURL: () => {},
+      on: () => fakeRawAutoUpdater,
+      checkForUpdates: async () => null,
+      downloadUpdate: async () => [],
+      quitAndInstall: () => {},
+    } as unknown as Parameters<typeof createElectronUpdaterBackend>[1];
+
+    const backend = createElectronUpdaterBackend(log, fakeRawAutoUpdater);
+    backend.configure({ allowPrerelease: false, channel: 'stable' });
+    expect(fakeRawAutoUpdater!.channel).toBe('latest');
+    expect(fakeRawAutoUpdater!.allowDowngrade).toBe(false);
+
+    backend.configure({ allowPrerelease: true, channel: 'beta' });
+    expect(fakeRawAutoUpdater!.channel).toBe('beta');
+    expect(fakeRawAutoUpdater!.allowDowngrade).toBe(false);
+  });
+
+  it('18. immediately hides floating update banner upon dismissal, persists across restarts, and resurfaces for newer releases', () => {
+    const baseState = {
+      currentVersion: '2.0.0',
+      status: 'ready' as const,
+      deliveryMode: 'auto-nsis' as const,
+      canAutoInstall: true,
+      channel: 'stable' as const,
+      autoCheck: true,
+      autoDownload: false,
+      availableVersion: '2.0.1',
+      releaseNotes: 'Fixes',
+      releaseDate: null,
+      downloadUrl: null,
+      releasePageUrl: null,
+      progress: null,
+      downloadedFilePath: null,
+      dismissedVersion: null,
+      lastCheckedAt: Date.now(),
+      errorMessage: null,
+      errorCode: null,
+      presentationActive: false,
+      restartRequiredConfirmation: false,
+    };
+
+    expect(shouldShowUpdateBanner(baseState, null, false)).toBe(true);
+    // Current-session dismissal immediately hides banner even before settings sync completes
+    expect(shouldShowUpdateBanner({ ...baseState, dismissedVersion: '2.0.1' }, null, false)).toBe(false);
+    // Persisted dismissal across restart stays hidden even if main state has dismissedVersion from settings
+    expect(shouldShowUpdateBanner(baseState, '2.0.1', false)).toBe(false);
+    // Newer version reappears cleanly
+    expect(
+      shouldShowUpdateBanner({ ...baseState, availableVersion: '2.0.2', dismissedVersion: '2.0.1' }, '2.0.1', false)
+    ).toBe(true);
+    // Active presentation suppresses banner regardless
+    expect(shouldShowUpdateBanner(baseState, null, true)).toBe(false);
+
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8');
+    const dismissSlice = mainSrc.slice(
+      mainSrc.indexOf("ipcMain.handle('updater:dismiss'"),
+      mainSrc.indexOf("ipcMain.handle('updater:open-release'")
+    );
+    expect(dismissSlice).toContain("webContents.send('settings:changed'");
+  });
+
+  it('19. defers automatic startup checks and automatic background downloads while presentation is active', async () => {
+    const userData = await makeTempDir('sf-upd-pres-defer-');
+    const backend = new MockUpdaterBackend();
+    const mgr = new UpdateManager({
+      currentVersion: '2.0.0',
+      platform: 'win32',
+      isPackaged: true,
+      hasAppUpdateConfig: true,
+      userDataDir: userData,
+      settings: { autoCheck: true, autoDownload: true, channel: 'stable', dismissedVersion: null },
+      backend,
+      autoCheckDelayMs: 20,
+      checkCooldownMs: 0,
+    });
+
+    backend.onCheck = async () => {
+      backend.callbacks!.onUpdateAvailable({ version: '2.0.1' });
+    };
+    backend.onDownload = async () => {
+      backend.callbacks!.onUpdateDownloaded({ version: '2.0.1' });
+    };
+
+    // Case A: presentation already active before delayed startup check fires -> check is deferred
+    mgr.setPresentationActive(true);
+    mgr.scheduleStartupCheck();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(backend.checkCalls).toBe(0);
+    expect(backend.downloadCalls).toBe(0);
+
+    // Ending presentation executes the deferred check + auto-download cleanly
+    mgr.setPresentationActive(false);
+    await new Promise((r) => setTimeout(r, 35));
+    expect(backend.checkCalls).toBe(1);
+    expect(backend.downloadCalls).toBe(1);
+
+    // Case B: presentation activates while async check is in flight -> blocks automatic download until ended
+    const backend2 = new MockUpdaterBackend();
+    const mgr2 = new UpdateManager({
+      currentVersion: '2.0.0',
+      platform: 'win32',
+      isPackaged: true,
+      hasAppUpdateConfig: true,
+      userDataDir: await makeTempDir('sf-upd-race-'),
+      settings: { autoCheck: true, autoDownload: true, channel: 'stable', dismissedVersion: null },
+      backend: backend2,
+      checkCooldownMs: 0,
+    });
+
+    backend2.onCheck = async () => {
+      // Teacher enters Smart Board / Presenter right before check completes!
+      mgr2.setPresentationActive(true);
+      backend2.callbacks!.onUpdateAvailable({ version: '2.0.2' });
+    };
+    backend2.onDownload = async () => {
+      backend2.callbacks!.onUpdateDownloaded({ version: '2.0.2' });
+    };
+
+    // Manual check during presentation works cleanly without starting auto-download or restart
+    await mgr2.checkForUpdates({ manual: true });
+    expect(backend2.checkCalls).toBe(1);
+    expect(backend2.downloadCalls).toBe(0);
+
+    // Once presentation ends, deferred automatic download resumes safely
+    mgr2.setPresentationActive(false);
+    await new Promise((r) => setTimeout(r, 35));
+    expect(backend2.downloadCalls).toBe(1);
+
+    mgr.dispose();
+    mgr2.dispose();
+  });
+
+  it('20. resolves stable, beta, and rc metadata filenames and validates fixture artifact sets without mutating package.json', async () => {
+    expect(resolveUpdateMetadataFilenames('2.0.0')).toEqual({
+      channel: 'latest',
+      winYml: 'latest.yml',
+      macYml: 'latest-mac.yml',
+      isPrerelease: false,
+    });
+    expect(resolveUpdateMetadataFilenames('v2.1.0-beta.1')).toEqual({
+      channel: 'beta',
+      winYml: 'beta.yml',
+      macYml: 'beta-mac.yml',
+      isPrerelease: true,
+    });
+    expect(resolveUpdateMetadataFilenames('2.1.0-rc.2')).toEqual({
+      channel: 'rc',
+      winYml: 'rc.yml',
+      macYml: 'rc-mac.yml',
+      isPrerelease: true,
+    });
+
+    for (const version of ['2.0.0', '2.1.0-beta.1', '2.1.0-rc.2']) {
+      const dir = await makeTempDir(`sf-rel-fix-${version}-`);
+      const meta = resolveUpdateMetadataFilenames(version);
+      const exeName = `SlideFlow-Studio-Setup-${version}-x64.exe`;
+      const dmgName = `SlideFlow-Studio-${version}-x64.dmg`;
+      const zipName = `SlideFlow-Studio-${version}-x64.zip`;
+      const payload = Buffer.alloc(4096, 7);
+      const bm = createBlockMapBuffer(payload, 'file', 1024);
+
+      await fsp.writeFile(path.join(dir, exeName), payload);
+      await fsp.writeFile(path.join(dir, `${exeName}.blockmap`), bm);
+      await fsp.writeFile(
+        path.join(dir, meta.winYml),
+        `version: ${version}\npath: ${exeName}\nsha512: dummyhash==\n`
+      );
+
+      await fsp.writeFile(path.join(dir, dmgName), payload);
+      await fsp.writeFile(path.join(dir, zipName), payload);
+      await fsp.writeFile(path.join(dir, `${zipName}.blockmap`), bm);
+      await fsp.writeFile(
+        path.join(dir, meta.macYml),
+        `version: ${version}\npath: ${zipName}\nsha512: dummyhash==\n`
+      );
+
+      const res = verifyReleaseArtifacts({
+        platform: 'all',
+        releaseDir: dir,
+        version,
+        minArtifactBytes: 1024,
+      });
+      expect(res.version).toBe(version);
+      expect(res.summary.join(' ')).toContain(meta.winYml);
+      expect(res.summary.join(' ')).toContain(meta.macYml);
+    }
+
+    // Mismatched channel filename (e.g., latest.yml instead of beta.yml for 2.1.0-beta.1) must fail
+    const badDir = await makeTempDir('sf-rel-bad-');
+    const payload = Buffer.alloc(4096, 1);
+    const exeName = 'SlideFlow-Studio-Setup-2.1.0-beta.1-x64.exe';
+    await fsp.writeFile(path.join(badDir, exeName), payload);
+    await fsp.writeFile(path.join(badDir, `${exeName}.blockmap`), createBlockMapBuffer(payload, 'file', 1024));
+    await fsp.writeFile(path.join(badDir, 'latest.yml'), `version: 2.1.0-beta.1\npath: ${exeName}\nsha512: abc==\n`);
+    expect(() =>
+      verifyReleaseArtifacts({
+        platform: 'win',
+        releaseDir: badDir,
+        version: '2.1.0-beta.1',
+        minArtifactBytes: 1024,
+      })
+    ).toThrow(/Missing required update metadata: beta\.yml/);
   });
 });

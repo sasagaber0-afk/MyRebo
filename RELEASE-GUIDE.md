@@ -58,11 +58,11 @@ Alternatively, trigger `.github/workflows/release.yml` manually via GitHub **Act
 Open `https://github.com/sasagaber0-afk/MyRebo/releases` and inspect the created **Draft** release. Confirm ALL of these assets exist:
 - `SlideFlow-Studio-Setup-<version>-x64.exe`
 - `SlideFlow-Studio-Setup-<version>-x64.exe.blockmap`
-- `latest.yml`
+- `latest.yml` for stable releases, or channel metadata such as `beta.yml` / `rc.yml` for prerelease tags
 - `SlideFlow-Studio-<version>-x64.dmg`
 - `SlideFlow-Studio-<version>-x64.zip`
 - `SlideFlow-Studio-<version>-x64.zip.blockmap`
-- `latest-mac.yml`
+- `latest-mac.yml` for stable releases, or channel metadata such as `beta-mac.yml` / `rc-mac.yml` for prerelease tags
 - `SHA256SUMS.txt`
 
 Then click **Edit -> Publish release** on GitHub. Only after publishing do installed desktop apps detect the update.
@@ -85,7 +85,7 @@ Then click **Edit -> Publish release** on GitHub. Only after publishing do insta
 - Currently `package.json` configures `build.mac.identity: null` (unsigned).
 - **Squirrel.Mac enforces Apple code-signature verification** and refuses in-app installation of unsigned builds.
 - Therefore, unsigned macOS builds perform **HTTPS update discovery + release notes display** and offer a direct **Download DMG from GitHub** fallback rather than failing inside Squirrel.Mac.
-- To enable full macOS in-app auto-updates later, configure `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in GitHub Secrets.
+- To enable full macOS in-app auto-updates later: configure `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in GitHub Secrets, remove `"identity": null` from `build.mac` in `package.json` (or override `-c.mac.identity="Developer ID Application: <Your Team>"`), and update the corresponding check in `tests/windowsMainUtils.test.ts`.
 
 ---
 

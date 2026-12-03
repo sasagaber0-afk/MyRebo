@@ -27,6 +27,7 @@ import {
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
+import { shouldShowUpdateBanner } from '@shared/updater';
 import { AnnotationStore, DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   cloneElementWithNewIds,
@@ -3570,13 +3571,12 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {updateState &&
-        !isPresentationSessionActive &&
-        updateState.availableVersion &&
-        updateState.availableVersion !== settings.updates.dismissedVersion &&
-        (updateState.status === 'ready' ||
-          updateState.status === 'downloaded' ||
-          (updateState.status === 'available' && updateState.deliveryMode === 'manual-dmg')) && (
+      {shouldShowUpdateBanner(
+        updateState,
+        settings.updates.dismissedVersion,
+        isPresentationSessionActive
+      ) &&
+        updateState && (
           <div
             role="status"
             aria-label="Application update notification"

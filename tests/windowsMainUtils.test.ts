@@ -902,10 +902,12 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     expect(releaseYml).toContain('contents: read');
     expect(releaseYml).toContain('contents: write');
     expect(releaseYml).toContain('verify:release-artifacts');
+    expect(releaseYml).toContain('--target "${TARGET_SHA}"');
+    expect(releaseYml).toContain('actions/setup-node@v4');
+    expect(releaseYml).toContain('resolveUpdateMetadataFilenames');
+    expect(releaseYml).toContain('!release/builder-*.yml');
     expect(releaseYml).toContain('--draft');
     expect(releaseYml).toContain('--prerelease');
-    expect(releaseYml).toContain('latest.yml');
-    expect(releaseYml).toContain('latest-mac.yml');
     expect(releaseYml).toContain('SHA256SUMS.txt');
 
     for (const content of [raw, releaseYml]) {

@@ -313,3 +313,27 @@ export function buildMacDmgDownloadUrl(version: string): string {
   const clean = parsed ? parsed.raw : version.trim().replace(/^v/, '');
   return `${GITHUB_RELEASES_BASE_URL}/download/v${clean}/SlideFlow-Studio-${clean}-x64.dmg`;
 }
+
+export function shouldShowUpdateBanner(
+  updateState: UpdateStateSnapshot | null,
+  persistedDismissedVersion: string | null | undefined,
+  presentationActive: boolean
+): boolean {
+  if (!updateState || presentationActive) return false;
+  if (!updateState.availableVersion) return false;
+
+  const isDisplayableStatus =
+    updateState.status === 'ready' ||
+    updateState.status === 'downloaded' ||
+    (updateState.status === 'available' && updateState.deliveryMode === 'manual-dmg');
+  if (!isDisplayableStatus) return false;
+
+  const availClean = updateState.availableVersion.trim().replace(/^v/, '');
+  const stateDismissed = updateState.dismissedVersion?.trim().replace(/^v/, '') || null;
+  const settingsDismissed = persistedDismissedVersion?.trim().replace(/^v/, '') || null;
+
+  if (availClean === stateDismissed || availClean === settingsDismissed) {
+    return false;
+  }
+  return true;
+}

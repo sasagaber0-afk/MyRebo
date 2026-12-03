@@ -44,6 +44,8 @@ Workflows already work with **zero extra secrets** for unsigned draft QA release
 - `APPLE_APP_SPECIFIC_PASSWORD`: App-specific password from `appleid.apple.com`.
 - `APPLE_TEAM_ID`: 10-character Apple Team ID.
 
+> **Important Future Signing Override (`package.json`):** `build.mac.identity` in `package.json` is currently pinned to `null` so unsigned local and CI builds do not fail without an Apple Developer ID certificate (keeping unsigned macOS in honest `manual-dmg` fallback mode). When you add the Apple signing secrets above to enable automatic Squirrel.Mac in-app installation on macOS, remove `"identity": null` from `package.json` `build.mac` (or pass `-c.mac.identity="Developer ID Application: <Your Team>"` in the `electron-builder` command) and update the corresponding `build.mac` equality check in `tests/windowsMainUtils.test.ts`.
+
 ---
 
 ## 4. Safe First-Push Strategy (Before Publishing Any Release)

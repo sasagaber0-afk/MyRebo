@@ -596,6 +596,9 @@ function registerIpcHandlers(): void {
     const currentSettings = storageManager.loadSettings();
     currentSettings.updates.dismissedVersion = snapshot.dismissedVersion;
     await storageManager.saveSettings(currentSettings);
+    if (studioWindow && !studioWindow.isDestroyed()) {
+      studioWindow.webContents.send('settings:changed', currentSettings);
+    }
     return snapshot;
   });
   ipcMain.handle('updater:open-release', async () => {
