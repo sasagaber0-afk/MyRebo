@@ -91,12 +91,14 @@ export interface AudienceMetrics {
 export type AudienceInputEvent =
   | { type: 'annotation-add'; item: AnnotationItem }
   | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number }
+  | { type: 'annotation-replace-slide'; slideId: string; items: AnnotationItem[] }
   | { type: 'annotation-undo' }
   | { type: 'annotation-redo' }
   | { type: 'annotation-clear'; slideId: string }
   | { type: 'pin-toggle'; slideId: string; itemId: string }
   | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport }
   | { type: 'slide-nav'; delta: 1 | -1 }
+  | { type: 'slide-jump'; index: number }
   | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null };
 
 export interface AudienceSyncPayload {

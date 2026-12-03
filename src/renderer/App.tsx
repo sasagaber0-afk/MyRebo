@@ -1101,6 +1101,9 @@ export const App: React.FC = () => {
       if (ev.type === 'annotation-add') {
         annotationStore.addItem(ev.item);
         setAnnotationsVersion((v) => v + 1);
+      } else if (ev.type === 'annotation-replace-slide') {
+        annotationStore.replaceSlideItems(ev.slideId, ev.items, true);
+        setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'annotation-erase') {
         if (annotationStore.eraseAtPoint(ev.slideId, ev.pt, ev.radiusPt)) {
           setAnnotationsVersion((v) => v + 1);
@@ -1127,6 +1130,8 @@ export const App: React.FC = () => {
         );
       } else if (ev.type === 'slide-nav') {
         stepSlideRelativeRef.current(ev.delta, false);
+      } else if (ev.type === 'slide-jump') {
+        handleSelectSlideRef.current(ev.index, 'single');
       } else if (ev.type === 'pin-toggle') {
         if (annotationStore.togglePinRevealed(ev.slideId, ev.itemId)) {
           setAnnotationsVersion((v) => v + 1);

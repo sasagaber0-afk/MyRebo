@@ -2,25 +2,29 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
-  CircleDot,
-  Eraser,
-  Highlighter,
-  MousePointer,
-  Pen,
-  SlidersHorizontal,
-  Sparkles,
-  Sun,
-  Trash2,
-  Undo2,
+  LayoutGrid,
+  Maximize2,
   X,
 } from 'lucide-react';
-import type { AnnotationItem, AnnotationTool, SlideFlowDocument } from '@shared/documentModel';
-import type { AudienceSyncPayload, LivePresenterState } from '@shared/ipc';
-import { DEFAULT_APP_SETTINGS, type AppSettings } from '@shared/settings';
-import { DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { AudienceOutputState, AudienceSyncPayload, LivePresenterState } from '@shared/ipc';
+import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
+import {
+  AnnotationStore,
+  DEFAULT_ANNOTATION_SETTINGS,
+  type AnnotationToolSettings,
+} from '@engine/annotations/annotationEngine';
 import { getPdfBundle, registerPdfBundleForDoc } from '@engine/parser/pdfParser';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
-import { fitSlide, fromNormalizedViewport, toNormalizedViewport, type ViewportState } from '@engine/zoom/zoomEngine';
+import {
+  fitSlide,
+  fromNormalizedViewport,
+  toNormalizedViewport,
+  type ViewportState,
+} from '@engine/zoom/zoomEngine';
+import { FloatingAnnotationDock } from './AnnotationToolbar';
+import { FullScreenSlideBrowser } from './FullScreenSlideBrowser';
+import { SlideBrowser, type SlideBrowserViewMode } from './SlideBrowser';
 import { SlideCanvas } from './SlideCanvas';
 
 function parseAudienceHashParams(): { displayId: number; initialInteractive: boolean } {
@@ -33,20 +37,55 @@ function parseAudienceHashParams(): { displayId: number; initialInteractive: boo
   return { displayId, initialInteractive };
 }
 
+export interface AudienceCapabilities {
+  canInteract: boolean;
+  showFloatingDock: boolean;
+  showSlidePanelButton: boolean;
+  showSlidePanel: boolean;
+}
+
+/**
+ * Pure gating helper enforcing that passive projectors and halted output states (black/white/frozen)
+ * remain strictly clean without interactive controls or slide panels.
+ */
+export function resolveAudienceInteractiveCapabilities(params: {
+  isInteractiveDisplay: boolean;
+  outputState?: AudienceOutputState;
+  panelEnabledInSettings: boolean;
+  slidePanelOpen: boolean;
+}): AudienceCapabilities {
+  const outputBlocked =
+    params.outputState === 'black' ||
+    params.outputState === 'white' ||
+    params.outputState === 'frozen';
+  const canInteract = params.isInteractiveDisplay && !outputBlocked;
+  return {
+    canInteract,
+    showFloatingDock: canInteract,
+    showSlidePanelButton: canInteract && params.panelEnabledInSettings,
+    showSlidePanel: canInteract && params.panelEnabledInSettings && params.slidePanelOpen,
+  };
+}
+
 /**
  * Audience-Facing Display Window.
- * Stays distraction-free on projectors, and supports live bi-directional Smart Board
- * ink, focus cutouts, zoom/pan, and slide control when enabled as an Interactive display.
+ * Stays distraction-free on passive projectors, and supports full live bi-directional Smart Board
+ * ink, partial eraser, annotation selection, multi-touch gestures, and Slide Browser when enabled
+ * as an Interactive display.
  */
 export const AudienceView: React.FC = () => {
   const [{ displayId, initialInteractive }] = useState(() => parseAudienceHashParams());
   const [doc, setDoc] = useState<SlideFlowDocument | null>(null);
   const [annotationsBySlide, setAnnotationsBySlide] = useState<Record<string, AnnotationItem[]>>({});
   const [pState, setPState] = useState<LivePresenterState | null>(null);
-  const [smartBoardSettings, setSmartBoardSettings] = useState<AppSettings['smartBoard']>(DEFAULT_APP_SETTINGS.smartBoard);
-  const [boardOpen, setBoardOpen] = useState(false);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [toolbarVisible, setToolbarVisible] = useState(true);
+  const [slidePanelOpen, setSlidePanelOpen] = useState(false);
+  const [slidePanelMode, setSlidePanelMode] = useState<SlideBrowserViewMode>('filmstrip');
+  const [fullScreenBrowserOpen, setFullScreenBrowserOpen] = useState(false);
   const [pdfReadyTick, setPdfReadyTick] = useState(0);
   const [annSettings, setAnnSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
+  const [localMirrorTick, setLocalMirrorTick] = useState(0);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     doc: SlideFlowDocument | null;
     annotations: Record<string, AnnotationItem[]>;
@@ -54,6 +93,7 @@ export const AudienceView: React.FC = () => {
   } | null>(null);
 
   const renderer = useMemo(() => new SlideRenderer(), []);
+  const mirrorStore = useMemo(() => new AnnotationStore(), []);
   const [windowSize, setWindowSize] = useState(() => ({
     w: window.innerWidth || 1280,
     h: window.innerHeight || 720,
@@ -69,10 +109,30 @@ export const AudienceView: React.FC = () => {
   }, [displayId, windowSize.w, windowSize.h]);
 
   useEffect(() => {
-    window.slideflow?.loadSettings().then((s) => {
-      if (s?.smartBoard) setSmartBoardSettings(s.smartBoard);
+    const api = window.slideflow;
+    if (!api) return;
+    void api.loadSettings().then((s) => {
+      if (!s) return;
+      setAppSettings(s);
+      setSlidePanelOpen(s.audiencePanel.defaultOpen);
+      setSlidePanelMode(s.audiencePanel.defaultMode);
+      setAnnSettings((prev) => ({
+        ...prev,
+        eraserMode: s.toolbox.defaultEraserMode,
+        eraserSizePt: s.toolbox.defaultEraserSizePt,
+      }));
     });
+    const unsubSettings = api.onSettingsChanged?.((updated) => {
+      setAppSettings(updated);
+    });
+    return () => {
+      unsubSettings?.();
+    };
   }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', appSettings.theme);
+  }, [appSettings.theme]);
 
   useEffect(() => {
     const onResize = () => {
@@ -128,6 +188,10 @@ export const AudienceView: React.FC = () => {
       if (nextPayload.annotations !== undefined) {
         annotationsRef.current = nextPayload.annotations;
         setAnnotationsBySlide(nextPayload.annotations);
+        for (const [sid, list] of Object.entries(nextPayload.annotations)) {
+          mirrorStore.replaceSlideItems(sid, list, false);
+        }
+        setLocalMirrorTick((t) => t + 1);
       }
       pStateRef.current = nextPayload.presenterState;
       setPState(nextPayload.presenterState);
@@ -136,7 +200,7 @@ export const AudienceView: React.FC = () => {
     return () => {
       unsub?.();
     };
-  }, []);
+  }, [mirrorStore]);
 
   const isFrozen = pState?.outputState === 'frozen' && frozenSnapshot;
   const rawDoc = isFrozen ? frozenSnapshot.doc : doc;
@@ -147,36 +211,57 @@ export const AudienceView: React.FC = () => {
   const effAnns = isFrozen ? frozenSnapshot.annotations : annotationsBySlide;
   const effPState = isFrozen ? frozenSnapshot.pState : pState;
 
-  const isInteractive = Boolean(
-    !isFrozen &&
-      (effPState?.interactiveDisplayIds
-        ? effPState.interactiveDisplayIds.includes(displayId)
-        : initialInteractive)
+  const isInteractiveDisplay = Boolean(
+    effPState?.interactiveDisplayIds
+      ? effPState.interactiveDisplayIds.includes(displayId)
+      : initialInteractive
   );
 
+  const caps = resolveAudienceInteractiveCapabilities({
+    isInteractiveDisplay,
+    outputState: pState?.outputState,
+    panelEnabledInSettings: appSettings.audiencePanel.enabledOnInteractive,
+    slidePanelOpen,
+  });
+
+  const panelPosition = appSettings.audiencePanel.position;
+  const panelBreadth =
+    panelPosition === 'bottom'
+      ? Math.min(200, Math.max(124, Math.round(windowSize.h * 0.25)))
+      : Math.min(280, Math.max(180, Math.round(windowSize.w * 0.22)));
+
+  const stageW =
+    caps.showSlidePanel && (panelPosition === 'left' || panelPosition === 'right')
+      ? Math.max(200, windowSize.w - panelBreadth)
+      : windowSize.w;
+  const stageH =
+    caps.showSlidePanel && panelPosition === 'bottom'
+      ? Math.max(200, windowSize.h - panelBreadth)
+      : windowSize.h;
+
   const isSplit = Boolean(effPState?.splitCompare?.active && !effPState?.whiteboard?.active);
-  const paneW = isSplit ? Math.max(100, Math.floor(windowSize.w / 2)) : windowSize.w;
+  const paneW = isSplit ? Math.max(100, Math.floor(stageW / 2)) : stageW;
 
   const audienceViewport: ViewportState = useMemo(() => {
     if (!effDoc) {
-      return fitSlide(paneW, windowSize.h, 960, 540, 0);
+      return fitSlide(paneW, stageH, 960, 540, 0);
     }
     if (effPState?.mirrorMode && effPState.normalizedViewport) {
       return fromNormalizedViewport(
         effPState.normalizedViewport,
         paneW,
-        windowSize.h,
+        stageH,
         effDoc.slideWidth,
         effDoc.slideHeight,
         0
       );
     }
-    return fitSlide(paneW, windowSize.h, effDoc.slideWidth, effDoc.slideHeight, 0);
-  }, [effDoc, effPState?.mirrorMode, effPState?.normalizedViewport, paneW, windowSize.h]);
+    return fitSlide(paneW, stageH, effDoc.slideWidth, effDoc.slideHeight, 0);
+  }, [effDoc, effPState?.mirrorMode, effPState?.normalizedViewport, paneW, stageH]);
 
   const compareAudienceViewport: ViewportState = useMemo(() => {
     if (!effDoc) {
-      return fitSlide(paneW, windowSize.h, 960, 540, 0);
+      return fitSlide(paneW, stageH, 960, 540, 0);
     }
     if (effPState?.splitCompare?.linkZoomPan) {
       return audienceViewport;
@@ -185,13 +270,13 @@ export const AudienceView: React.FC = () => {
       return fromNormalizedViewport(
         effPState.compareNormalizedViewport,
         paneW,
-        windowSize.h,
+        stageH,
         effDoc.slideWidth,
         effDoc.slideHeight,
         0
       );
     }
-    return fitSlide(paneW, windowSize.h, effDoc.slideWidth, effDoc.slideHeight, 0);
+    return fitSlide(paneW, stageH, effDoc.slideWidth, effDoc.slideHeight, 0);
   }, [
     effDoc,
     effPState?.splitCompare?.linkZoomPan,
@@ -199,18 +284,49 @@ export const AudienceView: React.FC = () => {
     effPState?.compareNormalizedViewport,
     audienceViewport,
     paneW,
-    windowSize.h,
+    stageH,
   ]);
 
   const sendLocalViewport = useCallback(
     (nextVp: ViewportState) => {
-      if (!isInteractive || !effDoc) return;
+      if (!caps.canInteract || !effDoc) return;
       window.slideflow?.sendAudienceInput({
         type: 'viewport',
         normalizedViewport: toNormalizedViewport(nextVp, effDoc.slideWidth, effDoc.slideHeight, 0),
       });
     },
-    [isInteractive, effDoc]
+    [caps.canInteract, effDoc]
+  );
+
+  const handleAudienceGesture = useCallback(
+    (actionId: GestureActionId) => {
+      if (!caps.canInteract) return;
+      switch (actionId) {
+        case 'prevSlide':
+          window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 });
+          break;
+        case 'nextSlide':
+          window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: 1 });
+          break;
+        case 'zoomReset':
+          if (effDoc) {
+            sendLocalViewport(fitSlide(paneW, stageH, effDoc.slideWidth, effDoc.slideHeight, 0));
+          }
+          break;
+        case 'toggleToolbox':
+          setToolbarVisible((v) => !v);
+          break;
+        case 'toggleSlideBrowser':
+          if (caps.showSlidePanelButton) setFullScreenBrowserOpen((v) => !v);
+          break;
+        case 'togglePanels':
+          if (caps.showSlidePanelButton) setSlidePanelOpen((v) => !v);
+          break;
+        default:
+          break;
+      }
+    },
+    [caps.canInteract, caps.showSlidePanelButton, effDoc, paneW, stageH, sendLocalViewport]
   );
 
   if (!effDoc || !effPState) {
@@ -242,19 +358,84 @@ export const AudienceView: React.FC = () => {
 
   const slide = effDoc.slides[effPState.currentSlideIndex] ?? effDoc.slides[0];
   const wbActive = Boolean(effPState.whiteboard?.active);
-  const annotations = wbActive ? (effAnns['__whiteboard__'] ?? []) : (effAnns[slide.id] ?? []);
+  const activeTargetSlideId = wbActive ? '__whiteboard__' : slide.id;
+  // Consume localMirrorTick to ensure immediate 60fps local ink/partial-erase updates while awaiting Studio echo
+  void localMirrorTick;
+  const annotations = caps.canInteract
+    ? mirrorStore.getForSlide(activeTargetSlideId)
+    : effAnns[activeTargetSlideId] ?? [];
   const cmpSlide = isSplit ? (effDoc.slides[effPState.splitCompare?.compareSlideIndex ?? 0] ?? slide) : null;
   const cmpAnnotations = cmpSlide ? (effAnns[cmpSlide.id] ?? []) : [];
 
-  const boardTools: Array<{ id: AnnotationTool; label: string; icon: React.ReactNode }> = [
-    { id: 'none', label: 'Pan', icon: <MousePointer size={16} /> },
-    { id: 'laser', label: 'Laser', icon: <Sparkles size={16} /> },
-    { id: 'spotlight', label: 'Spotlight', icon: <Sun size={16} /> },
-    { id: 'focusCircle', label: 'Focus Circle', icon: <CircleDot size={16} /> },
-    { id: 'pen', label: 'Pen', icon: <Pen size={16} /> },
-    { id: 'highlighter', label: 'Highlighter', icon: <Highlighter size={16} /> },
-    { id: 'eraser', label: 'Eraser', icon: <Eraser size={16} /> },
-  ];
+  const slidePanelElement = caps.showSlidePanel ? (
+    <aside
+      aria-label="Interactive audience slide browser"
+      onPointerDown={(e) => e.stopPropagation()}
+      style={{
+        width: panelPosition === 'bottom' ? '100%' : panelBreadth,
+        height: panelPosition === 'bottom' ? panelBreadth : '100%',
+        flexShrink: 0,
+        background: 'var(--bg-surface)',
+        borderTop: panelPosition === 'bottom' ? '1px solid var(--border-strong)' : undefined,
+        borderRight: panelPosition === 'left' ? '1px solid var(--border-strong)' : undefined,
+        borderLeft: panelPosition === 'right' ? '1px solid var(--border-strong)' : undefined,
+        display: 'flex',
+        flexDirection: 'column',
+        zIndex: 45,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '4px 8px',
+          borderBottom: '1px solid var(--border-hairline)',
+          gap: 6,
+        }}
+      >
+        <span className="sf-tabular" style={{ fontSize: 11.5, fontWeight: 600 }}>
+          Slides · {effPState.currentSlideIndex + 1}/{effDoc.slides.length}
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            style={{ minHeight: 26, minWidth: 26 }}
+            onClick={() => setFullScreenBrowserOpen(true)}
+            title="Expand Full-Screen Slide Browser"
+            aria-label="Expand Full-Screen Slide Browser"
+          >
+            <Maximize2 size={13} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            style={{ minHeight: 26, minWidth: 26 }}
+            onClick={() => setSlidePanelOpen(false)}
+            title="Hide Slide Strip"
+            aria-label="Hide slide strip"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <SlideBrowser
+          doc={effDoc}
+          renderer={renderer}
+          activeSlideIndex={effPState.currentSlideIndex}
+          annotationsBySlide={effAnns}
+          viewMode={slidePanelMode}
+          onChangeViewMode={setSlidePanelMode}
+          direction={panelPosition === 'bottom' ? 'horizontal' : 'vertical'}
+          allowOrganize={false}
+          onSelectLiveSlide={(idx) => window.slideflow?.sendAudienceInput({ type: 'slide-jump', index: idx })}
+          onOpenFullScreenBrowser={() => setFullScreenBrowserOpen(true)}
+        />
+      </div>
+    </aside>
+  ) : null;
 
   return (
     <div
@@ -265,169 +446,175 @@ export const AudienceView: React.FC = () => {
         cursor: effPState.showPointer ? 'default' : 'none',
         position: 'relative',
         display: 'flex',
+        flexDirection: panelPosition === 'bottom' ? 'column' : 'row',
+        overflow: 'hidden',
       }}
     >
-      <div style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
-        <SlideCanvas
-          doc={effDoc}
-          slide={slide}
-          mode="audience"
-          renderer={renderer}
-          viewport={audienceViewport}
-          onViewportChange={sendLocalViewport}
-          onLiveViewportChange={sendLocalViewport}
-          annotations={annotations}
-          annotationSettings={isInteractive ? annSettings : undefined}
-          smartBoardSettings={smartBoardSettings}
-          radiologyFilter={effPState.radiologyFilter}
-          hideAnnotations={effPState.annotationsVisible === false}
-          whiteboard={effPState.whiteboard ?? null}
-          laserPoint={effPState.showPointer ? effPState.laserPoint : null}
-          spotlightPoint={effPState.showPointer ? effPState.spotlightPoint : null}
-          magnifierPoint={effPState.showPointer ? effPState.magnifierPoint : null}
-          onPointerActivity={
-            isInteractive ? (kind, pt) => window.slideflow?.sendAudienceInput({ type: 'pointer', kind, pt }) : undefined
-          }
-          onAnnotationAdded={
-            isInteractive
-              ? (item) => window.slideflow?.sendAudienceInput({ type: 'annotation-add', item })
-              : undefined
-          }
-          onAnnotationErased={
-            isInteractive
-              ? (slideId, pt, radiusPt) =>
-                  window.slideflow?.sendAudienceInput({ type: 'annotation-erase', slideId, pt, radiusPt })
-              : undefined
-          }
-          onTogglePin={
-            isInteractive
-              ? (slideId, itemId) => window.slideflow?.sendAudienceInput({ type: 'pin-toggle', slideId, itemId })
-              : undefined
-          }
-          onNextSlide={isInteractive ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: 1 }) : undefined}
-          onPrevSlide={isInteractive ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 }) : undefined}
-          readOnly={!isInteractive}
-        />
-      </div>
+      {panelPosition === 'left' && slidePanelElement}
 
-      {cmpSlide && (
-        <div style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative', borderLeft: '1px solid var(--border-subtle)' }}>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+        <div style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
           <SlideCanvas
             doc={effDoc}
-            slide={cmpSlide}
+            slide={slide}
             mode="audience"
             renderer={renderer}
-            viewport={compareAudienceViewport}
-            onViewportChange={() => {}}
-            annotations={cmpAnnotations}
+            viewport={audienceViewport}
+            onViewportChange={sendLocalViewport}
+            onLiveViewportChange={sendLocalViewport}
+            annotations={annotations}
+            annotationStore={caps.canInteract ? mirrorStore : undefined}
+            annotationSettings={caps.canInteract ? annSettings : undefined}
+            onAnnotationsChanged={
+              caps.canInteract
+                ? () => {
+                    setLocalMirrorTick((t) => t + 1);
+                    window.slideflow?.sendAudienceInput({
+                      type: 'annotation-replace-slide',
+                      slideId: activeTargetSlideId,
+                      items: structuredClone(mirrorStore.getForSlide(activeTargetSlideId)),
+                    });
+                  }
+                : undefined
+            }
+            smartBoardSettings={appSettings.smartBoard}
+            gestureSettings={appSettings.gestures}
+            onGestureAction={caps.canInteract ? handleAudienceGesture : undefined}
             radiologyFilter={effPState.radiologyFilter}
             hideAnnotations={effPState.annotationsVisible === false}
-            readOnly
+            whiteboard={effPState.whiteboard ?? null}
+            laserPoint={effPState.showPointer ? effPState.laserPoint : null}
+            spotlightPoint={effPState.showPointer ? effPState.spotlightPoint : null}
+            magnifierPoint={effPState.showPointer ? effPState.magnifierPoint : null}
+            onPointerActivity={
+              caps.canInteract
+                ? (kind, pt) => window.slideflow?.sendAudienceInput({ type: 'pointer', kind, pt })
+                : undefined
+            }
+            onTogglePin={
+              caps.canInteract
+                ? (slideId, itemId) => window.slideflow?.sendAudienceInput({ type: 'pin-toggle', slideId, itemId })
+                : undefined
+            }
+            onNextSlide={
+              caps.canInteract ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: 1 }) : undefined
+            }
+            onPrevSlide={
+              caps.canInteract ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 }) : undefined
+            }
+            readOnly={!caps.canInteract}
           />
         </div>
-      )}
 
-      {/* Discreet Smart Board Touch Dock shown ONLY on displays marked Smart Board Touch ✓ */}
-      {isInteractive && (
+        {cmpSlide && (
+          <div style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative', borderLeft: '1px solid var(--border-subtle)' }}>
+            <SlideCanvas
+              doc={effDoc}
+              slide={cmpSlide}
+              mode="audience"
+              renderer={renderer}
+              viewport={compareAudienceViewport}
+              onViewportChange={() => {}}
+              annotations={cmpAnnotations}
+              radiologyFilter={effPState.radiologyFilter}
+              hideAnnotations={effPState.annotationsVisible === false}
+              readOnly
+            />
+          </div>
+        )}
+      </div>
+
+      {panelPosition === 'right' && slidePanelElement}
+      {panelPosition === 'bottom' && slidePanelElement}
+
+      {/* Top-Left Compact Interactive Board Pill (Slides Strip + Prev/Next) ONLY on interactive displays */}
+      {caps.canInteract && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           style={{
-            position: 'absolute',
+            position: 'fixed',
+            top: 12,
             left: 14,
-            bottom: 14,
-            zIndex: 40,
+            zIndex: 80,
             display: 'flex',
             alignItems: 'center',
             gap: 6,
           }}
         >
-          {!boardOpen ? (
+          <div className="sf-dock sf-smartboard-large" style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
             <button
               type="button"
-              className="sf-btn sf-dock"
-              onClick={() => setBoardOpen(true)}
-              style={{
-                borderRadius: 99,
-                minHeight: 38,
-                padding: '6px 14px',
-              }}
+              className="sf-btn sf-icon-btn"
+              onClick={() => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 })}
+              disabled={effPState.currentSlideIndex <= 0}
+              title="Previous Slide"
+              aria-label="Previous slide"
             >
-              <SlidersHorizontal size={15} aria-hidden="true" />
-              <span>Board Tools</span>
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-          ) : (
-            <div
-              className="sf-dock sf-smartboard-large"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: '6px 10px',
-                flexWrap: 'wrap',
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => {
+                if (caps.showSlidePanelButton) setSlidePanelOpen((v) => !v);
               }}
+              aria-pressed={slidePanelOpen}
+              style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', gap: 5 }}
+              title="Toggle Slide Browser Strip"
             >
-              <button
-                type="button"
-                className="sf-btn"
-                onClick={() => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 })}
-                title="Previous Slide"
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <button
-                type="button"
-                className="sf-btn"
-                onClick={() => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: 1 })}
-                title="Next Slide"
-              >
-                <ChevronRight size={16} />
-              </button>
-              <span className="sf-divider-v" />
-              {boardTools.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="sf-btn"
-                  aria-pressed={annSettings.tool === t.id}
-                  onClick={() => setAnnSettings((s) => ({ ...s, tool: t.id }))}
-                  title={t.label}
-                >
-                  {t.icon}
-                </button>
-              ))}
-              <span className="sf-divider-v" />
-              <button
-                type="button"
-                className="sf-btn"
-                onClick={() => window.slideflow?.sendAudienceInput({ type: 'annotation-undo' })}
-                title="Undo"
-              >
-                <Undo2 size={16} />
-              </button>
-              <button
-                type="button"
-                className="sf-btn sf-btn-danger"
-                onClick={() =>
-                  window.slideflow?.sendAudienceInput({
-                    type: 'annotation-clear',
-                    slideId: wbActive ? '__whiteboard__' : slide.id,
-                  })
-                }
-                title="Clear Slide"
-              >
-                <Trash2 size={16} />
-              </button>
-              <button
-                type="button"
-                className="sf-btn"
-                onClick={() => setBoardOpen(false)}
-                title="Minimize Smart Board Dock"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )}
+              <LayoutGrid size={14} aria-hidden="true" />
+              <span className="sf-tabular">
+                {effPState.currentSlideIndex + 1} / {effDoc.slides.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="sf-btn sf-icon-btn"
+              onClick={() => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: 1 })}
+              disabled={effPState.currentSlideIndex >= effDoc.slides.length - 1}
+              title="Next Slide"
+              aria-label="Next slide"
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
         </div>
+      )}
+
+      {/* Full-Workspace Movable Floating Dock ONLY on interactive displays */}
+      {caps.showFloatingDock && (
+        <FloatingAnnotationDock
+          visible={toolbarVisible}
+          onToggleVisible={() => setToolbarVisible((v) => !v)}
+          defaultBottomPx={20}
+          smartBoardMode
+          smartBoardSettings={appSettings.smartBoard}
+          settings={annSettings}
+          onChange={setAnnSettings}
+          canUndo
+          canRedo
+          onUndo={() => window.slideflow?.sendAudienceInput({ type: 'annotation-undo' })}
+          onRedo={() => window.slideflow?.sendAudienceInput({ type: 'annotation-redo' })}
+          onClearSlide={() =>
+            window.slideflow?.sendAudienceInput({
+              type: 'annotation-clear',
+              slideId: activeTargetSlideId,
+            })
+          }
+          radiologyFilter={effPState.radiologyFilter}
+        />
+      )}
+
+      {caps.showSlidePanelButton && (
+        <FullScreenSlideBrowser
+          isOpen={fullScreenBrowserOpen}
+          doc={effDoc}
+          renderer={renderer}
+          activeSlideIndex={effPState.currentSlideIndex}
+          annotationsBySlide={effAnns}
+          onClose={() => setFullScreenBrowserOpen(false)}
+          onSelectLiveSlide={(idx) => window.slideflow?.sendAudienceInput({ type: 'slide-jump', index: idx })}
+        />
       )}
     </div>
   );
