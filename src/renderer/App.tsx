@@ -1441,11 +1441,11 @@ export const App: React.FC = () => {
   }, [cinePlaying, cineFps, cineLockZoom, activeDoc.slides.length, applyViewportAndMirror]);
 
   const handleStartPresentation = useCallback(
-    async (fromCurrent: boolean) => {
+    async (fromCurrent: boolean, forcePresenterWorkspace = false) => {
       const startIdx = fromCurrent ? activeSession.activeSlideIndex : 0;
       const strategy = resolvePresentationLaunchStrategy(displays, displayPrefs);
 
-      if (strategy.kind === 'smartboard-standalone') {
+      if (strategy.kind === 'smartboard-standalone' && !forcePresenterWorkspace) {
         handleSelectSlide(startIdx, 'single');
         setMode('smartboard');
         showToast('Smart Board standalone mode active (connect a 2nd display for Dual Presenter View)');
@@ -1456,7 +1456,7 @@ export const App: React.FC = () => {
       setLiveAudienceDoc(structuredClone(restDoc) as SlideFlowDocument);
       setMode('presenter');
       let audienceConnected = presenterState.audienceConnected;
-      if (window.slideflow) {
+      if (window.slideflow && strategy.openAudienceWindow) {
         await window.slideflow.openAudienceWindow(displayPrefs.windowedAudience);
         audienceConnected = true;
       }
@@ -1503,7 +1503,7 @@ export const App: React.FC = () => {
   const handleChangeMode = useCallback(
     (nextMode: AppMode) => {
       if (nextMode === 'presenter') {
-        void handleStartPresentation(true);
+        void handleStartPresentation(true, true);
       } else {
         setMode(nextMode);
       }
