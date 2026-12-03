@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -402,8 +402,13 @@ describe('T1 Platform Safety: safeWriteFileAtomic, launchArgs & StorageAndRecove
       distIndexPath: nativeArabicPath,
       hash: '#audience?displayId=3',
     });
-    expect(nativeResolvedUrl).toBe(`${pathToFileURL(path.resolve(nativeArabicPath)).href}#audience?displayId=3`);
+    const parsedNativeUrl = new URL(nativeResolvedUrl);
+    expect(parsedNativeUrl.protocol).toBe('file:');
+    expect(parsedNativeUrl.hash).toBe('#audience?displayId=3');
     expect(nativeResolvedUrl).toContain('SlideFlow%20Studio%20%D8%B9%D8%B1%D8%B6/dist/index.html#audience?displayId=3');
+    expect(path.normalize(fileURLToPath(nativeResolvedUrl.split('#')[0]))).toBe(
+      path.normalize(path.resolve(nativeArabicPath))
+    );
   });
 
   it('extractLaunchFilePath parses quoted, spaced, Arabic, and case-insensitive Windows & macOS CLI args', () => {
