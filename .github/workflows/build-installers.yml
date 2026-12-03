@@ -108,7 +108,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            release/*.dmg
+            release/SlideFlow-Studio-*.dmg
             !release/*.blockmap
 
       - name: Upload Windows NSIS Installer Artifact
@@ -119,6 +119,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            release/*-Setup-*.exe
+            release/SlideFlow-Studio-Setup-*.exe
             !release/__uninstaller*
             !release/*.blockmap

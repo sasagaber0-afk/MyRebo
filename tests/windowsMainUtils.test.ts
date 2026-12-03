@@ -876,10 +876,13 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
 describe('T6 Cross-Platform GitHub Actions Workflow', () => {
   const repoRoot = path.resolve(__dirname, '..');
 
-  it('maintains a single cross-platform build-installers.yml referencing valid npm scripts and artifact rules', () => {
+  it('maintains build-installers.yml (CI) and tag-gated release.yml (GitHub Releases) safely', () => {
     const workflowsDir = path.join(repoRoot, '.github', 'workflows');
-    const workflowFiles = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'));
-    expect(workflowFiles).toEqual(['build-installers.yml']);
+    const workflowFiles = fs
+      .readdirSync(workflowsDir)
+      .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
+      .sort();
+    expect(workflowFiles).toEqual(['build-installers.yml', 'release.yml']);
 
     const ymlPath = path.join(workflowsDir, 'build-installers.yml');
     const raw = fs.readFileSync(ymlPath, 'utf8');
@@ -894,9 +897,31 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     expect(raw).toContain('!release/__uninstaller*');
     expect(raw).toContain('!release/*.blockmap');
 
-    // Every `npm run <script>` referenced in the workflow must exist in package.json scripts
-    const referencedScripts = Array.from(raw.matchAll(/npm run ([a-zA-Z0-9:_-]+)/g)).map((m) => m[1]);
-    expect(referencedScripts).toEqual(
+    const releaseYml = fs.readFileSync(path.join(workflowsDir, 'release.yml'), 'utf8');
+    expect(releaseYml).toContain("tags:\n      - 'v*.*.*'");
+    expect(releaseYml).toContain('contents: read');
+    expect(releaseYml).toContain('contents: write');
+    expect(releaseYml).toContain('verify:release-artifacts');
+    expect(releaseYml).toContain('--draft');
+    expect(releaseYml).toContain('--prerelease');
+    expect(releaseYml).toContain('latest.yml');
+    expect(releaseYml).toContain('latest-mac.yml');
+    expect(releaseYml).toContain('SHA256SUMS.txt');
+
+    for (const content of [raw, releaseYml]) {
+      // Every `npm run <script>` referenced in the workflow must exist in package.json scripts
+      const referencedScripts = Array.from(content.matchAll(/npm run ([a-zA-Z0-9:_-]+)/g)).map((m) => m[1]);
+      for (const scriptName of referencedScripts) {
+        expect(pkg.scripts).toHaveProperty(scriptName);
+      }
+      // Must not contain local machine paths or leaked tokens
+      expect(content).not.toContain('/Users/');
+      expect(content).not.toContain('C:\\Users\\');
+      expect(content).not.toMatch(/ghp_|github_pat_|AKIA[0-9A-Z]{16}/);
+    }
+
+    const ciScripts = Array.from(raw.matchAll(/npm run ([a-zA-Z0-9:_-]+)/g)).map((m) => m[1]);
+    expect(ciScripts).toEqual(
       expect.arrayContaining([
         'typecheck',
         'generate:icon',
@@ -907,13 +932,5 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
         'package:win',
       ])
     );
-    for (const scriptName of referencedScripts) {
-      expect(pkg.scripts).toHaveProperty(scriptName);
-    }
-
-    // Must not contain local machine paths or leaked tokens
-    expect(raw).not.toContain('/Users/');
-    expect(raw).not.toContain('C:\\Users\\');
-    expect(raw).not.toMatch(/ghp_|github_pat_|AKIA[0-9A-Z]{16}/);
   });
 });

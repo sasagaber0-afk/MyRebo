@@ -1,0 +1,262 @@
+name: Release SlideFlow Studio
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: 'Publish GitHub Release as Draft (recommended — keeps release hidden until reviewed)'
+        type: boolean
+        required: true
+        default: true
+
+# Minimum privilege at workflow level; only publish-release elevates contents to write.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Code, Tag & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify Tag Version Matches package.json
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const expectedTag = `v${pkg.version}`;
+          const actualTag = process.env.GITHUB_REF_NAME;
+          if (actualTag !== expectedTag) {
+            throw new Error(`Tag "${actualTag}" does not match package.json version "${pkg.version}" (expected "${expectedTag}")`);
+          }
+          console.log(`Tag verified: ${actualTag}`);
+          EOF
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Verify Icons & Sample Decks
+        run: |
+          npm run generate:icon
+          npm run generate:samples
+
+      - name: Run Unit & Integration Tests
+        run: npm test
+
+      - name: Build Production Bundles
+        run: npm run build
+
+  build-windows:
+    name: Build Windows x64 NSIS + Blockmap
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Smoke Check & Build Assets
+        env:
+          SLIDEFLOW_CI_SMOKE: '1'
+        run: |
+          npm run typecheck
+          npm run generate:icon
+          npm run generate:samples
+          npm test
+          npm run build
+          npm run smoke:electron
+
+      - name: Package Windows NSIS Installer & Differential Metadata
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npm run package:win
+
+      - name: Verify Windows Release Artifacts (EXE + Blockmap + latest.yml)
+        run: npm run verify:release-artifacts -- --platform=win
+
+      - name: Upload Windows Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            release/SlideFlow-Studio-Setup-*-x64.exe
+            release/SlideFlow-Studio-Setup-*-x64.exe.blockmap
+            release/latest.yml
+
+  build-macos:
+    name: Build macOS x64 DMG + ZIP + Blockmap
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Smoke Check & Build Assets
+        env:
+          SLIDEFLOW_CI_SMOKE: '1'
+        run: |
+          npm run typecheck
+          npm run generate:icon
+          npm run generate:samples
+          npm test
+          npm run build
+          npm run smoke:electron
+
+      - name: Package macOS DMG, ZIP & Update Metadata
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npm run package:mac
+
+      - name: Verify macOS Release Artifacts (DMG + ZIP + Blockmap + latest-mac.yml)
+        run: npm run verify:release-artifacts -- --platform=mac
+
+      - name: Upload macOS Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-x64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            release/SlideFlow-Studio-*-x64.dmg
+            release/SlideFlow-Studio-*-x64.zip
+            release/SlideFlow-Studio-*-x64.zip.blockmap
+            release/latest-mac.yml
+
+  publish-release:
+    name: Create GitHub Release (Draft by Default)
+    needs: [verify, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows Release Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: release
+
+      - name: Download macOS Release Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos-x64
+          path: release
+
+      - name: Validate Complete Cross-Platform Release Set
+        run: npm run verify:release-artifacts -- --platform=all
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release
+          sha256sum \
+            SlideFlow-Studio-Setup-*-x64.exe \
+            SlideFlow-Studio-Setup-*-x64.exe.blockmap \
+            latest.yml \
+            SlideFlow-Studio-*-x64.dmg \
+            SlideFlow-Studio-*-x64.zip \
+            SlideFlow-Studio-*-x64.zip.blockmap \
+            latest-mac.yml > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Draft GitHub Release via gh
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          DRAFT_INPUT: ${{ inputs.draft_release }}
+        run: |
+          VERSION=$(node -e "console.log(require('./package.json').version)")
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v${VERSION}"
+          fi
+
+          FLAGS=()
+          # Default to Draft release unless workflow_dispatch explicitly unchecks draft_release
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$DRAFT_INPUT" != "false" ]; then
+            FLAGS+=(--draft)
+          fi
+
+          if [[ "$TAG" =~ -(alpha|beta|rc) ]]; then
+            FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — refusing to overwrite silently."
+            exit 1
+          fi
+
+          gh release create "$TAG" \
+            "${FLAGS[@]}" \
+            --title "SlideFlow Studio ${TAG}" \
+            --generate-notes \
+            release/SlideFlow-Studio-Setup-*-x64.exe \
+            release/SlideFlow-Studio-Setup-*-x64.exe.blockmap \
+            release/latest.yml \
+            release/SlideFlow-Studio-*-x64.dmg \
+            release/SlideFlow-Studio-*-x64.zip \
+            release/SlideFlow-Studio-*-x64.zip.blockmap \
+            release/latest-mac.yml \
+            release/SHA256SUMS.txt
