@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -379,14 +380,30 @@ describe('T1 Platform Safety: safeWriteFileAtomic, launchArgs & StorageAndRecove
       })
     ).toBe('file://FileServer/Shared%20Decks/dist/index.html#audience');
 
-    expect(
-      resolveRendererEntryUrl({
-        distIndexPath: '/Applications/SlideFlow Studio.app/Contents/Resources/app.asar/dist/index.html',
-        hash: '#audience',
-      })
-    ).toBe(
-      'file:///Applications/SlideFlow%20Studio.app/Contents/Resources/app.asar/dist/index.html#audience'
-    );
+    const macDistPath = '/Applications/SlideFlow Studio.app/Contents/Resources/app.asar/dist/index.html';
+    const macResolvedUrl = resolveRendererEntryUrl({
+      distIndexPath: macDistPath,
+      hash: '#audience',
+    });
+    if (process.platform === 'win32') {
+      // On Windows, path.resolve('/Applications/...') anchors to the current drive root via pathToFileURL
+      expect(macResolvedUrl).toBe(`${pathToFileURL(path.resolve(macDistPath)).href}#audience`);
+      expect(macResolvedUrl).toMatch(
+        /^file:\/\/\/[A-Z]:\/Applications\/SlideFlow%20Studio\.app\/Contents\/Resources\/app\.asar\/dist\/index\.html#audience$/
+      );
+    } else {
+      expect(macResolvedUrl).toBe(
+        'file:///Applications/SlideFlow%20Studio.app/Contents/Resources/app.asar/dist/index.html#audience'
+      );
+    }
+
+    const nativeArabicPath = path.join(os.tmpdir(), 'SlideFlow Studio عرض', 'dist', 'index.html');
+    const nativeResolvedUrl = resolveRendererEntryUrl({
+      distIndexPath: nativeArabicPath,
+      hash: '#audience?displayId=3',
+    });
+    expect(nativeResolvedUrl).toBe(`${pathToFileURL(path.resolve(nativeArabicPath)).href}#audience?displayId=3`);
+    expect(nativeResolvedUrl).toContain('SlideFlow%20Studio%20%D8%B9%D8%B1%D8%B6/dist/index.html#audience?displayId=3');
   });
 
   it('extractLaunchFilePath parses quoted, spaced, Arabic, and case-insensitive Windows & macOS CLI args', () => {
@@ -885,7 +902,7 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     expect(workflowFiles).toEqual(['build-installers.yml', 'release.yml']);
 
     const ymlPath = path.join(workflowsDir, 'build-installers.yml');
-    const raw = fs.readFileSync(ymlPath, 'utf8');
+    const raw = fs.readFileSync(ymlPath, 'utf8').replace(/\r\n/g, '\n');
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
     expect(raw).toContain('macos-latest');
@@ -897,7 +914,9 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     expect(raw).toContain('!release/__uninstaller*');
     expect(raw).toContain('!release/*.blockmap');
 
-    const releaseYml = fs.readFileSync(path.join(workflowsDir, 'release.yml'), 'utf8');
+    const releaseYml = fs
+      .readFileSync(path.join(workflowsDir, 'release.yml'), 'utf8')
+      .replace(/\r\n/g, '\n');
     expect(releaseYml).toContain("tags:\n      - 'v*.*.*'");
     expect(releaseYml).toContain('contents: read');
     expect(releaseYml).toContain('contents: write');
