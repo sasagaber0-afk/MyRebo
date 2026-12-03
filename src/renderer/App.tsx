@@ -21,6 +21,7 @@ import {
   type RadiologyFilter,
   type RecoveryEntry,
   type SplitCompareState,
+  type UpdateStateSnapshot,
   type WhiteboardState,
 } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
@@ -86,6 +87,7 @@ import {
   ExportDialog,
   RecoveryDialog,
   SettingsDialog,
+  type SettingsTabId,
   ShortcutsDialog,
   WarningsDialog,
 } from './components/Dialogs';
@@ -244,6 +246,8 @@ export const App: React.FC = () => {
   const [exportOpen, setExportOpen] = useState(false);
   const [displaysOpen, setDisplaysOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('general');
+  const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [searchBarOpen, setSearchBarOpen] = useState(false);
@@ -424,13 +428,31 @@ export const App: React.FC = () => {
       void openFileResult(file);
     });
 
+    void api.getUpdateState?.().then((snap) => {
+      if (snap) setUpdateState(snap);
+    });
+    const unsubUpdateState = api.onUpdateStateChanged?.((snap) => {
+      setUpdateState(snap);
+    });
+
     return () => {
       unsubDisp();
       unsubAudClosed();
       unsubOpenReq();
       unsubSettingsChanged?.();
+      unsubUpdateState?.();
     };
   }, []);
+
+  const isPresentationSessionActive =
+    mode === 'presenter' ||
+    mode === 'smartboard' ||
+    presenterState.isPresenting ||
+    presenterState.audienceConnected;
+
+  useEffect(() => {
+    window.slideflow?.setPresentationActive?.(isPresentationSessionActive);
+  }, [isPresentationSessionActive]);
 
   // Temporary ink pruning timer
   useEffect(() => {
@@ -2533,7 +2555,10 @@ export const App: React.FC = () => {
         onOpenExport={() => setExportOpen(true)}
         onPrint={() => void window.slideflow?.printCurrentWindow()}
         onOpenDisplays={() => setDisplaysOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsInitialTab('general');
+          setSettingsOpen(true);
+        }}
         onOpenWarnings={() => setWarningsOpen(true)}
         onSetEditTool={setEditTool}
         onAddSlideLayout={(layout: SlideLayoutKind) => {
@@ -2886,7 +2911,10 @@ export const App: React.FC = () => {
             setSearchBarOpen(true);
             setSearchFocusTrigger((v) => v + 1);
           }}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab('general');
+            setSettingsOpen(true);
+          }}
           onTogglePin={handleTogglePin}
           onToggleFavorite={toggleFavoriteSlide}
           onExitSmartBoard={() => {
@@ -3542,6 +3570,84 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {updateState &&
+        !isPresentationSessionActive &&
+        updateState.availableVersion &&
+        updateState.availableVersion !== settings.updates.dismissedVersion &&
+        (updateState.status === 'ready' ||
+          updateState.status === 'downloaded' ||
+          (updateState.status === 'available' && updateState.deliveryMode === 'manual-dmg')) && (
+          <div
+            role="status"
+            aria-label="Application update notification"
+            className="sf-dialog-card"
+            style={{
+              position: 'fixed',
+              right: 16,
+              bottom: 40,
+              zIndex: 45,
+              maxWidth: 360,
+              boxShadow: 'var(--shadow-lg)',
+              borderColor: 'var(--accent-primary-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                {updateState.deliveryMode === 'manual-dmg'
+                  ? `SlideFlow Studio v${updateState.availableVersion} Available`
+                  : `Update v${updateState.availableVersion} Ready to Install`}
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {updateState.deliveryMode === 'manual-dmg'
+                ? 'A newer DMG release is available on GitHub Releases.'
+                : 'Verified in background. Restart when convenient to finish updating.'}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {updateState.canAutoInstall ? (
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary"
+                  onClick={() => void window.slideflow?.installUpdateAndRestart?.(false)}
+                >
+                  Install &amp; Restart
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary"
+                  onClick={() => void window.slideflow?.openUpdateReleasePage?.()}
+                >
+                  Download DMG
+                </button>
+              )}
+              <button
+                type="button"
+                className="sf-btn sf-btn-outline"
+                onClick={() => {
+                  setSettingsInitialTab('updates');
+                  setSettingsOpen(true);
+                }}
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                className="sf-btn sf-btn-outline"
+                onClick={() => {
+                  const ver = updateState.availableVersion!;
+                  void window.slideflow?.dismissUpdate?.(ver);
+                }}
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
       <GlobalSearchBar
         isOpen={searchBarOpen}
         focusTrigger={searchFocusTrigger}
@@ -3619,7 +3725,27 @@ export const App: React.FC = () => {
 
       <SettingsDialog
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         settings={settings}
+        updateState={updateState}
+        onCheckForUpdates={() => {
+          void window.slideflow?.checkForUpdates?.();
+        }}
+        onDownloadUpdate={() => {
+          void window.slideflow?.downloadUpdate?.();
+        }}
+        onInstallAndRestart={async (confirmEndPresentation) => {
+          const res = await window.slideflow?.installUpdateAndRestart?.(confirmEndPresentation);
+          if (res && !res.started) {
+            showToast(res.message, 4500);
+          }
+        }}
+        onDismissUpdate={(ver) => {
+          void window.slideflow?.dismissUpdate?.(ver);
+        }}
+        onOpenUpdateReleasePage={() => {
+          void window.slideflow?.openUpdateReleasePage?.();
+        }}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={(next) => {
           setSettings(next);

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Monitor, RotateCcw, Trash2, X } from 'lucide-react';
 import type { CompatibilityWarning, SlideFlowDocument } from '@shared/documentModel';
-import type { DisplayDescriptor, DisplayPreferences, RecoveryEntry } from '@shared/ipc';
+import type { DisplayDescriptor, DisplayPreferences, RecoveryEntry, UpdateStateSnapshot } from '@shared/ipc';
 import type { AppSettings, GestureActionId, GestureSettings, ResettableSettingsSection } from '@shared/settings';
 import {
   DEFAULT_APP_SETTINGS,
@@ -9,6 +9,7 @@ import {
   resetSettingsSection,
 } from '@shared/settings';
 import { getAltKeyLabel, isMacPlatform } from '@shared/platform';
+import { UpdatePanel } from './UpdatePanel';
 import {
   areBindingsEqual,
   eventToBinding,
@@ -321,14 +322,21 @@ export const DisplayManagerDialog: React.FC<DisplayDialogProps> = ({
 };
 
 /* 3. SETTINGS DIALOG */
+export type SettingsTabId = 'general' | 'gestures' | 'smartboard' | 'search' | 'toolbox' | 'grid' | 'updates';
+
 interface SettingsDialogProps {
   open: boolean;
+  initialTab?: SettingsTabId;
   settings: AppSettings;
+  updateState?: UpdateStateSnapshot | null;
+  onCheckForUpdates?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallAndRestart?: (confirmEndPresentation?: boolean) => Promise<void> | void;
+  onDismissUpdate?: (version: string) => void;
+  onOpenUpdateReleasePage?: () => void;
   onClose: () => void;
   onUpdateSettings: (next: AppSettings) => void;
 }
-
-type SettingsTabId = 'general' | 'gestures' | 'smartboard' | 'search' | 'toolbox' | 'grid';
 
 const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
   { id: 'general', label: 'General & Display' },
@@ -337,25 +345,36 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
   { id: 'search', label: 'Search & Browser' },
   { id: 'toolbox', label: 'Toolbox & Audience' },
   { id: 'grid', label: 'Editor & Grid' },
+  { id: 'updates', label: 'Updates' },
 ];
 
 const GESTURE_OPTIONS = Object.entries(GESTURE_ACTION_LABELS) as Array<[GestureActionId, string]>;
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
+  initialTab,
   settings,
+  updateState = null,
+  onCheckForUpdates,
+  onDownloadUpdate,
+  onInstallAndRestart,
+  onDismissUpdate,
+  onOpenUpdateReleasePage,
   onClose,
   onUpdateSettings,
 }) => {
   const ref = useRef<HTMLDialogElement | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('general');
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab ?? 'general');
 
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (open && !dlg.open) dlg.showModal();
+    if (open && !dlg.open) {
+      if (initialTab) setActiveTab(initialTab);
+      dlg.showModal();
+    }
     if (!open && dlg.open) dlg.close();
-  }, [open]);
+  }, [open, initialTab]);
 
   const resetSection = (section: ResettableSettingsSection) => {
     onUpdateSettings(resetSettingsSection(settings, section));
@@ -955,6 +974,25 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <span>Show live rendering diagnostics in status bar</span>
             </label>
           </div>
+        )}
+
+        {activeTab === 'updates' && (
+          <UpdatePanel
+            updateState={updateState}
+            updateSettings={settings.updates}
+            onUpdateSettings={(patch) =>
+              onUpdateSettings({
+                ...settings,
+                updates: { ...settings.updates, ...patch },
+              })
+            }
+            onResetSection={() => resetSection('updates')}
+            onCheckForUpdates={() => onCheckForUpdates?.()}
+            onDownloadUpdate={() => onDownloadUpdate?.()}
+            onInstallAndRestart={(confirm) => onInstallAndRestart?.(confirm)}
+            onDismissUpdate={(ver) => onDismissUpdate?.(ver)}
+            onOpenReleasePage={() => onOpenUpdateReleasePage?.()}
+          />
         )}
       </div>
 

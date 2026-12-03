@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AnnotationItem, SlideFlowDocument } from '../shared/documentModel';
@@ -12,10 +13,12 @@ import type {
   SaveFileOptions,
 } from '../shared/ipc';
 import { migrateAndValidateSettings, type AppSettings } from '../shared/settings';
+import { validateUpdateSourceUrl } from '../shared/updater';
 import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow } from './displayManager';
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
+import { UpdateManager } from './updater/updateManager';
 
 app.setName('SlideFlow Studio');
 
@@ -47,6 +50,26 @@ let pendingFileToOpen: string | null = null;
 
 let displayManager: DisplayManager;
 let storageManager: StorageAndRecoveryManager;
+let updateManager: UpdateManager | null = null;
+
+function detectMacCodeSigned(): boolean {
+  if (process.platform !== 'darwin' || !app.isPackaged) return false;
+  try {
+    const output = execFileSync('codesign', ['-dv', app.getPath('exe')], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 2000,
+    });
+    const combined = String(output ?? '');
+    if (combined.includes('Signature=adhoc')) return false;
+    return combined.includes('Authority=') && combined.includes('TeamIdentifier=');
+  } catch (err) {
+    const stderr =
+      err && typeof err === 'object' && 'stderr' in err ? String((err as { stderr?: unknown }).stderr ?? '') : '';
+    if (stderr.includes('Signature=adhoc')) return false;
+    return stderr.includes('Authority=') && stderr.includes('TeamIdentifier=');
+  }
+}
 
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
 
@@ -169,6 +192,7 @@ function closeManagedAudienceWindow(dispId: number, entry: ManagedAudienceWindow
     entry.win.removeListener('resize', entry.resizeListener);
     entry.win.close();
   }
+  updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
 }
 
 function closeAllAudienceWindows(suppressClosedEvent: boolean): void {
@@ -181,6 +205,7 @@ function closeAllAudienceWindows(suppressClosedEvent: boolean): void {
   audienceWindows.clear();
   lastRequestedAudienceWindowed = null;
   forcedSingleDisplayFallback = false;
+  updateManager?.setAudienceWindowOpen(false);
 }
 
 function createOrUpdateAudienceWindows(
@@ -281,6 +306,7 @@ function createOrUpdateAudienceWindows(
         if (audienceWindows.get(target.id) === entry) {
           audienceWindows.delete(target.id);
         }
+        updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
         if (!entry.replacing && audienceWindows.size === 0 && studioWindow && !studioWindow.isDestroyed()) {
           studioWindow.webContents.send('audience:closed');
         }
@@ -302,6 +328,7 @@ function createOrUpdateAudienceWindows(
     }
   }
 
+  updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
   return targets;
 }
 
@@ -546,6 +573,7 @@ function registerIpcHandlers(): void {
     const merged = migrateAndValidateSettings(settings);
     await storageManager.saveSettings(merged);
     displayManager.updatePreferences(merged.displays);
+    updateManager?.updateSettings(merged.updates);
     if (studioWindow && !studioWindow.isDestroyed()) {
       studioWindow.webContents.send('settings:changed', merged);
     }
@@ -554,6 +582,32 @@ function registerIpcHandlers(): void {
         managed.win.webContents.send('settings:changed', merged);
       }
     }
+  });
+
+  ipcMain.handle('updater:get-state', () => updateManager!.getState());
+  ipcMain.handle('updater:check', async () => updateManager!.checkForUpdates({ manual: true }));
+  ipcMain.handle('updater:download', async () => updateManager!.downloadUpdate());
+  ipcMain.handle('updater:install', async (_e, confirmEndPresentation: unknown) =>
+    updateManager!.requestInstallAndRestart(confirmEndPresentation === true)
+  );
+  ipcMain.handle('updater:dismiss', async (_e, version: unknown) => {
+    const clean = typeof version === 'string' && version.length <= 64 ? version : '';
+    const snapshot = updateManager!.dismissUpdate(clean);
+    const currentSettings = storageManager.loadSettings();
+    currentSettings.updates.dismissedVersion = snapshot.dismissedVersion;
+    await storageManager.saveSettings(currentSettings);
+    return snapshot;
+  });
+  ipcMain.handle('updater:open-release', async () => {
+    const safeUrl = updateManager!.getValidatedExternalUrl();
+    if (!safeUrl || !validateUpdateSourceUrl(safeUrl).valid) {
+      return false;
+    }
+    await shell.openExternal(safeUrl);
+    return true;
+  });
+  ipcMain.on('updater:set-presentation-active', (_e, active: unknown) => {
+    updateManager?.setPresentationActive(active === true);
   });
 
   ipcMain.handle('recovery:write', (_e, entry: RecoveryEntry) => storageManager.writeRecoverySnapshot(entry));
@@ -675,6 +729,27 @@ if (hasSingleInstanceLock) {
       }
     });
 
+    const hasAppUpdateConfig =
+      app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+    const isMacSigned = process.platform === 'darwin' ? detectMacCodeSigned() : false;
+    updateManager = new UpdateManager({
+      currentVersion: app.getVersion(),
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      isMacSigned,
+      hasAppUpdateConfig,
+      userDataDir: app.getPath('userData'),
+      settings: settings.updates,
+      onStateChanged: (snapshot) => {
+        if (studioWindow && !studioWindow.isDestroyed()) {
+          studioWindow.webContents.send('updater:state', snapshot);
+        }
+      },
+      beforeQuitAndInstall: () => {
+        closeAllAudienceWindows(true);
+      },
+    });
+
     registerIpcHandlers();
     buildAppMenu();
 
@@ -686,6 +761,12 @@ if (hasSingleInstanceLock) {
 
     createStudioWindow();
 
+    if (process.env.SLIDEFLOW_CI_SMOKE !== '1' && studioWindow) {
+      studioWindow.webContents.once('did-finish-load', () => {
+        updateManager?.scheduleStartupCheck();
+      });
+    }
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createStudioWindow();
@@ -694,6 +775,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.on('will-quit', () => {
+    updateManager?.dispose();
     displayManager?.dispose();
   });
 }

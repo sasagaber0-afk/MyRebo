@@ -80,17 +80,26 @@ export function createElectronUpdaterBackend(log: UpdateLogger): UpdaterBackend 
   autoUpdater.allowDowngrade = false;
   autoUpdater.disableWebInstaller = true;
   autoUpdater.disableDifferentialDownload = false;
+
+  let callbacks: UpdaterBackendCallbacks | null = null;
+  let isDifferentialActive = false;
+
   autoUpdater.logger = {
-    info: (m?: unknown) => log.info(String(m ?? '')),
+    info: (m?: unknown) => {
+      const text = String(m ?? '');
+      if (text.includes('Download block maps')) {
+        isDifferentialActive = true;
+      } else if (text.includes('Cannot download differentially') || text.includes('fallback to full')) {
+        isDifferentialActive = false;
+      }
+      log.info(text);
+    },
     warn: (m?: unknown) => log.warn(String(m ?? '')),
     error: (m?: unknown) => log.error(String(m ?? '')),
   };
 
-  let callbacks: UpdaterBackendCallbacks | null = null;
-  let lastProgressBytes = 0;
-  let lastProgressTotal = 0;
-
   autoUpdater.on('checking-for-update', () => {
+    isDifferentialActive = false;
     callbacks?.onChecking();
   });
 
@@ -111,14 +120,12 @@ export function createElectronUpdaterBackend(log: UpdateLogger): UpdaterBackend 
   autoUpdater.on('download-progress', (p) => {
     const total = Number(p.total ?? 0);
     const transferred = Number(p.transferred ?? 0);
-    lastProgressBytes = transferred;
-    lastProgressTotal = total;
     callbacks?.onDownloadProgress({
       percent: Math.max(0, Math.min(100, Number(p.percent ?? 0))),
       transferred,
       total,
       bytesPerSecond: Number(p.bytesPerSecond ?? 0),
-      isDifferential: total > 0 && lastProgressBytes <= lastProgressTotal,
+      isDifferential: isDifferentialActive,
     });
   });
 

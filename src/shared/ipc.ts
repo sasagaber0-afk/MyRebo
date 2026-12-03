@@ -169,3 +169,12 @@ export function resolvePresentationLaunchStrategy(
       : 'Windowed Audience preview requested',
   };
 }
+
+export type {
+  InstallUpdateResult,
+  UpdateChannel,
+  UpdateDeliveryMode,
+  UpdateProgressInfo,
+  UpdateStateSnapshot,
+  UpdateStatus,
+} from './updater';

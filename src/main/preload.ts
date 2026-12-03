@@ -6,8 +6,10 @@ import type {
   DisplayDescriptor,
   DisplayPreferences,
   FileOpenResult,
+  InstallUpdateResult,
   RecoveryEntry,
   SaveFileOptions,
+  UpdateStateSnapshot,
 } from '../shared/ipc';
 import type { AppSettings } from '../shared/settings';
 
@@ -46,6 +48,14 @@ export interface SlideFlowBridge {
   printCurrentWindow: () => Promise<void>;
   toggleWindowFullscreen?: () => Promise<boolean>;
   getWindowFullscreen?: () => Promise<boolean>;
+  getUpdateState?: () => Promise<UpdateStateSnapshot>;
+  checkForUpdates?: () => Promise<UpdateStateSnapshot>;
+  downloadUpdate?: () => Promise<UpdateStateSnapshot>;
+  installUpdateAndRestart?: (confirmEndPresentation?: boolean) => Promise<InstallUpdateResult>;
+  dismissUpdate?: (version: string) => Promise<UpdateStateSnapshot>;
+  openUpdateReleasePage?: () => Promise<boolean>;
+  setPresentationActive?: (active: boolean) => void;
+  onUpdateStateChanged?: (cb: (state: UpdateStateSnapshot) => void) => () => void;
   platform: NodeJS.Platform;
   getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
 }
@@ -119,6 +129,19 @@ const api: SlideFlowBridge = {
   printCurrentWindow: () => ipcRenderer.invoke('app:print'),
   toggleWindowFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
   getWindowFullscreen: () => ipcRenderer.invoke('window:get-fullscreen'),
+  getUpdateState: () => ipcRenderer.invoke('updater:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdateAndRestart: (confirmEndPresentation = false) =>
+    ipcRenderer.invoke('updater:install', Boolean(confirmEndPresentation)),
+  dismissUpdate: (version: string) => ipcRenderer.invoke('updater:dismiss', String(version ?? '')),
+  openUpdateReleasePage: () => ipcRenderer.invoke('updater:open-release'),
+  setPresentationActive: (active: boolean) => ipcRenderer.send('updater:set-presentation-active', Boolean(active)),
+  onUpdateStateChanged: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: UpdateStateSnapshot) => cb(state);
+    ipcRenderer.on('updater:state', handler);
+    return () => ipcRenderer.removeListener('updater:state', handler);
+  },
   platform: process.platform,
   getAppInfo: () => ipcRenderer.invoke('app:info', windowRole),
 };
