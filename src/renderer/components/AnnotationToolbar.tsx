@@ -14,10 +14,13 @@ import {
   EyeOff,
   Film,
   GripVertical,
+  Hand,
   Highlighter,
   Lasso,
   Lock,
   MapPin,
+  Maximize2,
+  Minimize2,
   Minus,
   MousePointer,
   Pen,
@@ -52,6 +55,13 @@ import {
   type ShortcutActionId,
 } from '@shared/shortcuts';
 import type { AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import {
+  clampToolboxPosition,
+  computeEdgeSnap,
+  defaultToolboxPlacement,
+  type ToolboxOrientation,
+  type ToolboxPlacementState,
+} from '@engine/ui/toolboxLayout';
 
 interface AnnotationToolbarProps {
   settings: AnnotationToolSettings;
@@ -95,6 +105,11 @@ interface AnnotationToolbarProps {
   boxWidth?: number | null;
   boxHeight?: number | null;
   flipBelow?: boolean;
+  orientation?: ToolboxOrientation;
+  compact?: boolean;
+  onToggleOrientation?: () => void;
+  onToggleCompact?: () => void;
+  onResetDock?: () => void;
   onHideDock?: () => void;
   dragHandleProps?: {
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
@@ -155,6 +170,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   boxWidth = null,
   boxHeight = null,
   flipBelow = false,
+  orientation = 'horizontal',
+  compact = false,
+  onToggleOrientation,
+  onToggleCompact,
+  onResetDock,
   onHideDock,
   dragHandleProps,
 }) => {
@@ -182,7 +202,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 
   const iconSize = smartBoardMode ? 16 : 14;
   const tools: Array<{ id: AnnotationTool; label: string; action?: ShortcutActionId; icon: React.ReactNode }> = [
-    { id: 'none', label: 'Pan / Navigate', action: 'toolPan', icon: <MousePointer size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'pan', label: 'Pan / Navigate', action: 'toolPan', icon: <Hand size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'select', label: 'Select & Edit Annotations', action: 'toolSelect', icon: <MousePointer size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'laser', label: 'Laser Pointer', action: 'toolLaser', icon: <Sparkles size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'spotlight', label: 'Spotlight Circle (Down to 8pt)', action: 'toolSpotlight', icon: <Sun size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'magnifier', label: 'Magnifier Loupe (Down to 16pt)', action: 'toolMagnifier', icon: <Search size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
@@ -216,7 +237,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     settings.tool === 'focusFreehand' ||
     settings.tool === 'ruler' ||
     settings.tool === 'angle' ||
-    settings.tool === 'pin';
+    settings.tool === 'pin' ||
+    settings.tool === 'eraser';
 
   return (
     <div style={{ position: 'relative' }}>
@@ -507,6 +529,42 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             </>
           )}
 
+          {settings.tool === 'eraser' && (
+            <>
+              <div className="sf-segmented" title="Switch between partial stroke ink eraser and whole-object eraser">
+                <button
+                  type="button"
+                  className={settings.eraserMode === 'partial' ? 'active' : ''}
+                  onClick={() => onChange({ ...settings, eraserMode: 'partial' })}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                >
+                  Partial Ink
+                </button>
+                <button
+                  type="button"
+                  className={settings.eraserMode === 'object' ? 'active' : ''}
+                  onClick={() => onChange({ ...settings, eraserMode: 'object' })}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                >
+                  Whole Object
+                </button>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+                <span>Radius</span>
+                <input
+                  type="range"
+                  min={6}
+                  max={48}
+                  step={2}
+                  value={settings.eraserSizePt}
+                  onChange={(e) => onChange({ ...settings, eraserSizePt: Number(e.target.value) })}
+                  style={{ width: 68 }}
+                />
+                <span className="sf-tabular">{settings.eraserSizePt}pt</span>
+              </label>
+            </>
+          )}
+
           <button
             type="button"
             className="sf-btn sf-icon-btn"
@@ -752,46 +810,101 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         className={`sf-scroll sf-dock ${scaleClass}`}
         style={{
           display: 'flex',
+          flexDirection: orientation === 'vertical' ? 'column' : 'row',
           alignItems: 'center',
           alignContent: 'flex-start',
-          flexWrap: 'wrap',
+          flexWrap: orientation === 'vertical' ? 'nowrap' : 'wrap',
           gap: 3,
           padding: smartBoardMode ? '7px 12px' : '4px 7px',
           width: boxWidth ?? undefined,
           height: boxHeight ?? undefined,
           minHeight: 38,
-          maxWidth: '100%',
-          maxHeight: boxHeight ?? '42vh',
+          maxWidth: boxWidth ?? (orientation === 'vertical' ? 140 : '100%'),
+          maxHeight: boxHeight ?? (orientation === 'vertical' ? '80vh' : '42vh'),
           overflow: 'auto',
         }}
       >
-        {/* Drag Handle */}
-        {dragHandleProps && (
+        {/* Drag Handle + Orientation / Compact / Reset controls */}
+        {(dragHandleProps || onToggleOrientation || onToggleCompact || onResetDock) && (
           <div
-            {...dragHandleProps}
-            title="Drag to move toolbar (Double-click to reset position & size)"
             style={{
               display: 'inline-flex',
+              flexDirection: orientation === 'vertical' ? 'column' : 'row',
               alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'grab',
-              padding: '4px 2px',
-              color: 'var(--text-muted)',
-              touchAction: 'none',
+              gap: 2,
             }}
           >
-            <GripVertical size={15} aria-hidden="true" />
+            {dragHandleProps && (
+              <div
+                {...dragHandleProps}
+                title="Drag anywhere across workspace (Double-click to reset position)"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'grab',
+                  padding: '4px 2px',
+                  color: 'var(--text-muted)',
+                  touchAction: 'none',
+                }}
+              >
+                <GripVertical size={15} aria-hidden="true" />
+              </div>
+            )}
+            {onToggleOrientation && (
+              <button
+                type="button"
+                className="sf-btn sf-icon-btn"
+                style={{ minHeight: 22, minWidth: 22, padding: 2 }}
+                onClick={onToggleOrientation}
+                title={`Switch to ${orientation === 'horizontal' ? 'vertical' : 'horizontal'} orientation`}
+                aria-label="Toggle toolbar orientation"
+              >
+                <ArrowLeftRight size={12} aria-hidden="true" />
+              </button>
+            )}
+            {onToggleCompact && (
+              <button
+                type="button"
+                className="sf-btn sf-icon-btn"
+                style={{ minHeight: 22, minWidth: 22, padding: 2 }}
+                onClick={onToggleCompact}
+                title={compact ? 'Expand full toolbar controls' : 'Compact toolbar'}
+                aria-label={compact ? 'Expand toolbar' : 'Compact toolbar'}
+              >
+                {compact ? <Maximize2 size={11} aria-hidden="true" /> : <Minimize2 size={11} aria-hidden="true" />}
+              </button>
+            )}
+            {onResetDock && (
+              <button
+                type="button"
+                className="sf-btn sf-icon-btn"
+                style={{ minHeight: 22, minWidth: 22, padding: 2 }}
+                onClick={onResetDock}
+                title="Reset floating toolbar position"
+                aria-label="Reset toolbar position"
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 
-        {tools.map((t) => {
+        {tools
+          .filter((t) =>
+            compact
+              ? t.id === 'pan' || t.id === 'select' || t.id === 'laser' || t.id === 'pen' || t.id === 'highlighter' || t.id === 'eraser'
+              : true
+          )
+          .map((t) => {
           const hint = hintFor(t.action);
+          const isPressed = t.id === 'pan' ? settings.tool === 'pan' || settings.tool === 'none' : settings.tool === t.id;
           return (
             <button
               key={t.id}
               type="button"
               className="sf-btn"
-              aria-pressed={settings.tool === t.id}
+              aria-pressed={isPressed}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onChange({ ...settings, tool: t.id });
@@ -800,7 +913,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               style={{ gap: 3, padding: hint ? '3px 6px' : '4px 6px' }}
             >
               {t.icon}
-              {hint && <kbd className="sf-kbd-hint">{hint}</kbd>}
+              {hint && !compact && <kbd className="sf-kbd-hint">{hint}</kbd>}
             </button>
           );
         })}
@@ -1054,29 +1167,88 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 };
 
 interface FloatingAnnotationDockProps
-  extends Omit<AnnotationToolbarProps, 'boxWidth' | 'boxHeight' | 'onHideDock' | 'dragHandleProps'> {
+  extends Omit<
+    AnnotationToolbarProps,
+    | 'boxWidth'
+    | 'boxHeight'
+    | 'onHideDock'
+    | 'dragHandleProps'
+    | 'orientation'
+    | 'compact'
+    | 'onToggleOrientation'
+    | 'onToggleCompact'
+    | 'onResetDock'
+  > {
   visible: boolean;
   onToggleVisible: () => void;
   defaultBottomPx?: number;
+  placement?: ToolboxPlacementState;
+  onChangePlacement?: (next: ToolboxPlacementState) => void;
 }
 
 export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
   visible,
   onToggleVisible,
   defaultBottomPx = 14,
+  placement: controlledPlacement,
+  onChangePlacement,
   ...toolbarProps
 }) => {
-  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [localPlacement, setLocalPlacement] = useState<ToolboxPlacementState>(() =>
+    defaultToolboxPlacement(
+      {
+        width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+        height: typeof window !== 'undefined' ? window.innerHeight : 800,
+      },
+      { width: 640, height: 54 }
+    )
+  );
+  const placement = controlledPlacement ?? localPlacement;
+  const updatePlacement = (
+    nextOrUpdater: ToolboxPlacementState | ((prev: ToolboxPlacementState) => ToolboxPlacementState)
+  ) => {
+    if (typeof nextOrUpdater === 'function') {
+      const next = nextOrUpdater(placement);
+      setLocalPlacement(next);
+      onChangePlacement?.(next);
+    } else {
+      setLocalPlacement(nextOrUpdater);
+      onChangePlacement?.(nextOrUpdater);
+    }
+  };
+
   const [boxWidth, setBoxWidth] = useState<number | null>(null);
   const [boxHeight, setBoxHeight] = useState<number | null>(null);
   const boxContainerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<
     | { kind: 'move'; startClientX: number; startClientY: number; origX: number; origY: number }
     | { kind: 'resizeW'; startClientX: number; origW: number; origX: number }
-    | { kind: 'resizeH'; startClientY: number; origH: number }
-    | { kind: 'resizeBoth'; startClientX: number; startClientY: number; origW: number; origH: number; origX: number }
+    | { kind: 'resizeH'; startClientY: number; origH: number; origY: number }
+    | { kind: 'resizeBoth'; startClientX: number; startClientY: number; origW: number; origH: number; origX: number; origY: number }
     | null
   >(null);
+
+  // Re-clamp floating dock smoothly whenever the application window resizes
+  useEffect(() => {
+    const onResize = () => {
+      const rect = boxContainerRef.current?.getBoundingClientRect();
+      const size = {
+        width: rect?.width || boxWidth || 540,
+        height: rect?.height || boxHeight || 52,
+      };
+      const clamped = clampToolboxPosition(
+        { x: placement.x, y: placement.y },
+        size,
+        { width: window.innerWidth, height: window.innerHeight },
+        10
+      );
+      if (clamped.x !== placement.x || clamped.y !== placement.y) {
+        updatePlacement({ ...placement, x: clamped.x, y: clamped.y });
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
 
   if (!visible) {
     return (
@@ -1086,10 +1258,10 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
         onClick={onToggleVisible}
         title="Show Floating Toolbar (T)"
         style={{
-          position: 'absolute',
-          bottom: defaultBottomPx,
-          right: 14,
-          zIndex: 35,
+          position: 'fixed',
+          bottom: defaultBottomPx + 24,
+          right: 16,
+          zIndex: 82,
           boxShadow: 'var(--shadow-md)',
           borderRadius: 99,
           padding: '6px 12px',
@@ -1101,18 +1273,20 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
     );
   }
 
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+
   return (
     <div
       ref={boxContainerRef}
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        position: 'absolute',
-        bottom: defaultBottomPx,
-        left: '50%',
-        transform: `translate3d(calc(-50% + ${pos.x}px), ${pos.y}px, 0)`,
+        position: 'fixed',
+        left: placement.x,
+        top: placement.y,
         width: boxWidth ?? 'max-content',
-        maxWidth: 'calc(100% - 24px)',
-        zIndex: 35,
+        maxWidth: 'calc(100vw - 20px)',
+        zIndex: 82,
       }}
     >
       <div style={{ position: 'relative' }}>
@@ -1120,13 +1294,32 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           {...toolbarProps}
           boxWidth={boxWidth}
           boxHeight={boxHeight}
-          flipBelow={pos.y < -Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.42)}
+          flipBelow={placement.y < Math.round(vh * 0.45)}
+          orientation={placement.orientation}
+          compact={placement.compact}
+          onToggleOrientation={() =>
+            updatePlacement((prev) => ({
+              ...prev,
+              orientation: prev.orientation === 'horizontal' ? 'vertical' : 'horizontal',
+            }))
+          }
+          onToggleCompact={() =>
+            updatePlacement((prev) => ({
+              ...prev,
+              compact: !prev.compact,
+            }))
+          }
+          onResetDock={() => {
+            setBoxWidth(null);
+            setBoxHeight(null);
+            updatePlacement(defaultToolboxPlacement({ width: vw, height: vh }));
+          }}
           onHideDock={onToggleVisible}
           dragHandleProps={{
             onDoubleClick: () => {
-              setPos({ x: 0, y: 0 });
               setBoxWidth(null);
               setBoxHeight(null);
+              updatePlacement(defaultToolboxPlacement({ width: vw, height: vh }));
             },
             onPointerDown: (e) => {
               e.stopPropagation();
@@ -1135,18 +1328,27 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
                 kind: 'move',
                 startClientX: e.clientX,
                 startClientY: e.clientY,
-                origX: pos.x,
-                origY: pos.y,
+                origX: placement.x,
+                origY: placement.y,
               };
             },
             onPointerMove: (e) => {
               const st = dragStateRef.current;
               if (!st || st.kind !== 'move') return;
-              const maxX = Math.max(120, Math.round(window.innerWidth * 0.45));
-              const maxY = Math.max(120, Math.round(window.innerHeight * 0.78));
-              const nextX = Math.max(-maxX, Math.min(maxX, st.origX + (e.clientX - st.startClientX)));
-              const nextY = Math.max(-maxY, Math.min(20, st.origY + (e.clientY - st.startClientY)));
-              setPos({ x: nextX, y: nextY });
+              const rect = boxContainerRef.current?.getBoundingClientRect();
+              const clamped = clampToolboxPosition(
+                {
+                  x: st.origX + (e.clientX - st.startClientX),
+                  y: st.origY + (e.clientY - st.startClientY),
+                },
+                {
+                  width: rect?.width ?? boxWidth ?? 540,
+                  height: rect?.height ?? boxHeight ?? 52,
+                },
+                { width: window.innerWidth, height: window.innerHeight },
+                8
+              );
+              updatePlacement({ ...placement, x: clamped.x, y: clamped.y, snappedEdge: 'free' });
             },
             onPointerUp: (e) => {
               if (dragStateRef.current?.kind === 'move') {
@@ -1156,6 +1358,18 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
                 } catch {
                   // ignore
                 }
+                const rect = boxContainerRef.current?.getBoundingClientRect();
+                const snapped = computeEdgeSnap(
+                  { x: placement.x, y: placement.y },
+                  {
+                    width: rect?.width ?? boxWidth ?? 540,
+                    height: rect?.height ?? boxHeight ?? 52,
+                  },
+                  { width: window.innerWidth, height: window.innerHeight },
+                  22,
+                  10
+                );
+                updatePlacement({ ...placement, ...snapped });
               }
             },
             onPointerCancel: (e) => {
@@ -1171,7 +1385,7 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           }}
         />
 
-        {/* Top-Edge Height Resize Handle (drag up/down) */}
+        {/* Bottom-Edge Height Resize Handle */}
         <div
           title="Drag vertically to resize toolbar height"
           onPointerDown={(e) => {
@@ -1182,12 +1396,13 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               kind: 'resizeH',
               startClientY: e.clientY,
               origH: boxHeight ?? curH,
+              origY: placement.y,
             };
           }}
           onPointerMove={(e) => {
             const st = dragStateRef.current;
             if (!st || st.kind !== 'resizeH') return;
-            const nextH = Math.max(40, Math.min(Math.round(window.innerHeight * 0.48), Math.round(st.origH - (e.clientY - st.startClientY))));
+            const nextH = Math.max(40, Math.min(Math.round(window.innerHeight * 0.72), Math.round(st.origH + (e.clientY - st.startClientY))));
             setBoxHeight(nextH);
           }}
           onPointerUp={(e) => {
@@ -1212,7 +1427,7 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           }}
           style={{
             position: 'absolute',
-            top: -3,
+            bottom: -3,
             left: 16,
             right: 16,
             height: 7,
@@ -1222,7 +1437,7 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           }}
         />
 
-        {/* Right-Edge Width Resize Handle (drag left/right) */}
+        {/* Right-Edge Width Resize Handle */}
         <div
           title="Drag horizontally to resize toolbar width"
           onPointerDown={(e) => {
@@ -1233,17 +1448,15 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               kind: 'resizeW',
               startClientX: e.clientX,
               origW: boxWidth ?? curW,
-              origX: pos.x,
+              origX: placement.x,
             };
           }}
           onPointerMove={(e) => {
             const st = dragStateRef.current;
             if (!st || st.kind !== 'resizeW') return;
             const rawW = st.origW + (e.clientX - st.startClientX);
-            const clampedW = Math.max(220, Math.min(Math.round(window.innerWidth * 0.94), Math.round(rawW)));
-            const deltaW = clampedW - st.origW;
+            const clampedW = Math.max(120, Math.min(Math.round(window.innerWidth * 0.94), Math.round(rawW)));
             setBoxWidth(clampedW);
-            setPos((p) => ({ ...p, x: Math.round(st.origX + deltaW / 2) }));
           }}
           onPointerUp={(e) => {
             if (dragStateRef.current?.kind === 'resizeW') {
@@ -1277,7 +1490,7 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           }}
         />
 
-        {/* Top-Right Corner Handle (drag diagonally to resize BOTH width & height at once) */}
+        {/* Bottom-Right Corner Resize Handle */}
         <div
           title="Drag corner to resize BOTH width & height together"
           onPointerDown={(e) => {
@@ -1290,24 +1503,23 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               startClientY: e.clientY,
               origW: boxWidth ?? rect?.width ?? 520,
               origH: boxHeight ?? rect?.height ?? 44,
-              origX: pos.x,
+              origX: placement.x,
+              origY: placement.y,
             };
           }}
           onPointerMove={(e) => {
             const st = dragStateRef.current;
             if (!st || st.kind !== 'resizeBoth') return;
             const clampedW = Math.max(
-              220,
+              120,
               Math.min(Math.round(window.innerWidth * 0.94), Math.round(st.origW + (e.clientX - st.startClientX)))
             );
             const clampedH = Math.max(
               40,
-              Math.min(Math.round(window.innerHeight * 0.48), Math.round(st.origH - (e.clientY - st.startClientY)))
+              Math.min(Math.round(window.innerHeight * 0.72), Math.round(st.origH + (e.clientY - st.startClientY)))
             );
-            const deltaW = clampedW - st.origW;
             setBoxWidth(clampedW);
             setBoxHeight(clampedH);
-            setPos((p) => ({ ...p, x: Math.round(st.origX + deltaW / 2) }));
           }}
           onPointerUp={(e) => {
             if (dragStateRef.current?.kind === 'resizeBoth') {
@@ -1332,13 +1544,13 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           style={{
             position: 'absolute',
             right: 1,
-            top: 1,
+            bottom: 1,
             width: 12,
             height: 12,
-            cursor: 'nesw-resize',
+            cursor: 'nwse-resize',
             borderRight: '2px solid var(--border-strong)',
-            borderTop: '2px solid var(--border-strong)',
-            borderTopRightRadius: 4,
+            borderBottom: '2px solid var(--border-strong)',
+            borderBottomRightRadius: 4,
             touchAction: 'none',
             zIndex: 56,
             opacity: 0.65,

@@ -14,6 +14,18 @@ import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilte
 import { computeWheelZoomFactor } from '@shared/platform';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
+  applyHandleResizeToBBox,
+  computeMultiAnnotationBounds,
+  drawAnnotationSelectionOverlay,
+  findAnnotationsInMarquee,
+  hitTestAnnotationItems,
+  hitTestSelectionHandle,
+  resizeAnnotationItem,
+  translateAnnotationItem,
+  type AnnotationBBox,
+  type SelectionHandleId,
+} from '@engine/annotations/annotationSelection';
+import {
   computeSnapAdjustment,
   drawSelectionOverlay,
   findElementsInMarquee,
@@ -122,6 +134,23 @@ type DragMode =
       startAngleDeg: number;
     }
   | { kind: 'annotate'; kindName: AnnotationItem['kind']; points: AnnotationPoint[] }
+  | { kind: 'eraseDrag'; lastSlidePt: AnnotationPoint; radiusPt: number }
+  | {
+      kind: 'annMove';
+      startSlidePt: AnnotationPoint;
+      origItems: AnnotationItem[];
+      selectedIds: string[];
+      moved: boolean;
+    }
+  | {
+      kind: 'annResize';
+      handle: SelectionHandleId;
+      origBounds: AnnotationBBox;
+      startSlidePt: AnnotationPoint;
+      origItems: AnnotationItem[];
+      selectedIds: string[];
+    }
+  | { kind: 'annMarquee'; startX: number; startY: number; curX: number; curY: number }
   | { kind: 'freeformDraw'; points: Array<{ x: number; y: number }> }
   | { kind: 'touchSwipe'; startX: number; startY: number; pointerId: number };
 
@@ -181,6 +210,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
   const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
+  const [selectedAnnIds, setSelectedAnnIds] = useState<string[]>([]);
+  const [annMarqueeBox, setAnnMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [eraserHoverPt, setEraserHoverPt] = useState<AnnotationPoint | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [freeformPts, setFreeformPts] = useState<Array<{ x: number; y: number }>>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -260,6 +292,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     liveAnnotation,
     livePreviewElements,
     selectedElements,
+    selectedAnnIds,
+    annMarqueeBox,
+    eraserHoverPt,
     guides,
     marqueeBox,
     freeformPts,
@@ -288,6 +323,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     liveAnnotation,
     livePreviewElements,
     selectedElements,
+    selectedAnnIds,
+    annMarqueeBox,
+    eraserHoverPt,
     guides,
     marqueeBox,
     freeformPts,
@@ -598,6 +636,35 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           octx.stroke();
           octx.restore();
         }
+      } else {
+        const selectedAnns =
+          inp.selectedAnnIds.length > 0
+            ? (inp.annotations ?? []).filter((it) => inp.selectedAnnIds.includes(it.id))
+            : [];
+        if (selectedAnns.length > 0 || inp.annMarqueeBox) {
+          octx.save();
+          octx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.panX, dpr * vp.panY);
+          drawAnnotationSelectionOverlay(octx, selectedAnns, inp.annMarqueeBox, vp.zoom);
+          octx.restore();
+        }
+        if (inp.eraserHoverPt && inp.annotationSettings?.tool === 'eraser') {
+          const sp = slideToScreen(vp, inp.eraserHoverPt.x, inp.eraserHoverPt.y);
+          const radiusSlide = Math.max(4, (inp.annotationSettings.eraserSizePt ?? 16) / Math.max(0.4, vp.zoom));
+          const rPx = Math.max(4, radiusSlide * vp.zoom);
+          octx.save();
+          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          octx.beginPath();
+          octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          octx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+          octx.lineWidth = 2.5;
+          octx.stroke();
+          octx.beginPath();
+          octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          octx.strokeStyle = '#ffffff';
+          octx.lineWidth = 1.2;
+          octx.stroke();
+          octx.restore();
+        }
       }
     }
   }, []);
@@ -714,9 +781,34 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     setLivePreviewElements(null);
     setGuides([]);
     setMarqueeBox(null);
+    setSelectedAnnIds([]);
+    setAnnMarqueeBox(null);
+    setEraserHoverPt(null);
     angleDraftRef.current = null;
     setLiveAnnotation(null);
   }, [effectiveSlideId, annotationSettings?.tool]);
+
+  useEffect(() => {
+    if (selectedAnnIds.length === 0 || mode === 'edit') return;
+    const onDeleteKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
+      if (annotationStore?.deleteItemsById(effectiveSlideId, selectedAnnIds)) {
+        e.preventDefault();
+        setSelectedAnnIds([]);
+        onAnnotationsChanged?.();
+      }
+    };
+    window.addEventListener('keydown', onDeleteKey);
+    return () => window.removeEventListener('keydown', onDeleteKey);
+  }, [selectedAnnIds, mode, annotationStore, effectiveSlideId, onAnnotationsChanged]);
 
   const lastScheduledVpRef = useRef<ViewportState>(viewport);
 
@@ -738,6 +830,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     liveAnnotation,
     livePreviewElements,
     selectedElements,
+    selectedAnnIds,
+    annMarqueeBox,
+    eraserHoverPt,
     guides,
     marqueeBox,
     freeformPts,
@@ -1012,7 +1107,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           : 'none';
 
       // Quiz Pin click-to-reveal (works in Pan or Pin tool, locally and on Smart Board)
-      if (mode !== 'edit' && (rawTool === 'none' || rawTool === 'pin') && e.button === 0) {
+      if (mode !== 'edit' && (rawTool === 'none' || rawTool === 'pan' || rawTool === 'pin') && e.button === 0) {
         const pinHitRadius = 15 / curVp.zoom;
         for (let i = annotations.length - 1; i >= 0; i--) {
           const it = annotations[i];
@@ -1025,20 +1120,73 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
       }
 
-      // Active Annotation / Pointer / Focus-Shape Tools (Reading / Presenter / SmartBoard / Interactive Audience)
-      if (mode !== 'edit' && effectiveTool !== 'none') {
+      // Active Annotation / Pointer / Focus-Shape / Select Tools
+      if (mode !== 'edit' && effectiveTool !== 'none' && effectiveTool !== 'pan') {
         e.currentTarget.setPointerCapture(e.pointerId);
+        if (effectiveTool === 'select' && e.button === 0) {
+          const curSelected = annotations.filter((it) => selectedAnnIds.includes(it.id));
+          const curUnion = computeMultiAnnotationBounds(curSelected);
+          const tol = 10 / Math.max(0.4, curVp.zoom);
+          const hitHandle = curUnion ? hitTestSelectionHandle(slidePt, curUnion, tol) : null;
+          if (hitHandle && curUnion) {
+            annotationStore?.beginTransaction(effectiveSlideId);
+            dragRef.current = {
+              kind: 'annResize',
+              handle: hitHandle,
+              origBounds: curUnion,
+              startSlidePt: slidePt,
+              origItems: structuredClone(curSelected),
+              selectedIds: curSelected.map((it) => it.id),
+            };
+            return;
+          }
+
+          const hitAnn = hitTestAnnotationItems(annotations, slidePt, tol);
+          if (hitAnn) {
+            let nextIds: string[];
+            if (e.shiftKey) {
+              nextIds = selectedAnnIds.includes(hitAnn.id)
+                ? selectedAnnIds.filter((id) => id !== hitAnn.id)
+                : [...selectedAnnIds, hitAnn.id];
+            } else if (selectedAnnIds.includes(hitAnn.id)) {
+              nextIds = selectedAnnIds;
+            } else {
+              nextIds = [hitAnn.id];
+            }
+            setSelectedAnnIds(nextIds);
+            const movingItems = annotations.filter((it) => nextIds.includes(it.id));
+            annotationStore?.beginTransaction(effectiveSlideId);
+            dragRef.current = {
+              kind: 'annMove',
+              startSlidePt: slidePt,
+              origItems: structuredClone(movingItems),
+              selectedIds: nextIds,
+              moved: false,
+            };
+            return;
+          }
+
+          if (!e.shiftKey) setSelectedAnnIds([]);
+          const box = { x1: slidePt.x, y1: slidePt.y, x2: slidePt.x, y2: slidePt.y };
+          marqueeRef.current = box;
+          setAnnMarqueeBox(box);
+          dragRef.current = { kind: 'annMarquee', startX: slidePt.x, startY: slidePt.y, curX: slidePt.x, curY: slidePt.y };
+          return;
+        }
         if (effectiveTool === 'laser' || effectiveTool === 'spotlight' || effectiveTool === 'magnifier') {
           onPointerActivity?.(effectiveTool, { x: slidePt.x, y: slidePt.y, active: true });
           return;
         }
         if (effectiveTool === 'eraser') {
-          const eraseRadius = 16 / curVp.zoom;
-          if (annotationStore?.eraseAtPoint(effectiveSlideId, slidePt, eraseRadius)) {
+          const eraseRadius = Math.max(4, (annotationSettings?.eraserSizePt ?? 16) / Math.max(0.4, curVp.zoom));
+          const eraseMode = annotationSettings?.eraserMode ?? 'partial';
+          setEraserHoverPt(slidePt);
+          annotationStore?.beginTransaction(effectiveSlideId);
+          if (annotationStore?.eraseAlongSegment(effectiveSlideId, slidePt, slidePt, eraseRadius, eraseMode)) {
             onAnnotationsChanged?.();
           }
           onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
-          dragRef.current = { kind: 'annotate', kindName: 'pen', points: [] }; // track continuous erase
+          dragRef.current = { kind: 'eraseDrag', lastSlidePt: slidePt, radiusPt: eraseRadius };
           return;
         }
         if (effectiveTool === 'text' || effectiveTool === 'pin') {
@@ -1085,8 +1233,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Integrated single-finger touch gestures when no annotation tool is active
-      if (mode !== 'edit' && e.pointerType === 'touch' && rawTool === 'none') {
+      // Integrated single-finger touch gestures when no drawing/selection tool is active
+      if (mode !== 'edit' && e.pointerType === 'touch' && (rawTool === 'none' || rawTool === 'pan')) {
         e.currentTarget.setPointerCapture(e.pointerId);
         const fitZoom = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
         if (curVp.zoom > fitZoom * 1.05) {
@@ -1213,6 +1361,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onJumpToSlide,
       onOpenExternalUrl,
       onAnnotationErased,
+      selectedAnnIds,
       onAnnotationAdded,
       onTogglePin,
       selectedElements,
@@ -1259,6 +1408,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
 
       const tool = annotationSettings?.tool ?? 'none';
+      const isStylusEraserMove = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
+      if (mode !== 'edit' && (tool === 'eraser' || isStylusEraserMove)) {
+        setEraserHoverPt(slidePt);
+      } else {
+        setEraserHoverPt((prev) => (prev !== null ? null : prev));
+      }
+
       if (mode !== 'edit' && (tool === 'laser' || tool === 'spotlight' || tool === 'magnifier')) {
         onPointerActivity?.(tool, {
           x: slidePt.x,
@@ -1298,11 +1454,59 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
+      if (d.kind === 'eraseDrag') {
+        const eraseMode = annotationSettings?.eraserMode ?? 'partial';
+        if (annotationStore?.eraseAlongSegment(effectiveSlideId, d.lastSlidePt, slidePt, d.radiusPt, eraseMode)) {
+          onAnnotationsChanged?.();
+        }
+        onAnnotationErased?.(effectiveSlideId, slidePt, d.radiusPt);
+        d.lastSlidePt = slidePt;
+        return;
+      }
+
+      if (d.kind === 'annMove') {
+        const dx = slidePt.x - d.startSlidePt.x;
+        const dy = slidePt.y - d.startSlidePt.y;
+        if (Math.hypot(dx, dy) > 0.5) d.moved = true;
+        const mapById = new Map<string, AnnotationItem>();
+        for (const orig of d.origItems) {
+          mapById.set(orig.id, translateAnnotationItem(orig, dx, dy));
+        }
+        if (annotationStore?.updateItemsById(effectiveSlideId, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
+          onAnnotationsChanged?.();
+        }
+        return;
+      }
+
+      if (d.kind === 'annResize') {
+        const dx = slidePt.x - d.startSlidePt.x;
+        const dy = slidePt.y - d.startSlidePt.y;
+        const nextBox = applyHandleResizeToBBox(d.origBounds, d.handle, dx, dy, 8);
+        const mapById = new Map<string, AnnotationItem>();
+        for (const orig of d.origItems) {
+          mapById.set(orig.id, resizeAnnotationItem(orig, d.origBounds, nextBox));
+        }
+        if (annotationStore?.updateItemsById(effectiveSlideId, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
+          onAnnotationsChanged?.();
+        }
+        return;
+      }
+
+      if (d.kind === 'annMarquee') {
+        d.curX = slidePt.x;
+        d.curY = slidePt.y;
+        const box = { x1: d.startX, y1: d.startY, x2: slidePt.x, y2: slidePt.y };
+        marqueeRef.current = box;
+        setAnnMarqueeBox(box);
+        return;
+      }
+
       if (d.kind === 'annotate') {
         const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
         if (tool === 'eraser' || isStylusEraser) {
-          const eraseRadius = 16 / curVp.zoom;
-          if (annotationStore?.eraseAtPoint(effectiveSlideId, slidePt, eraseRadius)) {
+          const eraseRadius = Math.max(4, (annotationSettings?.eraserSizePt ?? 16) / Math.max(0.4, curVp.zoom));
+          const eraseMode = annotationSettings?.eraserMode ?? 'partial';
+          if (annotationStore?.eraseAlongSegment(effectiveSlideId, slidePt, slidePt, eraseRadius, eraseMode)) {
             onAnnotationsChanged?.();
           }
           onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
@@ -1455,6 +1659,24 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         } catch {
           // ignore
         }
+      }
+
+      if (d.kind === 'eraseDrag' || d.kind === 'annMove' || d.kind === 'annResize') {
+        if (annotationStore?.commitTransaction()) {
+          onAnnotationsChanged?.();
+        }
+        return;
+      }
+
+      if (d.kind === 'annMarquee') {
+        const box = marqueeRef.current;
+        marqueeRef.current = null;
+        setAnnMarqueeBox(null);
+        if (box && Math.hypot(box.x2 - box.x1, box.y2 - box.y1) > 3) {
+          const hits = findAnnotationsInMarquee(annotations, box).map((it) => it.id);
+          setSelectedAnnIds(hits);
+        }
+        return;
       }
 
       if (d.kind === 'annotate') {
@@ -1623,8 +1845,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     ? 'grabbing'
     : spacePressed ||
       (mode === 'edit' && editTool === 'pan') ||
-      (mode !== 'edit' && (!readOnly || mode !== 'audience') && activeTool === 'none')
+      (mode !== 'edit' && (!readOnly || mode !== 'audience') && (activeTool === 'none' || activeTool === 'pan'))
     ? 'grab'
+    : activeTool === 'eraser'
+    ? 'none'
     : editTool === 'freeform' ||
       activeTool === 'focusCircle' ||
       activeTool === 'focusRect' ||
@@ -1649,6 +1873,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onPointerLeave={() => {
+        setEraserHoverPt(null);
         if (annotationSettings?.tool === 'laser' || annotationSettings?.tool === 'spotlight' || annotationSettings?.tool === 'magnifier') {
           onPointerActivity?.(annotationSettings.tool, null);
         }
@@ -1702,6 +1927,88 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           pointerEvents: 'none',
         }}
       />
+
+      {/* Inline Selected Annotations Style & Delete Pill */}
+      {mode !== 'edit' && activeTool === 'select' && selectedAnnIds.length > 0 && (
+        <div
+          className="sf-dock"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '5px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            zIndex: 40,
+          }}
+        >
+          <span className="sf-tabular" style={{ fontSize: 11.5, fontWeight: 600 }}>
+            {selectedAnnIds.length} selected
+          </span>
+          {['#EF4444', '#3B82F6', '#10B981', '#F59E0B', '#A855F7', '#0F172A', '#FFFFFF'].map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`Change selected color to ${c}`}
+              onClick={() => {
+                if (annotationStore?.updateItemsById(effectiveSlideId, (it) => ({ ...it, color: c }), selectedAnnIds, true)) {
+                  onAnnotationsChanged?.();
+                }
+              }}
+              style={{
+                width: 15,
+                height: 15,
+                borderRadius: '50%',
+                background: c,
+                border: '1.5px solid var(--border-strong)',
+                cursor: 'pointer',
+              }}
+            />
+          ))}
+          <button
+            type="button"
+            className="sf-btn"
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            onClick={() => {
+              if (annotationStore?.updateItemsById(effectiveSlideId, (it) => ({ ...it, thickness: Math.max(1, it.thickness - 1) }), selectedAnnIds, true)) {
+                onAnnotationsChanged?.();
+              }
+            }}
+            title="Thinner stroke"
+          >
+            -Size
+          </button>
+          <button
+            type="button"
+            className="sf-btn"
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            onClick={() => {
+              if (annotationStore?.updateItemsById(effectiveSlideId, (it) => ({ ...it, thickness: Math.min(20, it.thickness + 1) }), selectedAnnIds, true)) {
+                onAnnotationsChanged?.();
+              }
+            }}
+            title="Thicker stroke"
+          >
+            +Size
+          </button>
+          <button
+            type="button"
+            className="sf-btn"
+            style={{ fontSize: 11, padding: '2px 8px', color: '#ef4444' }}
+            onClick={() => {
+              if (annotationStore?.deleteItemsById(effectiveSlideId, selectedAnnIds)) {
+                setSelectedAnnIds([]);
+                onAnnotationsChanged?.();
+              }
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
 
       {/* CT/MRI Window/Level Live HUD */}
       {wlHud && (

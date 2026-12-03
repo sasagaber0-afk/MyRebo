@@ -1,5 +1,6 @@
 import type { AnnotationItem, AnnotationPoint, AnnotationTool } from '@shared/documentModel';
 import { makeId } from '@engine/document/documentFactory';
+import { eraseItemsAlongSegment, type EraserMode } from './partialEraser';
 
 export interface AnnotationToolSettings {
   tool: AnnotationTool;
@@ -7,6 +8,8 @@ export interface AnnotationToolSettings {
   thickness: number; // pt
   opacity: number; // 0..1
   temporary: boolean;
+  eraserMode: EraserMode;
+  eraserSizePt: number;
   spotlightRadius: number;
   magnifierScale: number;
   magnifierRadius: number;
@@ -23,6 +26,8 @@ export const DEFAULT_ANNOTATION_SETTINGS: AnnotationToolSettings = {
   thickness: 3.5,
   opacity: 0.92,
   temporary: false,
+  eraserMode: 'partial',
+  eraserSizePt: 16,
   spotlightRadius: 64,
   magnifierScale: 2.5,
   magnifierRadius: 68,
@@ -57,6 +62,8 @@ export class AnnotationStore {
   private bySlide: Record<string, AnnotationItem[]> = {};
   private undoStack: AnnotationSnapshot[] = [];
   private redoStack: AnnotationSnapshot[] = [];
+  private activeTransaction: AnnotationSnapshot | null = null;
+  private transactionDirty = false;
 
   public getAll(): Record<string, AnnotationItem[]> {
     return this.bySlide;
@@ -158,6 +165,106 @@ export class AnnotationStore {
       }
     }
     return null;
+  }
+
+  public beginTransaction(slideId: string): boolean {
+    if (this.activeTransaction) return false;
+    this.activeTransaction = {
+      slideId,
+      items: structuredClone(this.bySlide[slideId] ?? []),
+    };
+    this.transactionDirty = false;
+    return true;
+  }
+
+  public commitTransaction(): boolean {
+    const tx = this.activeTransaction;
+    this.activeTransaction = null;
+    const dirty = this.transactionDirty;
+    this.transactionDirty = false;
+    if (!tx || !dirty) return false;
+    this.undoStack.push(tx);
+    if (this.undoStack.length > 80) this.undoStack.shift();
+    this.redoStack = [];
+    return true;
+  }
+
+  public cancelTransaction(): void {
+    const tx = this.activeTransaction;
+    this.activeTransaction = null;
+    this.transactionDirty = false;
+    if (tx) {
+      this.bySlide = { ...this.bySlide, [tx.slideId]: tx.items };
+    }
+  }
+
+  public eraseAlongSegment(
+    slideId: string,
+    segA: AnnotationPoint,
+    segB: AnnotationPoint,
+    radiusPt = 16,
+    mode: EraserMode = 'partial'
+  ): boolean {
+    const existing = this.bySlide[slideId];
+    if (!existing || existing.length === 0) return false;
+    const res = eraseItemsAlongSegment(existing, segA, segB, radiusPt, mode);
+    if (!res.changed) return false;
+    if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
+      this.transactionDirty = true;
+    } else {
+      this.pushUndo(slideId);
+    }
+    this.bySlide = { ...this.bySlide, [slideId]: res.items };
+    return true;
+  }
+
+  public replaceSlideItems(slideId: string, items: AnnotationItem[], pushUndo = true): void {
+    if (pushUndo) {
+      if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
+        this.transactionDirty = true;
+      } else {
+        this.pushUndo(slideId);
+      }
+    }
+    this.bySlide = { ...this.bySlide, [slideId]: structuredClone(items) };
+  }
+
+  public updateItemsById(
+    slideId: string,
+    updater: (item: AnnotationItem) => AnnotationItem,
+    ids: string[],
+    pushUndo = true
+  ): boolean {
+    const existing = this.bySlide[slideId];
+    if (!existing || existing.length === 0 || ids.length === 0) return false;
+    const idSet = new Set(ids);
+    let changed = false;
+    const next = existing.map((it) => {
+      if (!idSet.has(it.id)) return it;
+      changed = true;
+      return updater(it);
+    });
+    if (!changed) return false;
+    if (pushUndo) {
+      if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
+        this.transactionDirty = true;
+      } else {
+        this.pushUndo(slideId);
+      }
+    }
+    this.bySlide = { ...this.bySlide, [slideId]: next };
+    return true;
+  }
+
+  public deleteItemsById(slideId: string, ids: string[]): boolean {
+    const existing = this.bySlide[slideId];
+    if (!existing || existing.length === 0 || ids.length === 0) return false;
+    const idSet = new Set(ids);
+    const next = existing.filter((it) => !idSet.has(it.id));
+    if (next.length === existing.length) return false;
+    this.pushUndo(slideId);
+    this.bySlide = { ...this.bySlide, [slideId]: next };
+    return true;
   }
 
   public eraseAtPoint(slideId: string, pt: AnnotationPoint, radiusPt = 14): boolean {

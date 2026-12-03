@@ -362,6 +362,8 @@ export interface SlideFlowDocument {
 // Annotation model (kept separate from SlideFlowDocument for non-destructive live presenting)
 export type AnnotationTool =
   | 'none'
+  | 'pan'
+  | 'select'
   | 'laser'
   | 'spotlight'
   | 'magnifier'

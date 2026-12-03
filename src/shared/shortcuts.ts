@@ -32,6 +32,7 @@ export type ShortcutActionId =
   | 'zoom200'
   | 'zoom400'
   | 'toolPan'
+  | 'toolSelect'
   | 'toolLaser'
   | 'toolSpotlight'
   | 'toolMagnifier'
@@ -231,6 +232,13 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     group: 'Tools & Illuminated Shapes',
     defaultBinding: { code: 'KeyV' },
     altBindings: [{ code: 'Escape' }],
+    scope: 'present',
+  },
+  {
+    id: 'toolSelect',
+    label: 'Annotation Select / Edit cursor',
+    group: 'Tools & Illuminated Shapes',
+    defaultBinding: { code: 'KeyV', shift: true },
     scope: 'present',
   },
   {

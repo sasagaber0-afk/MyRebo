@@ -1916,7 +1916,12 @@ export const App: React.FC = () => {
         // Annotation, Loupe & Illuminated Focus Masks
         if (hit(e, 'toolPan')) {
           e.preventDefault();
-          setToolAndClearPointers('none');
+          setToolAndClearPointers('pan');
+          return;
+        }
+        if (hit(e, 'toolSelect')) {
+          e.preventDefault();
+          setToolAndClearPointers('select');
           return;
         }
         if (hit(e, 'toolLaser')) {
