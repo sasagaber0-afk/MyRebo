@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15-intel
             artifact_name: slideflow-studio-macos-x64-dmg
           - os: windows-latest
             artifact_name: slideflow-studio-windows-x64-nsis

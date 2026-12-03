@@ -910,7 +910,7 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     const raw = fs.readFileSync(ymlPath, 'utf8').replace(/\r\n/g, '\n');
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
-    expect(raw).toContain('macos-latest');
+    expect(raw).toContain('macos-15-intel');
     expect(raw).toContain('windows-latest');
     expect(raw).toContain('npm ci');
     expect(raw).toContain('npm test');
