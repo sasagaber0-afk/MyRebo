@@ -816,21 +816,35 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     expect(pkg.version).toBe('2.0.0');
     expect(pkg.main).toBe('dist-electron/main/index.js');
 
-    // Scripts
-    expect(pkg.scripts['package:mac']).toBe('npm run build && electron-builder --mac dmg --x64');
-    expect(pkg.scripts['package:win']).toBe('npm run build && electron-builder --win nsis --x64');
+    // Scripts & updater dependency
+    expect(pkg.dependencies['electron-updater']).toBeTruthy();
+    expect(pkg.scripts['package:mac']).toBe('npm run build && electron-builder --mac dmg zip --x64 --publish never');
+    expect(pkg.scripts['package:win']).toBe('npm run build && electron-builder --win nsis --x64 --publish never');
     expect(pkg.scripts['package:win:dir']).toBe('npm run build && electron-builder --win --x64 --dir');
     expect(pkg.scripts['generate:icon']).toBe('npx tsx scripts/generateIcon.ts');
     expect(pkg.scripts['smoke:electron']).toBe('node scripts/smokeElectron.cjs');
+    expect(pkg.scripts['verify:release-artifacts']).toBe('node scripts/verifyReleaseArtifacts.cjs');
 
-    // Preserved identity & macOS configuration
+    // Preserved identity, publish provider & macOS configuration
     const build = pkg.build;
     expect(build.appId).toBe('com.slideflow.studio');
     expect(build.productName).toBe('SlideFlow Studio');
+    expect(build.publish).toEqual([
+      {
+        provider: 'github',
+        owner: 'sasagaber0-afk',
+        repo: 'MyRebo',
+        releaseType: 'draft',
+      },
+    ]);
     expect(build.mac).toEqual({
       category: 'public.app-category.productivity',
       icon: 'build-resources/icon.png',
-      target: [{ target: 'dmg', arch: ['x64'] }],
+      artifactName: 'SlideFlow-Studio-${version}-${arch}.${ext}',
+      target: [
+        { target: 'dmg', arch: ['x64'] },
+        { target: 'zip', arch: ['x64'] },
+      ],
       identity: null,
     });
     expect(build.dmg.title).toBe('SlideFlow Studio ${version}');
@@ -839,7 +853,7 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     expect(build.win).toEqual({
       icon: 'build-resources/icon.ico',
       target: [{ target: 'nsis', arch: ['x64'] }],
-      artifactName: '${productName}-Setup-${version}-${arch}.${ext}',
+      artifactName: 'SlideFlow-Studio-Setup-${version}-${arch}.${ext}',
     });
     expect(build.nsis).toEqual({
       oneClick: false,

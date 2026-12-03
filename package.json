@@ -17,13 +17,15 @@
     "generate:samples": "npx tsx scripts/generateSamples.ts",
     "generate:icon": "npx tsx scripts/generateIcon.ts",
     "smoke:electron": "node scripts/smokeElectron.cjs",
-    "package:mac": "npm run build && electron-builder --mac dmg --x64",
-    "package:win": "npm run build && electron-builder --win nsis --x64",
+    "verify:release-artifacts": "node scripts/verifyReleaseArtifacts.cjs",
+    "package:mac": "npm run build && electron-builder --mac dmg zip --x64 --publish never",
+    "package:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "package:win:dir": "npm run build && electron-builder --win --x64 --dir",
     "package:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.10",
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.1",
     "lucide-react": "^0.475.0",
     "pdf-lib": "^1.17.1",
@@ -46,6 +48,14 @@
   "build": {
     "appId": "com.slideflow.studio",
     "productName": "SlideFlow Studio",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sasagaber0-afk",
+        "repo": "MyRebo",
+        "releaseType": "draft"
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build-resources"
@@ -59,16 +69,27 @@
       {
         "from": "samples",
         "to": "samples",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "build-resources/icon.png",
+      "artifactName": "SlideFlow-Studio-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "identity": null
@@ -76,8 +97,16 @@
     "dmg": {
       "title": "SlideFlow Studio ${version}",
       "contents": [
-        { "x": 130, "y": 220 },
-        { "x": 410, "y": 220, "type": "link", "path": "/Applications" }
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
       ]
     },
     "win": {
@@ -85,10 +114,12 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+      "artifactName": "SlideFlow-Studio-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

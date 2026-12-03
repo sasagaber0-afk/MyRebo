@@ -1,5 +1,6 @@
 import type { DisplayPreferences } from './ipc';
 import type { ShortcutActionId, ShortcutBinding } from './shortcuts';
+import type { UpdateChannel } from './updater';
 
 export type EraserMode = 'partial' | 'object';
 
@@ -109,6 +110,13 @@ export interface RecentFileEntry {
   lastSlideIndex: number;
 }
 
+export interface UpdateSettings {
+  autoCheck: boolean;
+  autoDownload: boolean;
+  channel: UpdateChannel;
+  dismissedVersion: string | null;
+}
+
 export interface AppSettings {
   settingsVersion: 2;
   theme: ThemeMode;
@@ -126,6 +134,7 @@ export interface AppSettings {
   navigation: NavigationSettings;
   grid: EditorGridSettings;
   displays: DisplayPreferences;
+  updates: UpdateSettings;
   recentFiles: RecentFileEntry[];
 }
 
@@ -213,6 +222,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     windowedAudience: false,
     mirrorMode: true,
   },
+  updates: {
+    autoCheck: true,
+    autoDownload: false,
+    channel: 'stable',
+    dismissedVersion: null,
+  },
   recentFiles: [],
 };
 
@@ -247,6 +262,7 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
   const rawNav = (src.navigation && typeof src.navigation === 'object' ? src.navigation : {}) as Partial<NavigationSettings>;
   const rawGrid = (src.grid && typeof src.grid === 'object' ? src.grid : {}) as Partial<EditorGridSettings>;
   const rawDisp = (src.displays && typeof src.displays === 'object' ? src.displays : {}) as Partial<DisplayPreferences>;
+  const rawUpdates = (src.updates && typeof src.updates === 'object' ? src.updates : {}) as Partial<UpdateSettings>;
 
   return {
     settingsVersion: 2,
@@ -386,6 +402,15 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
       audienceDisplayIds: Array.isArray(rawDisp.audienceDisplayIds) ? rawDisp.audienceDisplayIds : [],
       interactiveDisplayIds: Array.isArray(rawDisp.interactiveDisplayIds) ? rawDisp.interactiveDisplayIds : [],
     },
+    updates: {
+      autoCheck: typeof rawUpdates.autoCheck === 'boolean' ? rawUpdates.autoCheck : d.updates.autoCheck,
+      autoDownload: typeof rawUpdates.autoDownload === 'boolean' ? rawUpdates.autoDownload : d.updates.autoDownload,
+      channel: rawUpdates.channel === 'beta' ? 'beta' : 'stable',
+      dismissedVersion:
+        typeof rawUpdates.dismissedVersion === 'string' && rawUpdates.dismissedVersion.trim().length > 0
+          ? rawUpdates.dismissedVersion.trim()
+          : null,
+    },
     recentFiles: Array.isArray(src.recentFiles) ? (src.recentFiles as RecentFileEntry[]).slice(0, 20) : [],
   };
 }
@@ -399,7 +424,8 @@ export type ResettableSettingsSection =
   | 'audiencePanel'
   | 'toolbox'
   | 'grid'
-  | 'navigation';
+  | 'navigation'
+  | 'updates';
 
 export function resetSettingsSection(
   current: AppSettings,
