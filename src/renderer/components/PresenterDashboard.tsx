@@ -13,6 +13,7 @@ import {
   Frame,
   Keyboard,
   Link2,
+  Maximize2,
   Monitor,
   PanelLeft,
   PanelLeftClose,
@@ -48,6 +49,7 @@ import { DropdownMenu, type MenuEntry } from './DropdownMenu';
 import { PanelResizer } from './PanelResizer';
 import { SlideCanvas } from './SlideCanvas';
 import { SlideThumbnail } from './SlideThumbnail';
+import { SlideBrowser } from './SlideBrowser';
 
 interface PresenterDashboardProps {
   doc: SlideFlowDocument;
@@ -76,6 +78,7 @@ interface PresenterDashboardProps {
   showShortcutHints?: boolean;
   onToggleShortcutHints?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenSlideBrowser?: () => void;
   searchHighlight?: { elementIds: string[]; activeElementId?: string | null } | null;
   leftPanelOpen?: boolean;
   onSetLeftPanelOpen?: (open: boolean) => void;
@@ -172,6 +175,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   showShortcutHints = false,
   onToggleShortcutHints,
   onOpenShortcuts,
+  onOpenSlideBrowser,
   searchHighlight = null,
   leftPanelOpen: leftPanelOpenProp,
   onSetLeftPanelOpen,
@@ -237,6 +241,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   const [notesOpen, setNotesOpen] = useState(true);
   const [slideFilter, setSlideFilter] = useState('');
   const [leftTab, setLeftTab] = useState<'all' | 'favs'>('all');
+  const [previewSlideIdx, setPreviewSlideIdx] = useState<number | null>(null);
   const [wallClock, setWallClock] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -727,6 +732,18 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     <span>{doc.favorites.length}</span>
                   </button>
                 </div>
+                {onOpenSlideBrowser && (
+                  <button
+                    type="button"
+                    className="sf-btn sf-icon-btn"
+                    style={{ minWidth: 22, minHeight: 22, padding: 2 }}
+                    onClick={onOpenSlideBrowser}
+                    title="Full-Screen Slide Browser (Shift+G)"
+                    aria-label="Open Full-Screen Slide Browser"
+                  >
+                    <Maximize2 size={12.5} aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="sf-btn sf-icon-btn"
@@ -770,16 +787,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 )}
               </div>
 
-              <div
-                className="sf-scroll"
-                style={{
-                  flex: 1,
-                  padding: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                 {filteredSlides.length === 0 ? (
                   <div style={{ padding: 10, fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
                     {leftTab === 'favs'
@@ -787,105 +795,27 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                       : 'No matching slides.'}
                   </div>
                 ) : (
-                  filteredSlides.map(({ slide, idx }) => {
-                    const isActive = idx === presenterState.currentSlideIndex;
-                    const isFav = doc.favorites.includes(slide.id);
-                    const anns = annotationsBySlide[slide.id] ?? [];
-                    return (
-                      <div
-                        key={slide.id}
-                        ref={isActive ? (activeThumbRef as any) : undefined}
-                        role="button"
-                        tabIndex={0}
-                        className={`sf-thumb-card ${isActive ? 'active' : ''}`}
-                        onClick={() => onJumpToSlide(idx)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onJumpToSlide(idx);
-                          }
-                        }}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 5,
-                          textAlign: 'left',
-                          width: '100%',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, gap: 4 }}>
-                          <span
-                            className="sf-tabular"
-                            style={{
-                              fontWeight: 600,
-                              color: isActive ? 'var(--accent-primary-text)' : 'var(--text-secondary)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                              flex: 1,
-                            }}
-                          >
-                            {idx + 1}. {slide.title}
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            {anns.length > 0 && (
-                              <span
-                                title={`${anns.length} annotation(s)`}
-                                style={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: '50%',
-                                  background: 'var(--accent-amber)',
-                                }}
-                              />
-                            )}
-                            {onUpdateSplitCompare && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-icon-btn"
-                                style={{ minWidth: 18, minHeight: 18, padding: 1 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onUpdateSplitCompare({ active: true, compareSlideIndex: idx });
-                                }}
-                                title="Open in 1x2 Split Comparison"
-                              >
-                                <Columns2 size={10} aria-hidden="true" />
-                              </button>
-                            )}
-                            {onToggleFavorite && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-icon-btn"
-                                style={{ minWidth: 18, minHeight: 18, padding: 1 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleFavorite(slide.id);
-                                }}
-                                title={`Toggle Favorite Slide (${formatShortcut(keymap?.toggleFavoriteSlide) || formatShortcut({ code: 'KeyS', shift: true })})`}
-                              >
-                                <Star
-                                  size={11}
-                                  fill={isFav ? 'var(--accent-amber)' : 'none'}
-                                  color={isFav ? 'var(--accent-amber)' : 'var(--text-muted)'}
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="sf-thumb-frame">
-                          <SlideThumbnail
-                            doc={doc}
-                            slide={slide}
-                            renderer={renderer}
-                            width={Math.max(110, leftPanelWidth - 32)}
-                            annotations={anns}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })
+                  <SlideBrowser
+                    doc={doc}
+                    renderer={renderer}
+                    activeSlideIndex={presenterState.currentSlideIndex}
+                    previewSlideIndex={previewSlideIdx}
+                    annotationsBySlide={annotationsBySlide}
+                    direction="vertical"
+                    allowOrganize={false}
+                    indices={filteredSlides.map((f) => f.idx)}
+                    onSelectLiveSlide={(idx) => {
+                      setPreviewSlideIdx(null);
+                      onJumpToSlide(idx);
+                    }}
+                    onPreviewSlide={(idx) => setPreviewSlideIdx(idx)}
+                    onSendPreviewLive={(idx) => {
+                      setPreviewSlideIdx(null);
+                      onJumpToSlide(idx);
+                    }}
+                    onOpenFullScreenBrowser={onOpenSlideBrowser}
+                    onToggleFavorite={onToggleFavorite}
+                  />
                 )}
               </div>
             </aside>

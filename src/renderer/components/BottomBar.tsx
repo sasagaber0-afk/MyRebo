@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -32,6 +33,7 @@ interface BottomBarProps {
   onFitHeight: () => void;
   onActualSize: () => void;
   onResetZoom: () => void;
+  onOpenSlideBrowser?: () => void;
 }
 
 export const BottomBar: React.FC<BottomBarProps> = ({
@@ -49,6 +51,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onFitHeight,
   onActualSize,
   onResetZoom,
+  onOpenSlideBrowser,
 }) => {
   const pct = zoomToPercent(viewport.zoom);
   const [manualInput, setManualInput] = useState<string | null>(null);
@@ -115,6 +118,18 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         >
           <ChevronRight size={13} aria-hidden="true" />
         </button>
+        {onOpenSlideBrowser && (
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            onClick={onOpenSlideBrowser}
+            title="Full-Screen Slide Browser (Shift+G)"
+            aria-label="Open Full-Screen Slide Browser"
+            style={{ minHeight: 22, minWidth: 22 }}
+          >
+            <LayoutGrid size={12.5} aria-hidden="true" />
+          </button>
+        )}
         <div
           title={`Reading progress: ${progressPct}%`}
           style={{

@@ -77,6 +77,7 @@ import {
 } from '@engine/zoom/zoomEngine';
 import { FloatingAnnotationDock } from './components/AnnotationToolbar';
 import { BottomBar } from './components/BottomBar';
+import { FullScreenSlideBrowser } from './components/FullScreenSlideBrowser';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
 import {
   DisplayManagerDialog,
@@ -246,6 +247,7 @@ export const App: React.FC = () => {
   const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
   const [searchMatches, setSearchMatches] = useState<SearchMatchHit[]>([]);
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(-1);
+  const [slideBrowserOpen, setSlideBrowserOpen] = useState(false);
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
   const [sampleFiles, setSampleFiles] = useState<Array<{ name: string; path: string }>>([]);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -1548,9 +1550,26 @@ export const App: React.FC = () => {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (e.key === 'Escape' && !mod && slideBrowserOpen) {
+        e.preventDefault();
+        setSlideBrowserOpen(false);
+        return;
+      }
       if (e.key === 'Escape' && !mod && searchBarOpen) {
         e.preventDefault();
         setSearchBarOpen(false);
+        return;
+      }
+      if (
+        hit(e, 'openSlideBrowser') &&
+        !shortcutsOpen &&
+        !exportOpen &&
+        !displaysOpen &&
+        !settingsOpen &&
+        !warningsOpen
+      ) {
+        e.preventDefault();
+        setSlideBrowserOpen((v) => !v);
         return;
       }
 
@@ -2157,6 +2176,7 @@ export const App: React.FC = () => {
     settingsOpen,
     warningsOpen,
     searchBarOpen,
+    slideBrowserOpen,
     activeDoc,
     activeSlide,
     activeSession,
@@ -2612,6 +2632,7 @@ export const App: React.FC = () => {
         showShortcutHints={settings.showShortcutHints}
         onToggleShortcutHints={toggleShortcutHints}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
         onOpenSearch={() => {
           setSearchBarOpen(true);
           setSearchFocusTrigger((v) => v + 1);
@@ -2652,6 +2673,7 @@ export const App: React.FC = () => {
             showShortcutHints={settings.showShortcutHints}
             onToggleShortcutHints={toggleShortcutHints}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
             searchHighlight={searchHighlightForActiveSlide}
             leftPanelOpen={presenterLeftOpen}
             onSetLeftPanelOpen={setPresenterLeftOpen}
@@ -2829,6 +2851,7 @@ export const App: React.FC = () => {
               favoritesOnlyNav={favoritesOnlyNav}
               onToggleFavoritesOnlyNav={() => setFavoritesOnlyNav((v) => !v)}
               onCompareSlide={(idx) => updateSplitCompare({ active: true, compareSlideIndex: idx })}
+              onOpenFullScreenBrowser={() => setSlideBrowserOpen(true)}
               width={leftPanelWidth}
               onCollapse={() => setLeftPanelOpen(false)}
             />
@@ -3346,6 +3369,7 @@ export const App: React.FC = () => {
           onResetZoom={() =>
             applyViewportAndMirror((vp) => fitSlide(vp.viewportWidth, vp.viewportHeight, activeDoc.slideWidth, activeDoc.slideHeight, 32))
           }
+          onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
         />
       )}
 
@@ -3375,6 +3399,26 @@ export const App: React.FC = () => {
         onMatchesChanged={(matches, activeIdx) => {
           setSearchMatches(matches);
           setActiveSearchMatchIdx(activeIdx);
+        }}
+      />
+
+      <FullScreenSlideBrowser
+        isOpen={slideBrowserOpen}
+        doc={activeDoc}
+        renderer={renderer}
+        activeSlideIndex={activeSession.activeSlideIndex}
+        annotationsBySlide={annotationStore.getAll()}
+        onClose={() => setSlideBrowserOpen(false)}
+        onSelectLiveSlide={(idx) => handleSelectSlide(idx, 'single')}
+        onToggleFavorite={toggleFavoriteSlide}
+        onDuplicateSlides={(slideIds) => {
+          commitDocMutation('Duplicate Slides', (doc) => duplicateSlidesByIds(doc, slideIds).doc);
+        }}
+        onReorderSlides={(movingIds, targetIndex) => {
+          commitDocMutation('Reorder Slides', (doc) => reorderSlidesByIds(doc, movingIds, targetIndex));
+        }}
+        onToggleHideSlides={(slideIds, hidden) => {
+          commitDocMutation(hidden ? 'Hide Slides' : 'Show Slides', (doc) => setSlideHidden(doc, slideIds, hidden));
         }}
       />
 

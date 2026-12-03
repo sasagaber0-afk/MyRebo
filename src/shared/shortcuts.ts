@@ -67,6 +67,7 @@ export type ShortcutActionId =
   | 'toggleLeftPanel'
   | 'toggleRightPanel'
   | 'toggleAllPanels'
+  | 'openSlideBrowser'
   | 'toggleToolbar'
   | 'toggleShortcutHints'
   | 'toggleFavoriteSlide'
@@ -482,6 +483,13 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Full Canvas (Collapse / Expand panels)',
     group: 'Panels & Presenter',
     defaultBinding: { code: 'KeyF' },
+    scope: 'global',
+  },
+  {
+    id: 'openSlideBrowser',
+    label: 'Open Full-Screen Slide Browser',
+    group: 'Panels & Presenter',
+    defaultBinding: { code: 'KeyG', shift: true },
     scope: 'global',
   },
   {

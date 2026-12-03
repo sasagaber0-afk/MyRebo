@@ -9,6 +9,7 @@ import {
   Hand,
   Image,
   Keyboard,
+  LayoutGrid,
   Monitor,
   MousePointer,
   PanelLeft,
@@ -97,6 +98,7 @@ interface TopBarProps {
   onToggleShortcutHints?: () => void;
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
+  onOpenSlideBrowser?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -160,6 +162,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleShortcutHints,
   onOpenShortcuts,
   onOpenSearch,
+  onOpenSlideBrowser,
 }) => {
   const isMac = isMacPlatform();
 
@@ -307,6 +310,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     ...(onTogglePanelsHidden
       ? [{ id: 'fullc', label: panelsHidden ? 'Show Side Panels' : 'Full Canvas (Hide Panels)', shortcut: 'F', onSelect: onTogglePanelsHidden }]
       : []),
+    ...(onOpenSlideBrowser
+      ? [{ id: 'slide-browser', label: 'Full-Screen Slide Browser', shortcut: 'Shift+G', onSelect: onOpenSlideBrowser }]
+      : []),
     ...(onOpenShortcuts
       ? [{ id: 'keys', label: 'Keyboard Shortcuts & Gestures', shortcut: '?', onSelect: onOpenShortcuts }]
       : []),
@@ -435,6 +441,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Show / Hide Shortcut Badges on Buttons (Shift+H)"
             >
               <span>Keys</span>
+            </button>
+          )}
+          {onOpenSlideBrowser && (
+            <button
+              type="button"
+              className="sf-btn sf-icon-btn"
+              onClick={onOpenSlideBrowser}
+              title="Full-Screen Slide Browser (Shift+G)"
+              aria-label="Open Full-Screen Slide Browser"
+            >
+              <LayoutGrid size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
           {onOpenSearch && (

@@ -15,6 +15,7 @@ import {
   FolderPlus,
   Grid,
   List,
+  Maximize2,
   PanelLeftClose,
   Plus,
   Search,
@@ -31,6 +32,7 @@ import { formatMenuShortcut } from '@shared/platform';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { searchPresentation } from '@engine/document/searchEngine';
 import { SlideThumbnail } from './SlideThumbnail';
+import { SlideBrowser } from './SlideBrowser';
 
 interface LeftSidebarProps {
   doc: SlideFlowDocument;
@@ -58,6 +60,7 @@ interface LeftSidebarProps {
   favoritesOnlyNav?: boolean;
   onToggleFavoritesOnlyNav?: () => void;
   onCompareSlide?: (idx: number) => void;
+  onOpenFullScreenBrowser?: () => void;
   width: number;
   onCollapse?: () => void;
 }
@@ -90,6 +93,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
   favoritesOnlyNav = false,
   onToggleFavoritesOnlyNav,
   onCompareSlide,
+  onOpenFullScreenBrowser,
   width,
   onCollapse,
 }) => {
@@ -241,6 +245,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
             <Bookmark size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
+        {onOpenFullScreenBrowser && (
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            style={{ minWidth: 22, minHeight: 22, padding: 2, marginLeft: 2 }}
+            onClick={onOpenFullScreenBrowser}
+            title="Full-Screen Slide Browser (Shift+G)"
+            aria-label="Open Full-Screen Slide Browser"
+          >
+            <Maximize2 size={12.5} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
         {onCollapse && (
           <button
             type="button"
@@ -356,31 +372,40 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
       )}
 
       {/* Main Content */}
+      {tab === 'sorter' ? (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <SlideBrowser
+            doc={doc}
+            renderer={renderer}
+            activeSlideIndex={activeSlideIndex}
+            selectedSlideIds={selectedSlideIds}
+            annotationsBySlide={annotationsBySlide}
+            viewMode="grid"
+            allowOrganize={isEdit}
+            onSelectLiveSlide={onSelectSlide}
+            onOpenFullScreenBrowser={onOpenFullScreenBrowser}
+            onReorderSlides={onReorderSlides}
+            onDuplicateSlides={onDuplicateSlides}
+            onToggleHideSlides={onToggleHideSlides}
+            onToggleFavorite={onToggleFavorite}
+          />
+        </div>
+      ) : (
       <div className="sf-scroll" style={{ flex: 1, padding: 8 }}>
-        {(tab === 'slides' || tab === 'sorter') && (
-          <div
-            style={
-              tab === 'sorter'
-                ? {
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                    gap: 8,
-                  }
-                : { display: 'flex', flexDirection: 'column', gap: 8 }
-            }
-          >
+        {tab === 'slides' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {doc.slides.map((slide, idx) => {
               const isSelected = selectedSlideIds.includes(slide.id);
               const isActive = idx === activeSlideIndex;
               const isBookmarked = doc.bookmarks.includes(slide.id);
               const isFavorite = doc.favorites.includes(slide.id);
-              const thumbW = tab === 'sorter' ? Math.max(82, Math.floor((width - 44) / 2)) : Math.max(120, width - 54);
+              const thumbW = Math.max(120, width - 54);
 
               const showSecHeader =
-                tab === 'slides' && slide.sectionId && slide.sectionId !== lastSectionSeen;
+                Boolean(slide.sectionId) && slide.sectionId !== lastSectionSeen;
               if (slide.sectionId) lastSectionSeen = slide.sectionId;
               const isCollapsed =
-                tab === 'slides' && slide.sectionId && collapsedSections[slide.sectionId] && !isActive;
+                Boolean(slide.sectionId) && collapsedSections[slide.sectionId!] && !isActive;
 
               return (
                 <React.Fragment key={slide.id}>
@@ -552,7 +577,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
             })}
           </div>
         )}
-
         {tab === 'favorites' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, padding: '2px 2px 4px' }}>
@@ -851,6 +875,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
           </div>
         )}
       </div>
+      )}
 
       {contextMenu && (
         <div

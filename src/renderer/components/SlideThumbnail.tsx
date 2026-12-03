@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AnnotationItem, SlideFlowDocument, SlideModel } from '@shared/documentModel';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
-import { fitSlide } from '@engine/zoom/zoomEngine';
-import { getPdfBundle } from '@engine/parser/pdfParser';
+import {
+  sharedThumbnailService,
+  type SlideThumbnailService,
+} from '@engine/renderer/thumbnailCache';
 
 interface SlideThumbnailProps {
   doc: SlideFlowDocument;
@@ -10,6 +12,7 @@ interface SlideThumbnailProps {
   renderer: SlideRenderer;
   width?: number;
   annotations?: AnnotationItem[];
+  thumbnailService?: SlideThumbnailService;
 }
 
 export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
@@ -18,6 +21,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
   renderer,
   width = 168,
   annotations,
+  thumbnailService = sharedThumbnailService,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [visible, setVisible] = useState(false);
@@ -26,7 +30,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
 
   useEffect(() => {
     if (width === settledWidth) return;
-    const t = window.setTimeout(() => setSettledWidth(width), 90);
+    const t = window.setTimeout(() => setSettledWidth(width), 80);
     return () => window.clearTimeout(t);
   }, [width, settledWidth]);
 
@@ -50,7 +54,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
           setVisible(true);
         }
       },
-      { rootMargin: '220px' }
+      { rootMargin: '260px' }
     );
     obs.observe(el);
     return () => obs.disconnect();
@@ -59,9 +63,10 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
   useEffect(() => {
     if (!visible || !hasImages) return;
     return renderer.imageCache.subscribeReady(() => {
+      thumbnailService.invalidateSlide(slide.id);
       setAssetTick((t) => t + 1);
     });
-  }, [visible, hasImages, renderer]);
+  }, [visible, hasImages, renderer, slide.id, thumbnailService]);
 
   useEffect(() => {
     if (!visible) return;
@@ -72,45 +77,49 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
     const rafId = window.requestAnimationFrame(() => {
       if (cancelled) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.round(settledWidth * dpr);
-      const targetH = Math.round(settledHeight * dpr);
+      const targetW = Math.max(1, Math.round(settledWidth * dpr));
+      const targetH = Math.max(1, Math.round(settledHeight * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
 
-      const render = async () => {
-        const pdfBundle = doc.sourceFormat === 'pdf' ? getPdfBundle(doc.id) : undefined;
-        if (pdfBundle && slide.pdfPageIndex) {
+      void thumbnailService
+        .getOrRender({
+          doc,
+          slide,
+          renderer,
+          logicalWidth: settledWidth,
+          dpr,
+          annotations,
+        })
+        .then((bitmap) => {
+          if (cancelled || !bitmap || !canvasRef.current) return;
+          const ctx = canvasRef.current.getContext('2d');
+          if (!ctx) return;
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.clearRect(0, 0, targetW, targetH);
-          const vp = fitSlide(settledWidth, settledHeight, doc.slideWidth, doc.slideHeight, 0);
-          await pdfBundle.renderPageViewport(slide.pdfPageIndex - 1, ctx, vp.zoom, vp.panX, vp.panY, dpr);
-          if (cancelled) return;
-          renderer.renderSlideToCanvas(
-            ctx,
-            doc,
-            slide,
-            vp,
-            dpr,
-            { skipBaseBackdrop: true, preserveCanvas: true },
-            annotations
-          );
-        } else {
-          const vp = fitSlide(settledWidth, settledHeight, doc.slideWidth, doc.slideHeight, 0);
-          renderer.renderSlideToCanvas(ctx, doc, slide, vp, dpr, undefined, annotations);
-        }
-      };
-      void render();
+          if (bitmap.width > 0 && bitmap.height > 0) {
+            ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+          }
+        });
     });
 
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [visible, doc.id, doc.sourceFormat, doc.slideWidth, doc.slideHeight, doc.assets, slide, renderer, settledWidth, settledHeight, annotations, assetTick]);
+  }, [
+    visible,
+    doc,
+    slide,
+    renderer,
+    settledWidth,
+    settledHeight,
+    annotations,
+    assetTick,
+    thumbnailService,
+  ]);
 
   return (
     <canvas
