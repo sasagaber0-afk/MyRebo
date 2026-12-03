@@ -38,7 +38,8 @@ import type {
   SplitCompareState,
   WhiteboardState,
 } from '@shared/ipc';
-import type { SmartBoardSettings } from '@shared/settings';
+import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
+import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import { formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, type ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
@@ -65,6 +66,10 @@ interface PresenterDashboardProps {
   onAnnotationsChanged: () => void;
   smartBoardSettings: SmartBoardSettings;
   onChangeSmartBoardSettings?: (patch: Partial<SmartBoardSettings>) => void;
+  gestureSettings?: GestureSettings;
+  onGestureAction?: (actionId: GestureActionId, direction: 'up' | 'down' | 'left' | 'right') => void;
+  toolboxPlacement?: ToolboxPlacementState;
+  onChangeToolboxPlacement?: (next: ToolboxPlacementState) => void;
   radiologyFilter?: RadiologyFilter;
   onRadiologyFilterChange?: (next: RadiologyFilter) => void;
   toolbarVisible?: boolean;
@@ -162,6 +167,10 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onAnnotationsChanged,
   smartBoardSettings,
   onChangeSmartBoardSettings,
+  gestureSettings,
+  onGestureAction,
+  toolboxPlacement,
+  onChangeToolboxPlacement,
   radiologyFilter,
   onRadiologyFilterChange,
   toolbarVisible = true,
@@ -1011,6 +1020,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onPrevSlide={onPrevSlide}
                 onJumpToSlide={onJumpToSlide}
                 smartBoardSettings={smartBoardSettings}
+                gestureSettings={gestureSettings}
+                onGestureAction={onGestureAction}
                 searchHighlight={searchHighlight}
                 audienceFrame={{
                   visible: showAudienceFrame,
@@ -1063,6 +1074,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               visible={toolbarVisible}
               onToggleVisible={() => onToggleToolbarVisible?.()}
               defaultBottomPx={12}
+              placement={toolboxPlacement}
+              onChangePlacement={onChangeToolboxPlacement}
               settings={annotationSettings}
               onChange={onChangeAnnotationSettings}
               canUndo={annotationStore.canUndo()}

@@ -38,6 +38,7 @@ export interface SlideFlowBridge {
   consumePendingFile: () => Promise<FileOpenResult | null>;
   loadSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<void>;
+  onSettingsChanged: (cb: (settings: AppSettings) => void) => () => void;
   writeRecovery: (entry: RecoveryEntry) => Promise<void>;
   clearRecovery: (docId: string) => Promise<void>;
   listRecoveries: () => Promise<RecoveryEntry[]>;
@@ -104,6 +105,11 @@ const api: SlideFlowBridge = {
   consumePendingFile: () => ipcRenderer.invoke('app:consume-pending-file'),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
+  onSettingsChanged: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, settings: AppSettings) => cb(settings);
+    ipcRenderer.on('settings:changed', handler);
+    return () => ipcRenderer.removeListener('settings:changed', handler);
+  },
   writeRecovery: (entry) => ipcRenderer.invoke('recovery:write', entry),
   clearRecovery: (docId) => ipcRenderer.invoke('recovery:clear', docId),
   listRecoveries: () => ipcRenderer.invoke('recovery:list'),

@@ -9,7 +9,14 @@ import type {
   SlideModel,
   TextElement,
 } from '@shared/documentModel';
-import type { SmartBoardSettings, EditorGridSettings } from '@shared/settings';
+import type {
+  GestureActionId,
+  GestureSettings,
+  SmartBoardSettings,
+  EditorGridSettings,
+} from '@shared/settings';
+import { DEFAULT_APP_SETTINGS } from '@shared/settings';
+import { TouchGestureRecognizer } from '@engine/input/gestureEngine';
 import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
@@ -91,6 +98,8 @@ interface SlideCanvasProps {
   onCompleteFreeform?: (points: Array<{ x: number; y: number }>, bounds: { x: number; y: number; width: number; height: number }) => void;
   gridSettings?: EditorGridSettings;
   smartBoardSettings?: SmartBoardSettings;
+  gestureSettings?: GestureSettings;
+  onGestureAction?: (actionId: GestureActionId, direction: 'up' | 'down' | 'left' | 'right') => void;
   hideAnnotations?: boolean;
   whiteboard?: WhiteboardState | null;
   cineScrollMode?: boolean;
@@ -184,6 +193,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onCompleteFreeform,
   gridSettings,
   smartBoardSettings,
+  gestureSettings,
+  onGestureAction,
   hideAnnotations = false,
   whiteboard = null,
   cineScrollMode = false,
@@ -231,6 +242,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const threeFingerPanRef = useRef<{ midX: number; midY: number } | null>(null);
+  const gestureRecognizerRef = useRef<TouchGestureRecognizer>(new TouchGestureRecognizer());
 
   // Imperative viewport state for zero-lag 60-120fps pan/zoom without per-frame React re-renders
   const liveViewportRef = useRef<ViewportState>(viewport);
@@ -1035,33 +1047,40 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
 
-      // Track multi-touch pinch & 3-finger pan gestures (integrated across Reading, Presenter & Edit)
+      const effGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
+      if (e.pointerType === 'pen') {
+        gestureRecognizerRef.current.notifyStylusEvent(true, e.timeStamp || Date.now());
+      }
+
+      // Track multi-touch pinch, 3-finger pan & customizable 2-finger swipes + palm rejection
       if (e.pointerType === 'touch') {
-        if (smartBoardSettings?.touchLock && annotationSettings?.tool === 'none') {
+        if (smartBoardSettings?.touchLock && (annotationSettings?.tool === 'none' || annotationSettings?.tool === 'pan')) {
+          return;
+        }
+        const gestRes = gestureRecognizerRef.current.onPointerDown(
+          {
+            pointerId: e.pointerId,
+            x: screen.x,
+            y: screen.y,
+            pointerType: 'touch',
+            width: e.width,
+            height: e.height,
+            pressure: e.pressure,
+            timestampMs: e.timeStamp || Date.now(),
+          },
+          effGestureSettings
+        );
+        if (gestRes?.kind === 'rejected-palm') {
+          return;
+        }
+        if (gestureRecognizerRef.current.isStylusLocked(effGestureSettings, e.timeStamp || Date.now())) {
           return;
         }
         activeTouchesRef.current.set(e.pointerId, screen);
-        if (activeTouchesRef.current.size === 3) {
-          const pts = [...activeTouchesRef.current.values()];
-          const midX = (pts[0].x + pts[1].x + pts[2].x) / 3;
-          const midY = (pts[0].y + pts[1].y + pts[2].y) / 3;
-          threeFingerPanRef.current = { midX, midY };
-          pinchStartRef.current = null;
+        if (gestureRecognizerRef.current.getActiveTouchCount() >= 2) {
           dragRef.current = { kind: 'none' };
           setLiveAnnotation(null);
-          setIsPanningUi(true);
-          return;
-        }
-        if (activeTouchesRef.current.size === 2 && (smartBoardSettings?.twoFingerPinchZoom ?? true)) {
-          const pts = [...activeTouchesRef.current.values()];
-          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-          const midX = (pts[0].x + pts[1].x) / 2;
-          const midY = (pts[0].y + pts[1].y) / 2;
-          pinchStartRef.current = { dist: Math.max(1, dist), midX, midY };
-          threeFingerPanRef.current = null;
-          dragRef.current = { kind: 'none' };
-          setLiveAnnotation(null);
-          setIsPanningUi(false);
+          setIsPanningUi(gestureRecognizerRef.current.getActiveTouchCount() >= 3);
           return;
         }
       }
@@ -1094,14 +1113,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Smart Board Stylus (pen) automatic eraser-tail & pen-auto-ink support even while touch pans
+      // Smart Board Stylus (pen) automatic eraser-tail, pen-auto-ink & stylusOnlyInk touch pan isolation
       const rawTool = annotationSettings?.tool ?? 'none';
       const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
+      const stylusOnlyFingerOverride =
+        e.pointerType === 'touch' &&
+        (smartBoardSettings?.stylusOnlyInk ?? false) &&
+        (rawTool === 'pen' || rawTool === 'highlighter');
       const effectiveTool =
         mode !== 'edit'
           ? isStylusEraser
             ? 'eraser'
-            : e.pointerType === 'pen' && rawTool === 'none' && (smartBoardSettings?.penAutoInk ?? true)
+            : stylusOnlyFingerOverride
+            ? 'pan'
+            : e.pointerType === 'pen' && (rawTool === 'none' || rawTool === 'pan') && (smartBoardSettings?.penAutoInk ?? true)
             ? 'pen'
             : rawTool
           : 'none';
@@ -1233,8 +1258,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Integrated single-finger touch gestures when no drawing/selection tool is active
-      if (mode !== 'edit' && e.pointerType === 'touch' && (rawTool === 'none' || rawTool === 'pan')) {
+      // Integrated single-finger touch gestures when no drawing/selection tool is active (or stylus-only ink pan override)
+      if (mode !== 'edit' && e.pointerType === 'touch' && (effectiveTool === 'none' || effectiveTool === 'pan')) {
         e.currentTarget.setPointerCapture(e.pointerId);
         const fitZoom = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
         if (curVp.zoom > fitZoom * 1.05) {
@@ -1378,31 +1403,48 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
 
-      // Three-finger touch pan & two-finger pinch zoom
-      if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+      // Multi-touch gesture recognizer (pinch-to-zoom, 3-finger pan, configurable 2-finger swipes)
+      const effGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
+      if (e.pointerType === 'touch' && gestureRecognizerRef.current.getActiveTouchCount() > 0) {
         activeTouchesRef.current.set(e.pointerId, screen);
-        if (activeTouchesRef.current.size === 3 && threeFingerPanRef.current) {
-          const pts = [...activeTouchesRef.current.values()];
-          const midX = (pts[0].x + pts[1].x + pts[2].x) / 3;
-          const midY = (pts[0].y + pts[1].y + pts[2].y) / 3;
-          const dx = midX - threeFingerPanRef.current.midX;
-          const dy = midY - threeFingerPanRef.current.midY;
-          threeFingerPanRef.current = { midX, midY };
-          pushInteractiveViewport(clampPanToSlide(panBy(curVp, dx, dy), doc.slideWidth, doc.slideHeight));
+        const gestRes = gestureRecognizerRef.current.onPointerMove(
+          {
+            pointerId: e.pointerId,
+            x: screen.x,
+            y: screen.y,
+            pointerType: 'touch',
+            width: e.width,
+            height: e.height,
+            pressure: e.pressure,
+            timestampMs: e.timeStamp || Date.now(),
+          },
+          effGestureSettings,
+          smartBoardSettings?.touchSensitivity ?? 1.0
+        );
+        if (gestRes?.kind === 'three-finger-pan') {
+          pushInteractiveViewport(clampPanToSlide(panBy(curVp, gestRes.dx, gestRes.dy), doc.slideWidth, doc.slideHeight));
           return;
         }
-        if (activeTouchesRef.current.size === 2 && pinchStartRef.current) {
-          const pts = [...activeTouchesRef.current.values()];
-          const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          const midX = (pts[0].x + pts[1].x) / 2;
-          const midY = (pts[0].y + pts[1].y) / 2;
-          const ratio = dist / pinchStartRef.current.dist;
-          const panDx = midX - pinchStartRef.current.midX;
-          const panDy = midY - pinchStartRef.current.midY;
-          const panned = panBy(curVp, panDx, panDy);
-          const next = clampPanToSlide(zoomByFactor(panned, ratio, midX, midY), doc.slideWidth, doc.slideHeight);
+        if (gestRes?.kind === 'pinch') {
+          const panned = panBy(curVp, gestRes.panDx, gestRes.panDy);
+          const next = clampPanToSlide(zoomByFactor(panned, gestRes.scaleRatio, gestRes.centerX, gestRes.centerY), doc.slideWidth, doc.slideHeight);
           pushInteractiveViewport(next);
-          pinchStartRef.current = { dist, midX, midY };
+          return;
+        }
+        if (gestRes?.kind === 'swipe-action') {
+          if (onGestureAction) {
+            onGestureAction(gestRes.actionId, gestRes.direction);
+          } else if (gestRes.actionId === 'prevSlide') {
+            onPrevSlideRef.current?.();
+          } else if (gestRes.actionId === 'nextSlide') {
+            onNextSlideRef.current?.();
+          } else if (gestRes.actionId === 'zoomReset') {
+            const fitVp = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
+            pushInteractiveViewport(fitVp);
+          }
+          return;
+        }
+        if (gestureRecognizerRef.current.getActiveTouchCount() >= 2) {
           return;
         }
       }
@@ -1641,6 +1683,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      gestureRecognizerRef.current.onPointerUpOrCancel({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        timestampMs: e.timeStamp || Date.now(),
+      });
       activeTouchesRef.current.delete(e.pointerId);
       if (activeTouchesRef.current.size < 3) threeFingerPanRef.current = null;
       if (activeTouchesRef.current.size < 2) pinchStartRef.current = null;
@@ -1874,6 +1921,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerCancel={handlePointerUp}
       onPointerLeave={() => {
         setEraserHoverPt(null);
+        gestureRecognizerRef.current.resetAll();
         if (annotationSettings?.tool === 'laser' || annotationSettings?.tool === 'spotlight' || annotationSettings?.tool === 'magnifier') {
           onPointerActivity?.(annotationSettings.tool, null);
         }
@@ -1885,6 +1933,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         overflow: 'hidden',
         background: mode === 'audience' ? '#000000' : 'var(--bg-canvas)',
         cursor: cursorStyle,
+        touchAction: 'none',
       }}
     >
       <div

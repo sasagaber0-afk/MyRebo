@@ -11,7 +11,7 @@ import type {
   RecoveryEntry,
   SaveFileOptions,
 } from '../shared/ipc';
-import type { AppSettings } from '../shared/settings';
+import { migrateAndValidateSettings, type AppSettings } from '../shared/settings';
 import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow } from './displayManager';
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
@@ -543,8 +543,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('settings:load', () => storageManager.loadSettings());
   ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
-    await storageManager.saveSettings(settings);
-    displayManager.updatePreferences(settings.displays);
+    const merged = migrateAndValidateSettings(settings);
+    await storageManager.saveSettings(merged);
+    displayManager.updatePreferences(merged.displays);
+    if (studioWindow && !studioWindow.isDestroyed()) {
+      studioWindow.webContents.send('settings:changed', merged);
+    }
+    for (const managed of audienceWindows.values()) {
+      if (!managed.win.isDestroyed()) {
+        managed.win.webContents.send('settings:changed', merged);
+      }
+    }
   });
 
   ipcMain.handle('recovery:write', (_e, entry: RecoveryEntry) => storageManager.writeRecoverySnapshot(entry));

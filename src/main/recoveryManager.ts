@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RecoveryEntry } from '../shared/ipc';
-import { DEFAULT_APP_SETTINGS, type AppSettings } from '../shared/settings';
+import {
+  DEFAULT_APP_SETTINGS,
+  migrateAndValidateSettings,
+  type AppSettings,
+} from '../shared/settings';
 import {
   safeWriteFileAtomic,
   sweepAbandonedTempFiles as sweepTempFilesInDir,
@@ -23,18 +27,8 @@ export class StorageAndRecoveryManager {
         return structuredClone(DEFAULT_APP_SETTINGS);
       }
       const raw = fs.readFileSync(this.settingsFile, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      return {
-        ...DEFAULT_APP_SETTINGS,
-        ...parsed,
-        showShortcutHints: parsed.showShortcutHints ?? DEFAULT_APP_SETTINGS.showShortcutHints,
-        showAudienceFrame: parsed.showAudienceFrame ?? DEFAULT_APP_SETTINGS.showAudienceFrame,
-        customShortcuts: { ...(parsed.customShortcuts ?? {}) },
-        smartBoard: { ...DEFAULT_APP_SETTINGS.smartBoard, ...(parsed.smartBoard ?? {}) },
-        grid: { ...DEFAULT_APP_SETTINGS.grid, ...(parsed.grid ?? {}) },
-        displays: { ...DEFAULT_APP_SETTINGS.displays, ...(parsed.displays ?? {}) },
-        recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles.slice(0, 20) : [],
-      };
+      const parsed = JSON.parse(raw);
+      return migrateAndValidateSettings(parsed);
     } catch {
       return structuredClone(DEFAULT_APP_SETTINGS);
     }

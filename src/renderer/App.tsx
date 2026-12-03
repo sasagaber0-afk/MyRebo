@@ -22,7 +22,7 @@ import {
   type SplitCompareState,
   type WhiteboardState,
 } from '@shared/ipc';
-import { DEFAULT_APP_SETTINGS, type AppSettings } from '@shared/settings';
+import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { AnnotationStore, DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
@@ -36,6 +36,7 @@ import {
 } from '@engine/document/documentFactory';
 import { HistoryManager } from '@engine/editor/historyManager';
 import type { SearchMatchHit } from '@engine/document/searchIndex';
+import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import {
   alignElements,
   distributeElements,
@@ -373,11 +374,19 @@ export const App: React.FC = () => {
     void api.loadSettings().then((loaded) => {
       setSettings(loaded);
       setDisplayPrefs(loaded.displays);
+      setAnnotationSettings((prev) => ({
+        ...prev,
+        eraserMode: loaded.toolbox.defaultEraserMode,
+        eraserSizePt: loaded.toolbox.defaultEraserSizePt,
+      }));
       setPresenterState((prev) => ({
         ...prev,
         mirrorMode: loaded.displays.mirrorMode,
         interactiveDisplayIds: loaded.displays.interactiveDisplayIds ?? [],
       }));
+    });
+    const unsubSettingsChanged = api.onSettingsChanged?.((updated) => {
+      setSettings(updated);
     });
     void api.getDisplays().then(setDisplays);
     void api.getDisplayPreferences().then((prefs) => {
@@ -417,6 +426,7 @@ export const App: React.FC = () => {
       unsubDisp();
       unsubAudClosed();
       unsubOpenReq();
+      unsubSettingsChanged?.();
     };
   }, []);
 
@@ -1159,6 +1169,67 @@ export const App: React.FC = () => {
       return next;
     });
   }, [showToast]);
+
+  const toolboxPlacement = useMemo<ToolboxPlacementState>(
+    () => ({
+      x: settings.toolbox.x,
+      y: settings.toolbox.y,
+      orientation: settings.toolbox.orientation,
+      compact: settings.toolbox.compact,
+      snappedEdge: settings.toolbox.snappedEdge,
+    }),
+    [settings.toolbox]
+  );
+
+  const handleChangeToolboxPlacement = useCallback(
+    (nextPlace: ToolboxPlacementState) => {
+      const next: AppSettings = {
+        ...settings,
+        toolbox: {
+          ...settings.toolbox,
+          x: nextPlace.x,
+          y: nextPlace.y,
+          orientation: nextPlace.orientation,
+          compact: nextPlace.compact,
+          snappedEdge: nextPlace.snappedEdge,
+        },
+      };
+      setSettings(next);
+      void window.slideflow?.saveSettings(next);
+    },
+    [settings]
+  );
+
+  const handleGestureAction = useCallback(
+    (actionId: GestureActionId) => {
+      switch (actionId) {
+        case 'prevSlide':
+          stepSlideRelative(-1);
+          break;
+        case 'nextSlide':
+          stepSlideRelative(1);
+          break;
+        case 'zoomReset':
+          applyViewportAndMirror((vp) => fitSlide(vp.viewportWidth, vp.viewportHeight, activeDoc.slideWidth, activeDoc.slideHeight, 32));
+          break;
+        case 'toggleToolbox':
+          setToolbarVisible((v) => !v);
+          break;
+        case 'toggleSlideBrowser':
+          setSlideBrowserOpen((v) => !v);
+          break;
+        case 'togglePanels':
+          toggleAllPanels();
+          break;
+        case 'toggleAnnotations':
+          toggleAnnotationsVisible();
+          break;
+        default:
+          break;
+      }
+    },
+    [stepSlideRelative, applyViewportAndMirror, activeDoc.slideWidth, activeDoc.slideHeight, toggleAllPanels, toggleAnnotationsVisible]
+  );
 
   const toggleWhiteboard = useCallback(() => {
     setWhiteboard((w) => {
@@ -2660,6 +2731,10 @@ export const App: React.FC = () => {
             onChangeAnnotationSettings={handleChangeAnnotationSettings}
             onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
             smartBoardSettings={settings.smartBoard}
+            gestureSettings={settings.gestures}
+            onGestureAction={handleGestureAction}
+            toolboxPlacement={toolboxPlacement}
+            onChangeToolboxPlacement={handleChangeToolboxPlacement}
             onChangeSmartBoardSettings={(patch) => {
               const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
               setSettings(next);
@@ -3064,6 +3139,8 @@ export const App: React.FC = () => {
                   }}
                   gridSettings={settings.grid}
                   smartBoardSettings={settings.smartBoard}
+                  gestureSettings={settings.gestures}
+                  onGestureAction={handleGestureAction}
                   hideAnnotations={!annotationsVisible}
                   whiteboard={whiteboard}
                   cineScrollMode={cineScrollMode}
@@ -3127,6 +3204,8 @@ export const App: React.FC = () => {
                         })
                       }
                       smartBoardSettings={settings.smartBoard}
+                      gestureSettings={settings.gestures}
+                      onGestureAction={handleGestureAction}
                     />
                   </div>
                 );
@@ -3139,6 +3218,8 @@ export const App: React.FC = () => {
                 visible={toolbarVisible}
                 onToggleVisible={() => setToolbarVisible((v) => !v)}
                 defaultBottomPx={14}
+                placement={toolboxPlacement}
+                onChangePlacement={handleChangeToolboxPlacement}
                 settings={annotationSettings}
                 onChange={handleChangeAnnotationSettings}
                 canUndo={annotationStore.canUndo()}
@@ -3476,6 +3557,7 @@ export const App: React.FC = () => {
         open={shortcutsOpen}
         customShortcuts={settings.customShortcuts}
         showShortcutHints={settings.showShortcutHints}
+        gestures={settings.gestures}
         onToggleShortcutHints={toggleShortcutHints}
         onUpdateCustomShortcuts={(nextCustom) => {
           const next = { ...settings, customShortcuts: nextCustom };

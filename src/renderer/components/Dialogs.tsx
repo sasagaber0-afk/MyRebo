@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Monitor, RotateCcw, Trash2, X } from 'lucide-react';
 import type { CompatibilityWarning, SlideFlowDocument } from '@shared/documentModel';
 import type { DisplayDescriptor, DisplayPreferences, RecoveryEntry } from '@shared/ipc';
-import type { AppSettings } from '@shared/settings';
+import type { AppSettings, GestureActionId, GestureSettings, ResettableSettingsSection } from '@shared/settings';
+import {
+  DEFAULT_APP_SETTINGS,
+  GESTURE_ACTION_LABELS,
+  resetSettingsSection,
+} from '@shared/settings';
 import { getAltKeyLabel, isMacPlatform } from '@shared/platform';
 import {
   areBindingsEqual,
@@ -323,6 +328,19 @@ interface SettingsDialogProps {
   onUpdateSettings: (next: AppSettings) => void;
 }
 
+type SettingsTabId = 'general' | 'gestures' | 'smartboard' | 'search' | 'toolbox' | 'grid';
+
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
+  { id: 'general', label: 'General & Display' },
+  { id: 'gestures', label: 'Gestures & Touch' },
+  { id: 'smartboard', label: 'Smart Board & Pen' },
+  { id: 'search', label: 'Search & Browser' },
+  { id: 'toolbox', label: 'Toolbox & Audience' },
+  { id: 'grid', label: 'Editor & Grid' },
+];
+
+const GESTURE_OPTIONS = Object.entries(GESTURE_ACTION_LABELS) as Array<[GestureActionId, string]>;
+
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
   settings,
@@ -330,6 +348,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onUpdateSettings,
 }) => {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('general');
+
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
@@ -337,8 +357,12 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     if (!open && dlg.open) dlg.close();
   }, [open]);
 
+  const resetSection = (section: ResettableSettingsSection) => {
+    onUpdateSettings(resetSettingsSection(settings, section));
+  };
+
   return (
-    <dialog ref={ref} className="sf-dialog" aria-labelledby="settings-title" onClose={onClose}>
+    <dialog ref={ref} className="sf-dialog" style={{ maxWidth: 680 }} aria-labelledby="settings-title" onClose={onClose}>
       <div className="sf-dialog-header">
         <h1 id="settings-title" className="sf-dialog-title">
           SlideFlow Studio Settings
@@ -348,187 +372,603 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         </button>
       </div>
 
-      <div className="sf-dialog-body sf-scroll" style={{ maxHeight: '70vh', padding: 0, gap: 0 }}>
-        <div className="sf-dialog-section">
-          <span className="sf-section-title">Smart Board &amp; Touch</span>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
-            <span className="sf-tabular">Touch Sensitivity ({settings.smartBoard.touchSensitivity.toFixed(1)}x)</span>
-            <input
-              type="range"
-              min={0.5}
-              max={2.0}
-              step={0.1}
-              value={settings.smartBoard.touchSensitivity}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, touchSensitivity: Number(e.target.value) },
-                })
-              }
-            />
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.smartBoard.tapToAdvance}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, tapToAdvance: e.target.checked },
-                })
-              }
-            />
-            <span>Tap to advance in Smart Board mode</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.smartBoard.swipeNavigation}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, swipeNavigation: e.target.checked },
-                })
-              }
-            />
-            <span>Single-finger swipe slide navigation</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.smartBoard.stylusPressureEnabled}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, stylusPressureEnabled: e.target.checked },
-                })
-              }
-            />
-            <span>Stylus pressure-sensitive ink thickness</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.smartBoard.penAutoInk ?? true}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, penAutoInk: e.target.checked },
-                })
-              }
-            />
-            <span>Auto-ink when touching screen with Smart Board Stylus / Pen</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.smartBoard.invertWheelZoom ?? false}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, invertWheelZoom: e.target.checked },
-                })
-              }
-            />
-            <span>Invert 2-finger Up/Down / mouse wheel zoom direction</span>
-          </label>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
-            <span className="sf-tabular">Wheel / 2-Finger Zoom Speed ({(settings.smartBoard.wheelZoomSpeed ?? 1.0).toFixed(1)}x)</span>
-            <input
-              type="range"
-              min={0.5}
-              max={2.0}
-              step={0.1}
-              value={settings.smartBoard.wheelZoomSpeed ?? 1.0}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, wheelZoomSpeed: Number(e.target.value) },
-                })
-              }
-            />
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.showShortcutHints}
-              onChange={(e) => onUpdateSettings({ ...settings, showShortcutHints: e.target.checked })}
-            />
-            <span>Show keyboard shortcut badges on toolbars &amp; presenter buttons</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.showAudienceFrame}
-              onChange={(e) => onUpdateSettings({ ...settings, showAudienceFrame: e.target.checked })}
-            />
-            <span>Show dashed Audience framing box inside Presenter view</span>
-          </label>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
-            <span>Smart Board Toolbar Scale</span>
-            <select
-              className="sf-select"
-              value={settings.smartBoard.toolbarScale}
-              onChange={(e) =>
-                onUpdateSettings({
-                  ...settings,
-                  smartBoard: { ...settings.smartBoard, toolbarScale: e.target.value as any },
-                })
-              }
-            >
-              <option value="standard">Standard</option>
-              <option value="large">Large (44px)</option>
-              <option value="xl">Extra Large (52px)</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="sf-dialog-section">
-          <span className="sf-section-title">Editor Snap, Grid &amp; Diagnostics</span>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.grid.snapToGrid}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, grid: { ...settings.grid, snapToGrid: e.target.checked } })
-              }
-            />
-            <span className="sf-tabular">Snap to grid ({settings.grid.gridSizePt} pt)</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.grid.snapToObjects}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, grid: { ...settings.grid, snapToObjects: e.target.checked } })
-              }
-            />
-            <span>Snap to objects &amp; smart alignment guides</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.grid.showDiagnostics}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, grid: { ...settings.grid, showDiagnostics: e.target.checked } })
-              }
-            />
-            <span>Show live rendering diagnostics in status bar</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={settings.autosaveEnabled}
-              onChange={(e) => onUpdateSettings({ ...settings, autosaveEnabled: e.target.checked })}
-            />
-            <span>Enable automatic crash recovery snapshots</span>
-          </label>
-        </div>
+      <div
+        role="tablist"
+        aria-label="Settings categories"
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 4,
+          padding: '8px 14px',
+          borderBottom: '1px solid var(--border-hairline)',
+          background: 'var(--bg-surface)',
+        }}
+      >
+        {SETTINGS_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
+            className={`sf-btn ${activeTab === t.id ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+            style={{ fontSize: 11.5, padding: '4px 10px' }}
+            onClick={() => setActiveTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      <div className="sf-dialog-footer">
+      <div className="sf-dialog-body sf-scroll" style={{ maxHeight: '60vh', padding: 0, gap: 0 }}>
+        {activeTab === 'general' && (
+          <div className="sf-dialog-section">
+            <span className="sf-section-title">Appearance &amp; Workspace</span>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Application Theme</span>
+              <select
+                className="sf-select"
+                value={settings.theme}
+                onChange={(e) => onUpdateSettings({ ...settings, theme: e.target.value as 'dark' | 'light' })}
+              >
+                <option value="dark">Dark (Classroom / Low-Glare)</option>
+                <option value="light">Light (High-Brightness)</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.showShortcutHints}
+                onChange={(e) => onUpdateSettings({ ...settings, showShortcutHints: e.target.checked })}
+              />
+              <span>Show keyboard shortcut badges on toolbars &amp; presenter buttons</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.showAudienceFrame}
+                onChange={(e) => onUpdateSettings({ ...settings, showAudienceFrame: e.target.checked })}
+              />
+              <span>Show dashed Audience framing box inside Presenter view</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.autosaveEnabled}
+                onChange={(e) => onUpdateSettings({ ...settings, autosaveEnabled: e.target.checked })}
+              />
+              <span>Enable automatic crash recovery snapshots</span>
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span className="sf-tabular">Autosave interval ({settings.autosaveIntervalSec}s)</span>
+              <input
+                type="range"
+                min={10}
+                max={120}
+                step={5}
+                value={settings.autosaveIntervalSec}
+                onChange={(e) => onUpdateSettings({ ...settings, autosaveIntervalSec: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+        )}
+
+        {activeTab === 'gestures' && (
+          <div className="sf-dialog-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="sf-section-title">Multi-Touch Gesture Controls</span>
+              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => resetSection('gestures')}>
+                Reset Gestures
+              </button>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.gestures.enabled}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, gestures: { ...settings.gestures, enabled: e.target.checked } })
+                }
+              />
+              <span>Enable multi-touch gestures (pinch zoom, 2-finger swipe, 3-finger pan)</span>
+            </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                <span>2-Finger Swipe Up</span>
+                <select
+                  className="sf-select"
+                  value={settings.gestures.twoFingerSwipeUp}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, twoFingerSwipeUp: e.target.value as GestureActionId },
+                    })
+                  }
+                >
+                  {GESTURE_OPTIONS.map(([id, lbl]) => (
+                    <option key={id} value={id}>{lbl}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                <span>2-Finger Swipe Down</span>
+                <select
+                  className="sf-select"
+                  value={settings.gestures.twoFingerSwipeDown}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, twoFingerSwipeDown: e.target.value as GestureActionId },
+                    })
+                  }
+                >
+                  {GESTURE_OPTIONS.map(([id, lbl]) => (
+                    <option key={id} value={id}>{lbl}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                <span>2-Finger Swipe Left</span>
+                <select
+                  className="sf-select"
+                  value={settings.gestures.twoFingerSwipeLeft}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, twoFingerSwipeLeft: e.target.value as GestureActionId },
+                    })
+                  }
+                >
+                  {GESTURE_OPTIONS.map(([id, lbl]) => (
+                    <option key={id} value={id}>{lbl}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                <span>2-Finger Swipe Right</span>
+                <select
+                  className="sf-select"
+                  value={settings.gestures.twoFingerSwipeRight}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, twoFingerSwipeRight: e.target.value as GestureActionId },
+                    })
+                  }
+                >
+                  {GESTURE_OPTIONS.map(([id, lbl]) => (
+                    <option key={id} value={id}>{lbl}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.gestures.reverseVerticalSwipe}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, reverseVerticalSwipe: e.target.checked },
+                    })
+                  }
+                />
+                <span>Reverse vertical swipe direction (Up ↔ Down)</span>
+              </label>
+              <button
+                type="button"
+                className="sf-btn sf-btn-outline"
+                style={{ fontSize: 11, padding: '3px 8px' }}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    gestures: {
+                      ...settings.gestures,
+                      twoFingerSwipeUp: settings.gestures.twoFingerSwipeDown,
+                      twoFingerSwipeDown: settings.gestures.twoFingerSwipeUp,
+                    },
+                  })
+                }
+              >
+                Swap Up / Down
+              </button>
+            </div>
+
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
+              <span className="sf-tabular">Swipe trigger distance ({settings.gestures.twoFingerSwipeThresholdPx}px)</span>
+              <input
+                type="range"
+                min={24}
+                max={140}
+                step={4}
+                value={settings.gestures.twoFingerSwipeThresholdPx}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    gestures: { ...settings.gestures, twoFingerSwipeThresholdPx: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.gestures.pinchZoomEnabled}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    gestures: { ...settings.gestures, pinchZoomEnabled: e.target.checked },
+                    smartBoard: { ...settings.smartBoard, twoFingerPinchZoom: e.target.checked },
+                  })
+                }
+              />
+              <span>Allow two-finger pinch to zoom</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.gestures.stylusIsolation}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    gestures: { ...settings.gestures, stylusIsolation: e.target.checked },
+                  })
+                }
+              />
+              <span>Stylus isolation (ignore palm/finger gestures while writing with pen)</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.gestures.palmFilterHeuristic}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    gestures: { ...settings.gestures, palmFilterHeuristic: e.target.checked },
+                  })
+                }
+              />
+              <span>Palm contact heuristic filter (ignore oversized capacitive contacts)</span>
+            </label>
+          </div>
+        )}
+
+        {activeTab === 'smartboard' && (
+          <div className="sf-dialog-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="sf-section-title">Smart Board, Pen &amp; Wheel Controls</span>
+              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => resetSection('smartBoard')}>
+                Reset Smart Board
+              </button>
+            </div>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
+              <span className="sf-tabular">Touch Sensitivity ({settings.smartBoard.touchSensitivity.toFixed(1)}x)</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={settings.smartBoard.touchSensitivity}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, touchSensitivity: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.stylusPressureEnabled}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, stylusPressureEnabled: e.target.checked },
+                  })
+                }
+              />
+              <span>Stylus pressure-sensitive ink thickness</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.penAutoInk}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, penAutoInk: e.target.checked },
+                  })
+                }
+              />
+              <span>Auto-ink when touching board with Smart Board Stylus / Pen</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.stylusOnlyInk}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, stylusOnlyInk: e.target.checked },
+                  })
+                }
+              />
+              <span>Stylus-Only Ink mode (fingers always pan &amp; navigate; pen writes ink)</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.tapToAdvance}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, tapToAdvance: e.target.checked },
+                  })
+                }
+              />
+              <span>Tap stage to advance in Smart Board mode</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.swipeNavigation}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, swipeNavigation: e.target.checked },
+                  })
+                }
+              />
+              <span>Single-finger swipe slide navigation</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.smartBoard.invertWheelZoom}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, invertWheelZoom: e.target.checked },
+                  })
+                }
+              />
+              <span>Invert Ctrl+Wheel / trackpad zoom direction</span>
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
+              <span className="sf-tabular">Wheel Zoom Speed ({settings.smartBoard.wheelZoomSpeed.toFixed(1)}x)</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={settings.smartBoard.wheelZoomSpeed}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, wheelZoomSpeed: Number(e.target.value) },
+                  })
+                }
+              />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12 }}>
+              <span>Smart Board Toolbar Scale</span>
+              <select
+                className="sf-select"
+                value={settings.smartBoard.toolbarScale}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    smartBoard: { ...settings.smartBoard, toolbarScale: e.target.value as any },
+                  })
+                }
+              >
+                <option value="standard">Standard</option>
+                <option value="large">Large (44px touch targets)</option>
+                <option value="xl">Extra Large (52px touch targets)</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        {activeTab === 'search' && (
+          <div className="sf-dialog-section">
+            <span className="sf-section-title">Search Defaults</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.search.defaultArabicNormalization}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, search: { ...settings.search, defaultArabicNormalization: e.target.checked } })
+                }
+              />
+              <span>Normalize Arabic letters &amp; remove tashkeel diacritics by default</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.search.defaultIncludeNotes}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, search: { ...settings.search, defaultIncludeNotes: e.target.checked } })
+                }
+              />
+              <span>Search speaker notes by default</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.search.defaultIncludeAnnotations}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, search: { ...settings.search, defaultIncludeAnnotations: e.target.checked } })
+                }
+              />
+              <span>Search annotation pins &amp; text notes by default</span>
+            </label>
+            <span className="sf-section-title" style={{ marginTop: 10 }}>Slide Browser Defaults</span>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Default Browser Layout</span>
+              <select
+                className="sf-select"
+                value={settings.slideBrowser.defaultViewMode}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    slideBrowser: { ...settings.slideBrowser, defaultViewMode: e.target.value as any },
+                  })
+                }
+              >
+                <option value="grid">Grid</option>
+                <option value="filmstrip">Filmstrip</option>
+                <option value="compact">Compact List</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Default Thumbnail Size</span>
+              <select
+                className="sf-select"
+                value={settings.slideBrowser.thumbnailSize}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    slideBrowser: { ...settings.slideBrowser, thumbnailSize: e.target.value as any },
+                  })
+                }
+              >
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        {activeTab === 'toolbox' && (
+          <div className="sf-dialog-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="sf-section-title">Floating Toolbox &amp; Eraser Defaults</span>
+              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => resetSection('toolbox')}>
+                Reset Toolbox Position
+              </button>
+            </div>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Dock Orientation</span>
+              <select
+                className="sf-select"
+                value={settings.toolbox.orientation}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    toolbox: { ...settings.toolbox, orientation: e.target.value as 'horizontal' | 'vertical' },
+                  })
+                }
+              >
+                <option value="horizontal">Horizontal</option>
+                <option value="vertical">Vertical</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Default Eraser Strategy</span>
+              <select
+                className="sf-select"
+                value={settings.toolbox.defaultEraserMode}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    toolbox: { ...settings.toolbox, defaultEraserMode: e.target.value as 'partial' | 'object' },
+                  })
+                }
+              >
+                <option value="partial">Partial Ink (Split strokes)</option>
+                <option value="object">Whole Object</option>
+              </select>
+            </label>
+
+            <span className="sf-section-title" style={{ marginTop: 10 }}>Interactive Audience Display Panel</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.audiencePanel.enabledOnInteractive}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    audiencePanel: { ...settings.audiencePanel, enabledOnInteractive: e.target.checked },
+                  })
+                }
+              />
+              <span>Allow Slide Browser panel on interactive Audience monitors / smart boards</span>
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+              <span>Interactive Panel Position</span>
+              <select
+                className="sf-select"
+                value={settings.audiencePanel.position}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    audiencePanel: { ...settings.audiencePanel, position: e.target.value as 'bottom' | 'left' | 'right' },
+                  })
+                }
+              >
+                <option value="bottom">Bottom Strip</option>
+                <option value="left">Left Rail</option>
+                <option value="right">Right Rail</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        {activeTab === 'grid' && (
+          <div className="sf-dialog-section">
+            <span className="sf-section-title">Editor Snap, Grid &amp; Diagnostics</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.grid.snapToGrid}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, grid: { ...settings.grid, snapToGrid: e.target.checked } })
+                }
+              />
+              <span className="sf-tabular">Snap to grid ({settings.grid.gridSizePt} pt)</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.grid.snapToObjects}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, grid: { ...settings.grid, snapToObjects: e.target.checked } })
+                }
+              />
+              <span>Snap to objects &amp; smart alignment guides</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.grid.showDiagnostics}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, grid: { ...settings.grid, showDiagnostics: e.target.checked } })
+                }
+              />
+              <span>Show live rendering diagnostics in status bar</span>
+            </label>
+          </div>
+        )}
+      </div>
+
+      <div className="sf-dialog-footer" style={{ justifyContent: 'space-between' }}>
+        <button
+          type="button"
+          className="sf-btn sf-btn-outline"
+          style={{ color: '#f87171', borderColor: 'rgba(248, 113, 113, 0.35)' }}
+          onClick={() => resetSection('all')}
+        >
+          Reset All Defaults
+        </button>
         <button type="button" className="sf-btn sf-btn-primary" onClick={onClose}>
-          Close
+          Done
         </button>
       </div>
     </dialog>
@@ -667,6 +1107,7 @@ interface ShortcutsDialogProps {
   open: boolean;
   customShortcuts: Partial<Record<ShortcutActionId, ShortcutBinding | null>>;
   showShortcutHints: boolean;
+  gestures?: GestureSettings;
   onToggleShortcutHints: () => void;
   onUpdateCustomShortcuts: (next: Partial<Record<ShortcutActionId, ShortcutBinding | null>>) => void;
   onClose: () => void;
@@ -676,6 +1117,7 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
   open,
   customShortcuts,
   showShortcutHints,
+  gestures = DEFAULT_APP_SETTINGS.gestures,
   onToggleShortcutHints,
   onUpdateCustomShortcuts,
   onClose,
@@ -683,15 +1125,22 @@ export const ShortcutsDialog: React.FC<ShortcutsDialogProps> = ({
   const gestureSummary: Array<[string, string]> = useMemo(
     () => [
       [
-        isMacPlatform() ? '2-Finger Up / Down or Pinch' : '2-Finger Up / Down, Pinch, or Ctrl + Wheel',
+        '2-Finger Swipe Up / Down',
+        `${GESTURE_ACTION_LABELS[gestures.reverseVerticalSwipe ? gestures.twoFingerSwipeDown : gestures.twoFingerSwipeUp]} / ${GESTURE_ACTION_LABELS[gestures.reverseVerticalSwipe ? gestures.twoFingerSwipeUp : gestures.twoFingerSwipeDown]}`,
+      ],
+      [
+        '2-Finger Swipe Left / Right',
+        `${GESTURE_ACTION_LABELS[gestures.twoFingerSwipeLeft]} / ${GESTURE_ACTION_LABELS[gestures.twoFingerSwipeRight]}`,
+      ],
+      [
+        isMacPlatform() ? 'Pinch or 2-Finger Trackpad Scroll' : 'Pinch or Ctrl + Wheel',
         'Zoom In / Out centered at cursor',
       ],
-      ['Press + Drag / 3-Finger Drag / Space+Drag', 'Pan zoomed slide anywhere'],
+      ['3-Finger Drag / Space+Drag', 'Pan zoomed slide anywhere'],
       [`${getAltKeyLabel()} + Scroll (Spotlight / Magnifier)`, 'Resize Spotlight or Loupe circle live'],
       ['Right-Click + Drag', 'Live CT/MRI Window (Contrast) & Level (Brightness)'],
-      ['Smart Board Stylus / Finger Touch', 'Stylus writes ink directly; fingers pan & pinch-zoom'],
     ],
-    []
+    [gestures]
   );
   const ref = useRef<HTMLDialogElement | null>(null);
   const [query, setQuery] = useState('');
