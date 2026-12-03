@@ -76,6 +76,7 @@ interface PresenterDashboardProps {
   showShortcutHints?: boolean;
   onToggleShortcutHints?: () => void;
   onOpenShortcuts?: () => void;
+  searchHighlight?: { elementIds: string[]; activeElementId?: string | null } | null;
   leftPanelOpen?: boolean;
   onSetLeftPanelOpen?: (open: boolean) => void;
   rightPanelOpen?: boolean;
@@ -171,6 +172,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   showShortcutHints = false,
   onToggleShortcutHints,
   onOpenShortcuts,
+  searchHighlight = null,
   leftPanelOpen: leftPanelOpenProp,
   onSetLeftPanelOpen,
   rightPanelOpen: rightPanelOpenProp,
@@ -1079,6 +1081,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onPrevSlide={onPrevSlide}
                 onJumpToSlide={onJumpToSlide}
                 smartBoardSettings={smartBoardSettings}
+                searchHighlight={searchHighlight}
                 audienceFrame={{
                   visible: showAudienceFrame,
                   aspectRatio: audienceAspectRatio,

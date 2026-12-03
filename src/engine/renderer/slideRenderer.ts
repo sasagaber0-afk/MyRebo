@@ -50,6 +50,10 @@ export interface RenderOverlayState {
   hideAnnotations?: boolean;
   whiteboard?: WhiteboardState | null;
   interactive?: boolean;
+  searchHighlight?: {
+    elementIds: string[];
+    activeElementId?: string | null;
+  } | null;
 }
 
 export interface HyperlinkHit {
@@ -57,25 +61,363 @@ export interface HyperlinkHit {
   hyperlink: HyperlinkRef;
 }
 
-interface MeasuredLine {
-  segments: Array<{
-    run: TextRun;
-    text: string;
+export interface TextMeasureLike {
+  font: string;
+  measureText(text: string): {
     width: number;
-    xOffset: number;
-  }>;
+    fontBoundingBoxAscent?: number;
+    fontBoundingBoxDescent?: number;
+    actualBoundingBoxAscent?: number;
+  };
+}
+
+export interface PositionedTextSegment {
+  run: TextRun;
+  text: string;
+  width: number;
+  xOffset: number;
+  x: number;
+  effectiveFontSize: number;
+}
+
+export interface MeasuredLine {
+  segments: PositionedTextSegment[];
   width: number;
   height: number;
+  ascent: number;
   maxFontSize: number;
+  isRtl: boolean;
   bulletText?: string;
+  bulletX?: number;
   paragraph: TextParagraph;
   isFirstLineOfPara: boolean;
 }
 
-function buildFontString(run: TextRun): string {
+export interface ComputedTextBoxLayout {
+  measuredLines: MeasuredLine[];
+  totalContentHeight: number;
+  startY: number;
+}
+
+const RTL_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+const OFFICE_FONT_FALLBACKS: Record<string, string> = {
+  calibri: '"Calibri", "Carlito", "Helvetica Neue", "Segoe UI", Arial, sans-serif',
+  'calibri light': '"Calibri Light", "Calibri", "Carlito", "Helvetica Neue", "Segoe UI", Arial, sans-serif',
+  aptos: '"Aptos", "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+  'aptos display': '"Aptos Display", "Aptos", "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+  arial: 'Arial, "Helvetica Neue", Helvetica, sans-serif',
+  helvetica: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+  'times new roman': '"Times New Roman", "Liberation Serif", Georgia, serif',
+  cambria: '"Cambria", "Caladea", Georgia, "Times New Roman", serif',
+  georgia: 'Georgia, "Times New Roman", serif',
+  tahoma: 'Tahoma, "Geeza Pro", "Segoe UI", Arial, sans-serif',
+  'segoe ui': '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+  consolas: 'Consolas, "SF Mono", "Courier New", monospace',
+  'courier new': '"Courier New", Consolas, monospace',
+};
+
+export function buildFontString(run: Pick<TextRun, 'italic' | 'bold' | 'fontSize' | 'fontFamily' | 'text'>, fontScale = 1): string {
   const style = run.italic ? 'italic ' : '';
   const weight = run.bold ? '700 ' : '400 ';
-  return `${style}${weight}${run.fontSize}px "${run.fontFamily}", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  const size = Math.max(4, Math.round(run.fontSize * fontScale * 100) / 100);
+  const rawFamily = (run.fontFamily || 'Inter').trim();
+  const mapped = OFFICE_FONT_FALLBACKS[rawFamily.toLowerCase()];
+  if (mapped) {
+    return `${style}${weight}${size}px ${mapped}`;
+  }
+  const hasRtl = RTL_CHAR_RE.test(run.text || '');
+  if (hasRtl) {
+    return `${style}${weight}${size}px "${rawFamily}", "Tahoma", "Geeza Pro", "Segoe UI", Arial, sans-serif`;
+  }
+  return `${style}${weight}${size}px "${rawFamily}", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif`;
+}
+
+function measureRunTextWidthAndAscent(
+  ctx: TextMeasureLike,
+  run: Pick<TextRun, 'italic' | 'bold' | 'fontSize' | 'fontFamily' | 'text'>,
+  text: string,
+  fontScale: number
+): { width: number; ascent: number } {
+  ctx.font = buildFontString({ ...run, text }, fontScale);
+  const effSize = Math.max(4, run.fontSize * fontScale);
+  const m = ctx.measureText(text);
+  const measuredAscent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent;
+  const ascent =
+    measuredAscent && measuredAscent > effSize * 0.45 && measuredAscent < effSize * 1.35
+      ? measuredAscent
+      : effSize * 0.85;
+  return { width: m.width, ascent };
+}
+
+function breakOversizedToken(
+  ctx: TextMeasureLike,
+  run: TextRun,
+  word: string,
+  availW: number,
+  fontScale: number
+): string[] {
+  if (word.length <= 1) return [word];
+  const out: string[] = [];
+  let cur = '';
+  for (const ch of word) {
+    const candidate = cur + ch;
+    const { width } = measureRunTextWidthAndAscent(ctx, run, candidate, fontScale);
+    if (cur.length > 0 && width > availW) {
+      out.push(cur);
+      cur = ch;
+    } else {
+      cur = candidate;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+export function computeTextBoxLayout(
+  ctx: TextMeasureLike,
+  paragraphs: TextParagraph[],
+  box: { x: number; y: number; width: number; height: number },
+  options: {
+    verticalAlign: 'top' | 'middle' | 'bottom';
+    paddingLeft: number;
+    paddingRight: number;
+    paddingTop: number;
+    paddingBottom: number;
+    wrap?: boolean;
+    boxRtl?: boolean;
+    fontScale?: number;
+    lnSpcReduction?: number;
+  }
+): ComputedTextBoxLayout {
+  const {
+    verticalAlign,
+    paddingLeft: padL,
+    paddingRight: padR,
+    paddingTop: padT,
+    paddingBottom: padB,
+    wrap = true,
+    boxRtl = false,
+    fontScale = 1,
+    lnSpcReduction = 0,
+  } = options;
+  const innerW = Math.max(12, box.width - padL - padR);
+  const measuredLines: MeasuredLine[] = [];
+  let numberIdx = 0;
+
+  for (const para of paragraphs) {
+    if (para.listType === 'number') numberIdx += 1;
+    else numberIdx = 0;
+
+    const paraPlainText = para.runs.map((r) => r.text).join('');
+    const isRtl = para.rtl !== undefined ? para.rtl : boxRtl || RTL_CHAR_RE.test(paraPlainText);
+
+    const hasCustomMargins = para.marginLeftPt !== undefined || para.indentPt !== undefined;
+    const levelIndent = hasCustomMargins
+      ? Math.max(0, (para.marginLeftPt ?? 0) + (para.indentPt ?? 0))
+      : para.level * 18;
+    const contentIndent = hasCustomMargins
+      ? Math.max(0, para.marginLeftPt ?? 0)
+      : para.level * 18 + (para.listType !== 'none' ? 18 : 0);
+
+    const availW = Math.max(12, innerW - contentIndent);
+    const bulletText =
+      para.listType === 'bullet'
+        ? para.bulletChar ?? '•'
+        : para.listType === 'number'
+        ? `${numberIdx}.`
+        : undefined;
+
+    const effLineSpacing = Math.max(0.65, para.lineSpacing - lnSpcReduction);
+
+    // Split runs into word tokens while keeping run styling
+    const rawTokens: Array<{ run: TextRun; word: string; isNewline: boolean }> = [];
+    for (const run of para.runs) {
+      const parts = run.text.split(/(\n|\s+)/);
+      for (const p of parts) {
+        if (p === '') continue;
+        if (p === '\n') rawTokens.push({ run, word: '', isNewline: true });
+        else rawTokens.push({ run, word: p, isNewline: false });
+      }
+    }
+
+    const computeLineMetrics = (maxFs: number, maxAscent: number) => {
+      const fs = maxFs > 0 ? maxFs : (para.runs[0]?.fontSize ?? 16) * fontScale;
+      const asc = maxAscent > 0 ? maxAscent : fs * 0.85;
+      const height = para.exactLineSpacingPt
+        ? Math.max(fs * 1.02, para.exactLineSpacingPt * fontScale)
+        : Math.max(fs * 1.08, fs * 1.15 * effLineSpacing);
+      return { maxFontSize: fs, ascent: asc, height };
+    };
+
+    if (rawTokens.length === 0) {
+      const fallbackRun: TextRun = para.runs[0] ?? {
+        id: 'empty',
+        text: '',
+        fontFamily: 'Inter',
+        fontSize: 16,
+        color: '#0F172A',
+      };
+      const { maxFontSize, ascent, height } = computeLineMetrics(
+        fallbackRun.fontSize * fontScale,
+        fallbackRun.fontSize * fontScale * 0.85
+      );
+      measuredLines.push({
+        segments: [],
+        width: 0,
+        height,
+        ascent,
+        maxFontSize,
+        isRtl,
+        bulletText,
+        paragraph: para,
+        isFirstLineOfPara: true,
+      });
+      continue;
+    }
+
+    // Break any single huge token wider than availW when wrapping is active
+    const tokens: Array<{ run: TextRun; word: string; isNewline: boolean }> = [];
+    for (const tok of rawTokens) {
+      if (tok.isNewline || !wrap || tok.word.trim() === '') {
+        tokens.push(tok);
+        continue;
+      }
+      const { width: wCheck } = measureRunTextWidthAndAscent(ctx, tok.run, tok.word, fontScale);
+      if (wCheck > availW) {
+        const slices = breakOversizedToken(ctx, tok.run, tok.word, availW, fontScale);
+        for (const s of slices) tokens.push({ run: tok.run, word: s, isNewline: false });
+      } else {
+        tokens.push(tok);
+      }
+    }
+
+    let pendingPieces: Array<{ run: TextRun; text: string; effSize: number; ascent: number }> = [];
+    let approxWidth = 0;
+    let isFirst = true;
+
+    const finalizeLine = () => {
+      // Trim trailing whitespace pieces before layout so alignment is exact
+      while (pendingPieces.length > 0 && pendingPieces[pendingPieces.length - 1].text.trim() === '') {
+        pendingPieces.pop();
+      }
+      // Merge consecutive pieces sharing the exact same run reference so Arabic shaping & rendering stay continuous
+      const merged: Array<{ run: TextRun; text: string; effSize: number; ascent: number }> = [];
+      for (const pc of pendingPieces) {
+        const prev = merged[merged.length - 1];
+        if (prev && prev.run === pc.run) {
+          prev.text += pc.text;
+          prev.effSize = Math.max(prev.effSize, pc.effSize);
+          prev.ascent = Math.max(prev.ascent, pc.ascent);
+        } else {
+          merged.push({ ...pc });
+        }
+      }
+
+      let totalW = 0;
+      let maxFs = 0;
+      let maxAsc = 0;
+      const segments: PositionedTextSegment[] = [];
+      for (const m of merged) {
+        const { width, ascent } = measureRunTextWidthAndAscent(ctx, m.run, m.text, fontScale);
+        segments.push({
+          run: m.run,
+          text: m.text,
+          width,
+          xOffset: totalW,
+          x: 0,
+          effectiveFontSize: m.effSize,
+        });
+        totalW += width;
+        if (m.effSize > maxFs) maxFs = m.effSize;
+        if (ascent > maxAsc) maxAsc = ascent;
+      }
+
+      const { maxFontSize, ascent, height } = computeLineMetrics(maxFs, maxAsc);
+      const contentLeft = box.x + padL + (isRtl ? 0 : contentIndent);
+      const contentRight = box.x + box.width - padR - (isRtl ? contentIndent : 0);
+      const contentW = Math.max(12, innerW - contentIndent);
+
+      if (!isRtl) {
+        let startX = contentLeft;
+        if (para.align === 'center') startX = contentLeft + (contentW - totalW) / 2;
+        else if (para.align === 'right') startX = contentLeft + (contentW - totalW);
+        for (const seg of segments) {
+          seg.x = startX + seg.xOffset;
+        }
+      } else {
+        let endX = contentRight;
+        if (para.align === 'center') endX = contentLeft + (contentW + totalW) / 2;
+        else if (para.align === 'left') endX = contentLeft + totalW;
+        // For RTL, first logical run sits at right edge (endX), subsequent runs proceed leftward
+        let cursorRight = endX;
+        for (const seg of segments) {
+          seg.x = cursorRight - seg.width;
+          cursorRight -= seg.width;
+        }
+      }
+
+      const bulletX =
+        isFirst && bulletText
+          ? isRtl
+            ? box.x + box.width - padR - levelIndent
+            : box.x + padL + levelIndent
+          : undefined;
+
+      measuredLines.push({
+        segments,
+        width: totalW,
+        height,
+        ascent,
+        maxFontSize,
+        isRtl,
+        bulletText: isFirst ? bulletText : undefined,
+        bulletX,
+        paragraph: para,
+        isFirstLineOfPara: isFirst,
+      });
+      pendingPieces = [];
+      approxWidth = 0;
+      isFirst = false;
+    };
+
+    for (const tok of tokens) {
+      if (tok.isNewline) {
+        finalizeLine();
+        continue;
+      }
+      const { width: wTok, ascent: ascTok } = measureRunTextWidthAndAscent(ctx, tok.run, tok.word, fontScale);
+      if (wrap && pendingPieces.length > 0 && approxWidth + wTok > availW && tok.word.trim() !== '') {
+        finalizeLine();
+        if (tok.word.trim() === '') continue;
+      }
+      pendingPieces.push({
+        run: tok.run,
+        text: tok.word,
+        effSize: tok.run.fontSize * fontScale,
+        ascent: ascTok,
+      });
+      approxWidth += wTok;
+    }
+    if (pendingPieces.length > 0 || isFirst) {
+      finalizeLine();
+    }
+  }
+
+  let totalContentHeight = 0;
+  measuredLines.forEach((line, i) => {
+    if (line.isFirstLineOfPara && i > 0) totalContentHeight += line.paragraph.spaceBefore;
+    totalContentHeight += line.height;
+    const nextIsNewPara = i === measuredLines.length - 1 || measuredLines[i + 1]?.isFirstLineOfPara;
+    if (nextIsNewPara) totalContentHeight += line.paragraph.spaceAfter;
+  });
+
+  const availH = Math.max(0, box.height - padT - padB);
+  let startY = box.y + padT;
+  if (verticalAlign === 'middle') startY += Math.max(0, (availH - totalContentHeight) / 2);
+  else if (verticalAlign === 'bottom') startY += Math.max(0, availH - totalContentHeight);
+
+  return { measuredLines, totalContentHeight, startY };
 }
 
 function applyStrokeStyle(ctx: CanvasRenderingContext2D, stroke?: StrokeStyle): boolean {
@@ -292,7 +634,7 @@ export class SlideRenderer {
   public readonly imageCache = new ImagePyramidCache();
   private textLayoutCache = new WeakMap<
     TextParagraph[],
-    Map<string, { measuredLines: MeasuredLine[]; totalContentHeight: number }>
+    Map<string, ComputedTextBoxLayout>
   >();
 
   public renderSlideToCanvas(
@@ -371,6 +713,29 @@ export class SlideRenderer {
 
     if (!overlay?.hideAnnotations && annotations && annotations.length > 0) {
       this.drawAnnotations(ctx, annotations, doc.slideWidth, doc.slideHeight, viewport.zoom);
+    }
+
+    if (overlay?.searchHighlight && overlay.searchHighlight.elementIds.length > 0) {
+      const hlSet = new Set(overlay.searchHighlight.elementIds);
+      const activeId = overlay.searchHighlight.activeElementId;
+      for (const el of slide.elements) {
+        if (el.hidden || !hlSet.has(el.id)) continue;
+        const isPrimary = el.id === activeId;
+        ctx.save();
+        if (el.rotation) {
+          const ecx = el.x + el.width / 2;
+          const ecy = el.y + el.height / 2;
+          ctx.translate(ecx, ecy);
+          ctx.rotate((el.rotation * Math.PI) / 180);
+          ctx.translate(-ecx, -ecy);
+        }
+        ctx.fillStyle = isPrimary ? 'rgba(245, 158, 11, 0.16)' : 'rgba(56, 189, 248, 0.10)';
+        ctx.strokeStyle = isPrimary ? '#F59E0B' : '#38BDF8';
+        ctx.lineWidth = (isPrimary ? 2.5 : 1.75) / Math.max(0.25, viewport.zoom);
+        ctx.fillRect(el.x - 3, el.y - 3, el.width + 6, el.height + 6);
+        ctx.strokeRect(el.x - 3, el.y - 3, el.width + 6, el.height + 6);
+        ctx.restore();
+      }
     }
 
     ctx.restore(); // end slide clip
@@ -625,7 +990,10 @@ export class SlideRenderer {
       el.textStyle.paddingRight,
       el.textStyle.paddingTop,
       el.textStyle.paddingBottom,
-      el.textStyle.direction === 'rtl'
+      el.textStyle.direction === 'rtl',
+      el.textStyle.wrap !== false,
+      el.textStyle.fontScale ?? 1,
+      el.textStyle.lnSpcReduction ?? 0
     );
   }
 
@@ -641,116 +1009,33 @@ export class SlideRenderer {
     padR: number,
     padT: number,
     padB: number,
-    boxRtl: boolean
+    boxRtl: boolean,
+    wrap = true,
+    fontScale = 1,
+    lnSpcReduction = 0
   ): void {
     const innerW = Math.max(12, w - padL - padR);
-    const cacheKey = `${Math.round(innerW * 10)}:${boxRtl ? 1 : 0}`;
+    const cacheKey = `${Math.round(x * 10)}:${Math.round(y * 10)}:${Math.round(innerW * 10)}:${Math.round(h * 10)}:${verticalAlign}:${padL}:${padR}:${padT}:${padB}:${boxRtl ? 1 : 0}:${wrap ? 1 : 0}:${Math.round(fontScale * 1000)}:${Math.round(lnSpcReduction * 1000)}`;
     let paraCache = this.textLayoutCache.get(paragraphs);
     let cachedLayout = paraCache?.get(cacheKey);
 
     if (!cachedLayout) {
-      const measuredLines: MeasuredLine[] = [];
-      let numberIdx = 0;
-
-      for (const para of paragraphs) {
-        if (para.listType === 'number') numberIdx += 1;
-        else numberIdx = 0;
-
-        const indent = para.level * 18 + (para.listType !== 'none' ? 18 : 0);
-        const availW = Math.max(12, innerW - indent);
-        const bulletText =
-          para.listType === 'bullet'
-            ? para.bulletChar ?? '•'
-            : para.listType === 'number'
-            ? `${numberIdx}.`
-            : undefined;
-
-        // Split runs into word tokens while keeping run styling
-        const tokens: Array<{ run: TextRun; word: string; isNewline: boolean }> = [];
-        for (const run of para.runs) {
-          const parts = run.text.split(/(\n|\s+)/);
-          for (const p of parts) {
-            if (p === '') continue;
-            if (p === '\n') tokens.push({ run, word: '', isNewline: true });
-            else tokens.push({ run, word: p, isNewline: false });
-          }
+      cachedLayout = computeTextBoxLayout(
+        ctx,
+        paragraphs,
+        { x, y, width: w, height: h },
+        {
+          verticalAlign,
+          paddingLeft: padL,
+          paddingRight: padR,
+          paddingTop: padT,
+          paddingBottom: padB,
+          wrap,
+          boxRtl,
+          fontScale,
+          lnSpcReduction,
         }
-
-        if (tokens.length === 0) {
-          const fallbackRun: TextRun = para.runs[0] ?? {
-            id: 'empty',
-            text: '',
-            fontFamily: 'Inter',
-            fontSize: 16,
-            color: '#0F172A',
-          };
-          measuredLines.push({
-            segments: [],
-            width: 0,
-            height: fallbackRun.fontSize * para.lineSpacing,
-            maxFontSize: fallbackRun.fontSize,
-            bulletText,
-            paragraph: para,
-            isFirstLineOfPara: true,
-          });
-          continue;
-        }
-
-        let currentSegs: MeasuredLine['segments'] = [];
-        let currentWidth = 0;
-        let maxFs = 12;
-        let isFirst = true;
-
-        const pushLine = () => {
-          measuredLines.push({
-            segments: currentSegs,
-            width: currentWidth,
-            height: maxFs * para.lineSpacing,
-            maxFontSize: maxFs,
-            bulletText: isFirst ? bulletText : undefined,
-            paragraph: para,
-            isFirstLineOfPara: isFirst,
-          });
-          currentSegs = [];
-          currentWidth = 0;
-          maxFs = 12;
-          isFirst = false;
-        };
-
-        for (const tok of tokens) {
-          if (tok.isNewline) {
-            pushLine();
-            continue;
-          }
-          ctx.font = buildFontString(tok.run);
-          const wTok = ctx.measureText(tok.word).width;
-          if (currentSegs.length > 0 && currentWidth + wTok > availW && tok.word.trim() !== '') {
-            pushLine();
-            if (tok.word.trim() === '') continue;
-          }
-          currentSegs.push({
-            run: tok.run,
-            text: tok.word,
-            width: wTok,
-            xOffset: currentWidth,
-          });
-          currentWidth += wTok;
-          if (tok.run.fontSize > maxFs) maxFs = tok.run.fontSize;
-        }
-        if (currentSegs.length > 0 || isFirst) {
-          pushLine();
-        }
-      }
-
-      let totalContentHeight = 0;
-      measuredLines.forEach((line, i) => {
-        if (line.isFirstLineOfPara && i > 0) totalContentHeight += line.paragraph.spaceBefore;
-        totalContentHeight += line.height;
-        const nextIsNewPara = i === measuredLines.length - 1 || measuredLines[i + 1]?.isFirstLineOfPara;
-        if (nextIsNewPara) totalContentHeight += line.paragraph.spaceAfter;
-      });
-
-      cachedLayout = { measuredLines, totalContentHeight };
+      );
       if (!paraCache) {
         paraCache = new Map();
         this.textLayoutCache.set(paragraphs, paraCache);
@@ -759,62 +1044,59 @@ export class SlideRenderer {
       paraCache.set(cacheKey, cachedLayout);
     }
 
-    const { measuredLines, totalContentHeight } = cachedLayout;
+    const { measuredLines, startY } = cachedLayout;
+    let cursorY = startY;
 
-    const availH = Math.max(0, h - padT - padB);
-    let cursorY = y + padT;
-    if (verticalAlign === 'middle') cursorY += Math.max(0, (availH - totalContentHeight) / 2);
-    else if (verticalAlign === 'bottom') cursorY += Math.max(0, availH - totalContentHeight);
-
+    ctx.save();
     ctx.textBaseline = 'alphabetic';
 
     measuredLines.forEach((line, i) => {
       const para = line.paragraph;
       if (line.isFirstLineOfPara && i > 0) cursorY += para.spaceBefore;
-      const isRtl = Boolean(para.rtl || boxRtl);
-      const indent = para.level * 18 + (para.listType !== 'none' ? 18 : 0);
-      const contentLeft = x + padL + indent;
-      const contentWidth = Math.max(12, innerW - indent);
 
-      let startX = contentLeft;
-      if (para.align === 'center') startX = contentLeft + (contentWidth - line.width) / 2;
-      else if (para.align === 'right' || (isRtl && para.align === 'left')) {
-        startX = contentLeft + (contentWidth - line.width);
-      }
+      const extraLeading = Math.max(0, line.height - line.ascent * 1.15);
+      const baselineY = cursorY + line.ascent + extraLeading * 0.35;
 
-      const baselineY = cursorY + line.maxFontSize * 0.92;
-
-      if (line.bulletText) {
+      if (line.bulletText && line.bulletX !== undefined) {
         const refRun = line.segments[0]?.run ?? para.runs[0];
-        ctx.font = refRun ? buildFontString(refRun) : '16px Inter, sans-serif';
+        ctx.font = refRun ? buildFontString({ ...refRun, text: line.bulletText }, fontScale) : `16px Inter, sans-serif`;
         ctx.fillStyle = refRun?.color ?? '#0F172A';
-        ctx.fillText(line.bulletText, x + padL + para.level * 18, baselineY);
+        ctx.direction = line.isRtl ? 'rtl' : 'ltr';
+        ctx.textAlign = line.isRtl ? 'right' : 'left';
+        ctx.fillText(line.bulletText, line.bulletX, baselineY);
       }
 
       for (const seg of line.segments) {
-        const sx = startX + seg.xOffset;
+        const segFs = seg.effectiveFontSize;
         if (seg.run.highlightColor) {
           ctx.fillStyle = seg.run.highlightColor;
-          ctx.fillRect(sx, cursorY + 1, seg.width, seg.run.fontSize * 1.15);
+          ctx.fillRect(seg.x, cursorY + 1, seg.width, segFs * 1.15);
         }
-        ctx.font = buildFontString(seg.run);
+        ctx.font = buildFontString(seg.run, fontScale);
         ctx.fillStyle = seg.run.hyperlink ? '#2563EB' : seg.run.color;
-        ctx.fillText(seg.text, sx, baselineY);
+        ctx.direction = line.isRtl || RTL_CHAR_RE.test(seg.text) ? 'rtl' : 'ltr';
+        if (line.isRtl) {
+          ctx.textAlign = 'right';
+          ctx.fillText(seg.text, seg.x + seg.width, baselineY);
+        } else {
+          ctx.textAlign = 'left';
+          ctx.fillText(seg.text, seg.x, baselineY);
+        }
 
         if (seg.run.underline || seg.run.hyperlink) {
           ctx.strokeStyle = seg.run.hyperlink ? '#2563EB' : seg.run.color;
-          ctx.lineWidth = Math.max(0.8, seg.run.fontSize * 0.06);
+          ctx.lineWidth = Math.max(0.8, segFs * 0.06);
           ctx.beginPath();
-          ctx.moveTo(sx, baselineY + seg.run.fontSize * 0.14);
-          ctx.lineTo(sx + seg.width, baselineY + seg.run.fontSize * 0.14);
+          ctx.moveTo(seg.x, baselineY + segFs * 0.14);
+          ctx.lineTo(seg.x + seg.width, baselineY + segFs * 0.14);
           ctx.stroke();
         }
         if (seg.run.strikethrough) {
           ctx.strokeStyle = seg.run.color;
-          ctx.lineWidth = Math.max(0.8, seg.run.fontSize * 0.06);
+          ctx.lineWidth = Math.max(0.8, segFs * 0.06);
           ctx.beginPath();
-          ctx.moveTo(sx, baselineY - seg.run.fontSize * 0.3);
-          ctx.lineTo(sx + seg.width, baselineY - seg.run.fontSize * 0.3);
+          ctx.moveTo(seg.x, baselineY - segFs * 0.3);
+          ctx.lineTo(seg.x + seg.width, baselineY - segFs * 0.3);
           ctx.stroke();
         }
       }
@@ -823,6 +1105,7 @@ export class SlideRenderer {
       const nextIsNewPara = i === measuredLines.length - 1 || measuredLines[i + 1]?.isFirstLineOfPara;
       if (nextIsNewPara) cursorY += para.spaceAfter;
     });
+    ctx.restore();
   }
 
   private drawShapeElement(ctx: CanvasRenderingContext2D, shape: ShapeElement): void {
@@ -856,11 +1139,14 @@ export class SlideRenderer {
         shape.width,
         shape.height,
         ts?.verticalAlign ?? 'middle',
-        ts?.paddingLeft ?? 8,
-        ts?.paddingRight ?? 8,
-        ts?.paddingTop ?? 6,
-        ts?.paddingBottom ?? 6,
-        ts?.direction === 'rtl'
+        ts?.paddingLeft ?? 7.2,
+        ts?.paddingRight ?? 7.2,
+        ts?.paddingTop ?? 3.6,
+        ts?.paddingBottom ?? 3.6,
+        ts?.direction === 'rtl',
+        ts?.wrap !== false,
+        ts?.fontScale ?? 1,
+        ts?.lnSpcReduction ?? 0
       );
     }
   }
@@ -1139,29 +1425,81 @@ export class SlideRenderer {
 
   private drawTableElement(ctx: CanvasRenderingContext2D, table: TableElement): void {
     const { x, y, width: w, height: h, rows, colWidths, rowHeights } = table;
+    const rowCount = rows.length;
+    const colCount = colWidths.length;
+    const covered = new Set<string>();
+
     let cy = y;
-    rows.forEach((row, rIdx) => {
-      const rh = h * (rowHeights[rIdx] ?? 1 / Math.max(1, rows.length));
+    for (let rIdx = 0; rIdx < rowCount; rIdx++) {
+      const row = rows[rIdx] ?? [];
+      const baseRh = h * (rowHeights[rIdx] ?? 1 / Math.max(1, rowCount));
       let cx = x;
-      row.forEach((cell, cIdx) => {
-        const cw = w * (colWidths[cIdx] ?? 1 / Math.max(1, row.length));
+      for (let cIdx = 0; cIdx < row.length; cIdx++) {
+        const baseCw = w * (colWidths[cIdx] ?? 1 / Math.max(1, Math.max(colCount, row.length)));
+        if (covered.has(`${rIdx}:${cIdx}`)) {
+          cx += baseCw;
+          continue;
+        }
+        const cell = row[cIdx];
+        const colSpan = Math.max(1, cell.colSpan ?? 1);
+        const rowSpan = Math.max(1, cell.rowSpan ?? 1);
+
+        let cw = baseCw;
+        for (let sc = 1; sc < colSpan && cIdx + sc < Math.max(colCount, row.length); sc++) {
+          cw += w * (colWidths[cIdx + sc] ?? 1 / Math.max(1, row.length));
+        }
+        let rh = baseRh;
+        for (let sr = 1; sr < rowSpan && rIdx + sr < rowCount; sr++) {
+          rh += h * (rowHeights[rIdx + sr] ?? 1 / Math.max(1, rowCount));
+        }
+        for (let sr = 0; sr < rowSpan; sr++) {
+          for (let sc = 0; sc < colSpan; sc++) {
+            if (sr > 0 || sc > 0) covered.add(`${rIdx + sr}:${cIdx + sc}`);
+          }
+        }
+
         ctx.fillStyle = cell.fillColor ?? (rIdx === 0 ? '#E2E8F0' : '#FFFFFF');
         ctx.fillRect(cx, cy, cw, rh);
         ctx.strokeStyle = table.borderColor || '#CBD5E1';
         ctx.lineWidth = table.borderWidth || 1;
         ctx.strokeRect(cx, cy, cw, rh);
 
-        ctx.fillStyle = cell.textColor ?? '#0F172A';
-        ctx.font = `${cell.bold || rIdx === 0 ? '600 ' : '400 '}12px Inter, sans-serif`;
-        ctx.textAlign = cell.align ?? 'left';
-        ctx.textBaseline = 'middle';
-        const tx =
-          cell.align === 'center' ? cx + cw / 2 : cell.align === 'right' ? cx + cw - 6 : cx + 6;
-        ctx.fillText(cell.text, tx, cy + rh / 2, Math.max(8, cw - 12));
-        cx += cw;
-      });
-      cy += rh;
-    });
+        if (cell.text) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(cx + 1, cy + 1, Math.max(0, cw - 2), Math.max(0, rh - 2));
+          ctx.clip();
+
+          const isRtlCell = RTL_CHAR_RE.test(cell.text);
+          const cellAlign: TextParagraph['align'] = cell.align ?? (isRtlCell ? 'right' : 'left');
+          const cellParas: TextParagraph[] = cell.text.split('\n').map((lineTxt, li) => ({
+            id: `tc-${rIdx}-${cIdx}-${li}`,
+            align: cellAlign,
+            listType: 'none',
+            level: 0,
+            lineSpacing: 1.1,
+            spaceBefore: 0,
+            spaceAfter: 0,
+            rtl: isRtlCell,
+            runs: [
+              {
+                id: `tcr-${rIdx}-${cIdx}-${li}`,
+                text: lineTxt,
+                fontFamily: isRtlCell ? 'Tahoma' : 'Calibri',
+                fontSize: 12,
+                bold: Boolean(cell.bold || rIdx === 0),
+                color: cell.textColor ?? '#0F172A',
+              },
+            ],
+          }));
+
+          this.drawParagraphsInBox(ctx, cellParas, cx, cy, cw, rh, 'middle', 5, 5, 3, 3, isRtlCell, true, 1, 0);
+          ctx.restore();
+        }
+        cx += baseCw;
+      }
+      cy += baseRh;
+    }
   }
 
   private drawChartElement(ctx: CanvasRenderingContext2D, chart: ChartElement): void {

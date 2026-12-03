@@ -17,6 +17,7 @@ import {
   Printer,
   Redo2,
   Save,
+  Search,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -95,6 +96,7 @@ interface TopBarProps {
   showShortcutHints?: boolean;
   onToggleShortcutHints?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenSearch?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -157,6 +159,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showShortcutHints = true,
   onToggleShortcutHints,
   onOpenShortcuts,
+  onOpenSearch,
 }) => {
   const isMac = isMacPlatform();
 
@@ -432,6 +435,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Show / Hide Shortcut Badges on Buttons (Shift+H)"
             >
               <span>Keys</span>
+            </button>
+          )}
+          {onOpenSearch && (
+            <button
+              type="button"
+              className="sf-btn sf-icon-btn"
+              onClick={onOpenSearch}
+              title={`Find in Presentation (${formatMenuShortcut({ mod: true, key: 'F' })})`}
+              aria-label="Find in presentation"
+            >
+              <Search size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
           {onOpenShortcuts && (

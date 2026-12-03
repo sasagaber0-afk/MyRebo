@@ -24,6 +24,7 @@ export type ShortcutActionId =
   | 'newDeck'
   | 'openFile'
   | 'saveFile'
+  | 'findInPresentation'
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomFit'
@@ -165,6 +166,13 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Save presentation',
     group: 'Navigation & Files',
     defaultBinding: { code: 'KeyS', mod: true },
+    scope: 'global',
+  },
+  {
+    id: 'findInPresentation',
+    label: 'Find in presentation',
+    group: 'Navigation & Files',
+    defaultBinding: { code: 'KeyF', mod: true },
     scope: 'global',
   },
 

@@ -95,6 +95,7 @@ interface SlideCanvasProps {
   onTogglePin?: (slideId: string, itemId: string) => void;
   onCompleteCalibrationLine?: (distPt: number) => void;
   onDiagnostics?: (diag: RenderDiagnostics) => void;
+  searchHighlight?: { elementIds: string[]; activeElementId?: string | null } | null;
   readOnly?: boolean;
 }
 
@@ -165,6 +166,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onTogglePin,
   onCompleteCalibrationLine,
   onDiagnostics,
+  searchHighlight = null,
   readOnly = false,
 }) => {
   const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
@@ -274,6 +276,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     audienceFrame,
     editingTextId,
     onDiagnostics,
+    searchHighlight,
   });
   renderInputsRef.current = {
     doc,
@@ -301,6 +304,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     audienceFrame,
     editingTextId,
     onDiagnostics,
+    searchHighlight,
   };
 
   const drawFrame = useCallback((interactive: boolean) => {
@@ -451,6 +455,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           hideAnnotations: inp.hideAnnotations,
           whiteboard: inp.whiteboard,
           interactive,
+          searchHighlight: inp.searchHighlight ?? null,
         },
         allAnnotations
       );
@@ -750,6 +755,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     editingTextId,
     assetTick,
     onDiagnostics,
+    searchHighlight,
     scheduleFrame,
   ]);
 

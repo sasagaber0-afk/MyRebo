@@ -1,113 +1,56 @@
-import type { SlideElement, SlideFlowDocument, SlideModel } from '@shared/documentModel';
+import type { SlideFlowDocument } from '@shared/documentModel';
+import {
+  extractElementPlainText,
+  extractSlideTitle,
+  PresentationSearchIndex,
+  type SearchMatchHit,
+  type SearchQueryOptions,
+} from './searchIndex';
+
+export { extractElementPlainText, extractSlideTitle };
 
 export interface SearchHit {
   slideIndex: number;
   slideId: string;
   slideTitle: string;
   elementId?: string;
-  source: 'title' | 'element' | 'notes';
+  source: 'title' | 'element' | 'notes' | 'annotation';
   snippet: string;
+  snippetHighlightStart?: number;
+  snippetHighlightEnd?: number;
   matchCount: number;
 }
 
-export function extractElementPlainText(el: SlideElement): string {
-  switch (el.type) {
-    case 'text':
-      return el.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n');
-    case 'shape':
-      if (el.diagramData) return el.diagramData.nodes.join(' • ');
-      return (el.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join('')).join('\n');
-    case 'table':
-      return el.rows.map((r) => r.map((c) => c.text).join(' | ')).join('\n');
-    case 'chart':
-      return [el.title ?? '', ...el.categories, ...el.series.map((s) => s.name)].filter(Boolean).join(' ');
-    case 'smartart':
-      return el.nodes.map((n) => n.text).join('\n');
-    case 'group':
-      return el.children.map(extractElementPlainText).filter(Boolean).join('\n');
-    case 'media':
-    case 'unsupported':
-      return el.label;
-    default:
-      return '';
-  }
+const defaultSearchIndex = new PresentationSearchIndex();
+
+export function getSharedSearchIndex(): PresentationSearchIndex {
+  return defaultSearchIndex;
 }
 
-export function extractSlideTitle(slide: SlideModel): string {
-  for (const el of slide.elements) {
-    if (el.type === 'text' && (el.placeholderType === 'title' || el.placeholderType === 'ctrTitle')) {
-      const txt = extractElementPlainText(el).trim().split('\n')[0];
-      if (txt) return txt;
-    }
-  }
-  for (const el of slide.elements) {
-    if (el.type === 'text') {
-      const txt = extractElementPlainText(el).trim().split('\n')[0];
-      if (txt) return txt.slice(0, 80);
-    }
-  }
-  return slide.title || `Slide ${slide.index + 1}`;
+export function searchPresentationAdvanced(
+  doc: SlideFlowDocument,
+  query: string,
+  options: SearchQueryOptions = {},
+  annVersion = 0
+): { hits: SearchMatchHit[]; totalOccurrences: number } {
+  return defaultSearchIndex.search(doc, query, options, annVersion);
 }
 
+/**
+ * Backward-compatible synchronous presentation search over slide titles, text/table/group/chart
+ * elements (in reading order), and speaker notes with Arabic normalization enabled by default.
+ */
 export function searchPresentation(
   doc: SlideFlowDocument,
   query: string,
   slideIndexFilter?: number
 ): SearchHit[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const hits: SearchHit[] = [];
-
-  for (let i = 0; i < doc.slides.length; i++) {
-    if (slideIndexFilter !== undefined && i !== slideIndexFilter) continue;
-    const slide = doc.slides[i];
-    const slideTitle = extractSlideTitle(slide);
-
-    for (const el of slide.elements) {
-      const txt = extractElementPlainText(el);
-      if (!txt) continue;
-      const lower = txt.toLowerCase();
-      let idx = lower.indexOf(q);
-      if (idx !== -1) {
-        let count = 0;
-        let searchFrom = 0;
-        while (idx !== -1) {
-          count += 1;
-          searchFrom = idx + q.length;
-          idx = lower.indexOf(q, searchFrom);
-        }
-        const firstIdx = lower.indexOf(q);
-        const start = Math.max(0, firstIdx - 28);
-        const end = Math.min(txt.length, firstIdx + q.length + 48);
-        hits.push({
-          slideIndex: i,
-          slideId: slide.id,
-          slideTitle,
-          elementId: el.id,
-          source: 'element',
-          snippet: (start > 0 ? '…' : '') + txt.slice(start, end).replace(/\s+/g, ' ') + (end < txt.length ? '…' : ''),
-          matchCount: count,
-        });
-      }
-    }
-
-    if (slide.notes) {
-      const lowerNotes = slide.notes.toLowerCase();
-      const idx = lowerNotes.indexOf(q);
-      if (idx !== -1) {
-        const start = Math.max(0, idx - 24);
-        const end = Math.min(slide.notes.length, idx + q.length + 48);
-        hits.push({
-          slideIndex: i,
-          slideId: slide.id,
-          slideTitle,
-          source: 'notes',
-          snippet: 'Notes: ' + slide.notes.slice(start, end).replace(/\s+/g, ' '),
-          matchCount: 1,
-        });
-      }
-    }
-  }
-
+  const { hits } = defaultSearchIndex.search(doc, query, {
+    slideIndexFilter,
+    includeNotes: true,
+    includeAnnotations: false,
+    arabicNormalization: true,
+    exactPhrase: false,
+  });
   return hits;
 }

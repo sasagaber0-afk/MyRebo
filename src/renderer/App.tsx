@@ -35,6 +35,7 @@ import {
   makeId,
 } from '@engine/document/documentFactory';
 import { HistoryManager } from '@engine/editor/historyManager';
+import type { SearchMatchHit } from '@engine/document/searchIndex';
 import {
   alignElements,
   distributeElements,
@@ -76,6 +77,7 @@ import {
 } from '@engine/zoom/zoomEngine';
 import { FloatingAnnotationDock } from './components/AnnotationToolbar';
 import { BottomBar } from './components/BottomBar';
+import { GlobalSearchBar } from './components/GlobalSearchBar';
 import {
   DisplayManagerDialog,
   ExportDialog,
@@ -240,6 +242,10 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
+  const [searchBarOpen, setSearchBarOpen] = useState(false);
+  const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
+  const [searchMatches, setSearchMatches] = useState<SearchMatchHit[]>([]);
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(-1);
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
   const [sampleFiles, setSampleFiles] = useState<Array<{ name: string; path: string }>>([]);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -311,6 +317,23 @@ export const App: React.FC = () => {
     () => activeSlide.elements.filter((e) => activeSession.selectedElementIds.includes(e.id)),
     [activeSlide, activeSession.selectedElementIds]
   );
+
+  const searchHighlightForActiveSlide = useMemo(() => {
+    if (!searchBarOpen || searchMatches.length === 0) return null;
+    const ids = new Set<string>();
+    for (const m of searchMatches) {
+      if (m.slideIndex === activeSession.activeSlideIndex && m.elementId) {
+        ids.add(m.elementId);
+      }
+    }
+    if (ids.size === 0) return null;
+    const activeHit = activeSearchMatchIdx >= 0 ? searchMatches[activeSearchMatchIdx] : undefined;
+    const activeElementId =
+      activeHit && activeHit.slideIndex === activeSession.activeSlideIndex
+        ? activeHit.elementId ?? null
+        : null;
+    return { elementIds: Array.from(ids), activeElementId };
+  }, [searchBarOpen, searchMatches, activeSearchMatchIdx, activeSession.activeSlideIndex]);
 
   const toastDurationRef = useRef(3500);
   const showToast = useCallback((msg: string, durationMs = 3500) => {
@@ -1508,10 +1531,28 @@ export const App: React.FC = () => {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        hit(e, 'findInPresentation') &&
+        !shortcutsOpen &&
+        !exportOpen &&
+        !displaysOpen &&
+        !settingsOpen &&
+        !warningsOpen
+      ) {
+        e.preventDefault();
+        setSearchBarOpen(true);
+        setSearchFocusTrigger((v) => v + 1);
+        return;
+      }
       if (isEditableTarget(e.target)) {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (e.key === 'Escape' && !mod && searchBarOpen) {
+        e.preventDefault();
+        setSearchBarOpen(false);
+        return;
+      }
 
       if (hit(e, 'openShortcuts') || (!mod && e.key === '?')) {
         e.preventDefault();
@@ -2115,6 +2156,7 @@ export const App: React.FC = () => {
     displaysOpen,
     settingsOpen,
     warningsOpen,
+    searchBarOpen,
     activeDoc,
     activeSlide,
     activeSession,
@@ -2570,6 +2612,10 @@ export const App: React.FC = () => {
         showShortcutHints={settings.showShortcutHints}
         onToggleShortcutHints={toggleShortcutHints}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenSearch={() => {
+          setSearchBarOpen(true);
+          setSearchFocusTrigger((v) => v + 1);
+        }}
       />
 
       {/* PRESENTER MODE FULL WORKSPACE */}
@@ -2606,6 +2652,7 @@ export const App: React.FC = () => {
             showShortcutHints={settings.showShortcutHints}
             onToggleShortcutHints={toggleShortcutHints}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            searchHighlight={searchHighlightForActiveSlide}
             leftPanelOpen={presenterLeftOpen}
             onSetLeftPanelOpen={setPresenterLeftOpen}
             rightPanelOpen={presenterRightOpen}
@@ -2997,6 +3044,7 @@ export const App: React.FC = () => {
                   onCompleteCalibrationLine={handleCompleteCalibrationLine}
                   onAdjustPointerSize={adjustPointerSize}
                   onDiagnostics={settings.grid.showDiagnostics ? setDiagnostics : undefined}
+                  searchHighlight={searchHighlightForActiveSlide}
                 />
               </div>
 
@@ -3307,6 +3355,28 @@ export const App: React.FC = () => {
           {statusToast}
         </div>
       )}
+
+      <GlobalSearchBar
+        isOpen={searchBarOpen}
+        focusTrigger={searchFocusTrigger}
+        doc={activeDoc}
+        activeSlideIndex={activeSession.activeSlideIndex}
+        annotationsBySlide={annotationStore.getAll()}
+        annotationVersion={annotationsVersion}
+        shortcutHint={formatShortcut(keymap.findInPresentation)}
+        onClose={() => {
+          setSearchBarOpen(false);
+          setSearchMatches([]);
+          setActiveSearchMatchIdx(-1);
+        }}
+        onJumpToHit={(match) => {
+          handleSelectSlide(match.slideIndex, 'single');
+        }}
+        onMatchesChanged={(matches, activeIdx) => {
+          setSearchMatches(matches);
+          setActiveSearchMatchIdx(activeIdx);
+        }}
+      />
 
       {/* Dialogs */}
       <ExportDialog

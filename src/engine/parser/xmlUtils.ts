@@ -104,6 +104,13 @@ export function getIntAttr(el: Element | null | undefined, name: string, fallbac
   return Number.isFinite(n) ? n : fallback;
 }
 
+export function getOptionalIntAttr(el: Element | null | undefined, name: string): number | undefined {
+  const val = getAttr(el, name);
+  if (val === null) return undefined;
+  const n = parseInt(val, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export function resolveZipPath(basePartPath: string, relativeTarget: string): string {
   if (relativeTarget.startsWith('/')) {
     return relativeTarget.replace(/^\/+/, '');
@@ -183,10 +190,42 @@ const SCHEME_ALIAS_MAP: Record<string, keyof PresentationTheme['colors']> = {
   accent6: 'accent6',
 };
 
+const VALID_THEME_COLOR_KEYS = new Set<keyof PresentationTheme['colors']>([
+  'dk1',
+  'lt1',
+  'dk2',
+  'lt2',
+  'accent1',
+  'accent2',
+  'accent3',
+  'accent4',
+  'accent5',
+  'accent6',
+]);
+
+export type OoxmlColorMap = Record<string, keyof PresentationTheme['colors']>;
+
+export function parseOoxmlColorMap(
+  node: Element | null | undefined,
+  baseMap?: OoxmlColorMap
+): OoxmlColorMap {
+  const map: OoxmlColorMap = { ...SCHEME_ALIAS_MAP, ...(baseMap ?? {}) };
+  if (!node) return map;
+  const keys = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'];
+  for (const k of keys) {
+    const val = getAttr(node, k);
+    if (val && VALID_THEME_COLOR_KEYS.has(val as keyof PresentationTheme['colors'])) {
+      map[k] = val as keyof PresentationTheme['colors'];
+    }
+  }
+  return map;
+}
+
 export function resolveOoxmlColor(
   colorContainer: Element | null | undefined,
   theme: PresentationTheme,
-  fallback = '#0F172A'
+  fallback = '#0F172A',
+  clrMap?: OoxmlColorMap
 ): { color: string; opacity: number } {
   if (!colorContainer) return { color: fallback, opacity: 1 };
 
@@ -205,7 +244,7 @@ export function resolveOoxmlColor(
     colorNode = srgb;
   } else if (scheme) {
     const val = getAttr(scheme, 'val') ?? 'dk1';
-    const mapped = SCHEME_ALIAS_MAP[val];
+    const mapped = (clrMap && clrMap[val]) ?? SCHEME_ALIAS_MAP[val];
     baseHex = mapped ? theme.colors[mapped] : theme.colors.accent1;
     colorNode = scheme;
   } else if (prst) {

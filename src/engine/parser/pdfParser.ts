@@ -127,6 +127,51 @@ export async function registerPdfBundleForDoc(
   return bundle;
 }
 
+export function reconstructPdfPageReadingOrder(items: Array<{ str?: string; transform?: number[]; hasEOL?: boolean }>): string {
+  const positioned: Array<{ str: string; x: number; y: number; hasEOL: boolean }> = [];
+  for (const it of items) {
+    const str = typeof it.str === 'string' ? it.str : '';
+    if (!str && !it.hasEOL) continue;
+    const t = Array.isArray(it.transform) ? it.transform : [1, 0, 0, 1, 0, 0];
+    positioned.push({
+      str,
+      x: Number(t[4] ?? 0),
+      y: Number(t[5] ?? 0),
+      hasEOL: Boolean(it.hasEOL),
+    });
+  }
+  if (positioned.length === 0) return '';
+
+  // Sort top-to-bottom (higher PDF Y first), grouping same visual line within 3.5pt
+  positioned.sort((a, b) => {
+    if (Math.abs(a.y - b.y) > 3.5) return b.y - a.y;
+    return a.x - b.x;
+  });
+
+  const lines: string[] = [];
+  let currentY = positioned[0].y;
+  let currentLine: string[] = [];
+  for (const item of positioned) {
+    if (Math.abs(item.y - currentY) > 3.5) {
+      const joined = currentLine.join(' ').replace(/\s+/g, ' ').trim();
+      if (joined) lines.push(joined);
+      currentLine = [];
+      currentY = item.y;
+    }
+    if (item.str.trim()) currentLine.push(item.str.trim());
+    if (item.hasEOL) {
+      const joined = currentLine.join(' ').replace(/\s+/g, ' ').trim();
+      if (joined) lines.push(joined);
+      currentLine = [];
+    }
+  }
+  if (currentLine.length > 0) {
+    const joined = currentLine.join(' ').replace(/\s+/g, ' ').trim();
+    if (joined) lines.push(joined);
+  }
+  return lines.join('\n').trim();
+}
+
 export async function parsePdfBuffer(
   bytes: Uint8Array,
   options?: { filePath?: string; fileName?: string }
@@ -143,6 +188,7 @@ export async function parsePdfBuffer(
   const slides: SlideModel[] = [];
   let slideWidth = 960;
   let slideHeight = 540;
+  let pagesWithSelectableText = 0;
 
   for (let p = 1; p <= pdfDoc.numPages; p++) {
     const page = await pdfDoc.getPage(p);
@@ -155,13 +201,15 @@ export async function parsePdfBuffer(
     let extractedText = '';
     try {
       const txtContent = await page.getTextContent();
-      extractedText = txtContent.items
-        .map((it) => ('str' in it ? it.str : ''))
-        .join(' ')
-        .trim();
+      extractedText = reconstructPdfPageReadingOrder(
+        txtContent.items as Array<{ str?: string; transform?: number[]; hasEOL?: boolean }>
+      );
     } catch {
       extractedText = '';
     }
+
+    const hasSelectable = extractedText.length > 0;
+    if (hasSelectable) pagesWithSelectableText += 1;
 
     // Store extracted PDF text transparently as searchable metadata text box (hidden visually when PDF canvas layer renders)
     const searchEl: TextElement = {
@@ -180,15 +228,31 @@ export async function parsePdfBuffer(
       layout: 'blank',
       hidden: false,
       background: { type: 'solid', color: '#FFFFFF', opacity: 1 },
-      elements: extractedText ? [searchEl] : [],
+      elements: hasSelectable ? [searchEl] : [],
       notes: '',
       animationsCount: 0,
       pdfPageIndex: p,
+      pdfHasSelectableText: hasSelectable,
       dirty: false,
     });
   }
 
   const docId = makeId('pdfdoc');
+  const warnings: SlideFlowDocument['warnings'] = [
+    {
+      code: 'PDF_VECTOR_READER',
+      severity: 'info',
+      message: `Loaded ${pdfDoc.numPages} PDF page(s) in vector-zoom reading mode. Edits made in Edit Mode overlay on top of pages or can be exported to PDF/images.`,
+    },
+  ];
+  if (pdfDoc.numPages > 0 && pagesWithSelectableText === 0) {
+    warnings.push({
+      code: 'PDF_NO_SELECTABLE_TEXT',
+      severity: 'warning',
+      message: 'This PDF appears to be image/scanned without embedded selectable text. Native text search is unavailable without an external OCR step.',
+    });
+  }
+
   const doc: SlideFlowDocument = {
     id: docId,
     title: (options?.fileName ?? 'Document').replace(/\.pdf$/i, ''),
@@ -205,13 +269,7 @@ export async function parsePdfBuffer(
     bookmarks: [],
     favorites: [],
     recentSlides: slides.length > 0 ? [0] : [],
-    warnings: [
-      {
-        code: 'PDF_VECTOR_READER',
-        severity: 'info',
-        message: `Loaded ${pdfDoc.numPages} PDF page(s) in vector-zoom reading mode. Edits made in Edit Mode overlay on top of pages or can be exported to PDF/images.`,
-      },
-    ],
+    warnings,
     dirty: false,
     lastModified: Date.now(),
   };

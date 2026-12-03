@@ -67,8 +67,11 @@ export interface TextParagraph {
   bulletChar?: string;
   level: number;
   lineSpacing: number; // multiplier (e.g. 1.2)
+  exactLineSpacingPt?: number; // fixed leading in pt when OOXML uses a:spcPts
   spaceBefore: number; // pt
   spaceAfter: number; // pt
+  marginLeftPt?: number; // OOXML pPr/@marL in pt
+  indentPt?: number; // OOXML pPr/@indent in pt (hanging indent if negative)
   rtl?: boolean;
 }
 
@@ -80,6 +83,9 @@ export interface TextBoxStyle {
   paddingLeft: number;
   wrap: boolean;
   direction?: 'ltr' | 'rtl';
+  autoFit?: 'none' | 'normal' | 'shape';
+  fontScale?: number; // 0.1 .. 1.0 from OOXML a:normAutofit/@fontScale
+  lnSpcReduction?: number; // 0 .. 0.5 fraction from OOXML a:normAutofit/@lnSpcReduction
 }
 
 export interface BaseElement {
@@ -287,6 +293,7 @@ export interface SlideModel {
   pptxNotesPath?: string;
   pptxRels?: Record<string, string>;
   pdfPageIndex?: number;
+  pdfHasSelectableText?: boolean;
   dirty?: boolean;
 }
 

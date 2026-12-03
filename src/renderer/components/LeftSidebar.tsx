@@ -668,7 +668,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
             <input
               type="search"
               className="sf-input"
-              placeholder="Search slides & speaker notes…"
+              placeholder="Search slides, notes & Arabic text…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Search presentation text"
@@ -716,7 +716,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
                   <div className="sf-tabular" style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent-primary)' }}>
                     Slide {hit.slideIndex + 1} · {hit.slideTitle}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{hit.snippet}</div>
+                  <div dir="auto" style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    {typeof hit.snippetHighlightStart === 'number' &&
+                    typeof hit.snippetHighlightEnd === 'number' &&
+                    hit.snippetHighlightEnd > hit.snippetHighlightStart ? (
+                      <>
+                        {hit.snippet.slice(0, hit.snippetHighlightStart)}
+                        <mark
+                          style={{
+                            background: 'rgba(250, 204, 21, 0.34)',
+                            color: 'inherit',
+                            fontWeight: 700,
+                            borderRadius: 2,
+                            padding: '0 2px',
+                          }}
+                        >
+                          {hit.snippet.slice(hit.snippetHighlightStart, hit.snippetHighlightEnd)}
+                        </mark>
+                        {hit.snippet.slice(hit.snippetHighlightEnd)}
+                      </>
+                    ) : (
+                      hit.snippet
+                    )}
+                  </div>
                 </button>
               ))}
             </div>
