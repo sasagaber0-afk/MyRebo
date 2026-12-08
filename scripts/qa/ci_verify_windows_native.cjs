@@ -224,12 +224,21 @@ async function createUnicodeFixtures(baseDir) {
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   const page = doc.addPage([612, 792]);
   page.drawRectangle({ x: 40, y: 660, width: 532, height: 64, color: rgb(0.05, 0.25, 0.45) });
+  page.drawRectangle({ x: 72, y: 280, width: 468, height: 240, color: rgb(0.08, 0.36, 0.62) });
+  page.drawRectangle({ x: 110, y: 330, width: 392, height: 140, color: rgb(0.95, 0.98, 1) });
   page.drawText('SlideFlow Studio Windows x64 Native CI Qualification', {
     x: 56,
     y: 684,
     size: 16,
     font,
     color: rgb(1, 1, 1),
+  });
+  page.drawText('CT Chest & DICOM Viewer Verification', {
+    x: 132,
+    y: 394,
+    size: 15,
+    font,
+    color: rgb(0.05, 0.2, 0.35),
   });
   const pdfPath = path.join(unicodeDir, 'تقرير_الأشعة_αβ.pdf');
   fs.writeFileSync(pdfPath, Buffer.from(await doc.save()));
