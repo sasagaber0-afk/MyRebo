@@ -4,10 +4,17 @@ import type {
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
+  DicomAudienceSyncDescriptor,
+  DicomAudienceSyncStatus,
+  DicomReadStudyFileRequest,
+  DicomRelayManifestCheckResponsePayload,
+  DicomRelayRegistrationRequest,
+  DicomRelaySliceResponsePayload,
   DisplayPreferences,
   RecoveryEntry,
   SaveFileOptions,
 } from '../../shared/ipc';
+import { DICOM_STUDY_TOKEN_RE, MAX_DICOM_SINGLE_FILE_BYTES } from '../dicomStudyBroker';
 import { sanitizeSuggestedFileName, validateSingleSegmentName } from './fileCapabilities';
 
 export type IpcWindowRole = 'studio' | 'audience';
@@ -92,11 +99,19 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'recovery:clear-all': 'studio',
   'app:print': 'studio',
   'app:consume-pending-file': 'studio',
+  'app:consume-pending-dicom-folder': 'studio',
   'window:toggle-fullscreen': 'studio',
   'window:get-fullscreen': 'studio',
+  'dicom:read-study-file': 'any-authorized',
+  'dicom:verify-study-manifest': 'any-authorized',
+  'dicom:register-relay-study': 'studio',
+  'dicom:release-study': 'studio',
+  'dicom:relay-slice-response': 'studio',
+  'dicom:relay-manifest-response': 'studio',
   'audience:ready': 'audience',
   'audience:metrics': 'audience',
   'audience:input': 'audience',
+  'audience:dicom-sync-status': 'audience',
   'settings:load': 'any-authorized',
   'app:info': 'any-authorized',
 };
@@ -529,7 +544,200 @@ export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPa
       throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync full-sync delta invalid.');
     }
   }
+  if (raw.dicomSync !== undefined && raw.dicomSync !== null) {
+    assertValidDicomAudienceSyncDescriptor(raw.dicomSync);
+  }
   return payload as AudienceSyncPayload;
+}
+
+function assertValidRelativeDicomFileName(fileName: unknown): string {
+  if (typeof fileName !== 'string' || fileName.length === 0 || fileName.length > 512) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'DICOM study file name must be a non-empty string.');
+  }
+  if (/[\x00-\x1f]/.test(fileName) || /^[a-zA-Z]:/.test(fileName) || fileName.startsWith('/') || fileName.startsWith('\\')) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'DICOM study file name contains forbidden path prefix.');
+  }
+  const normalized = fileName.replace(/\\/g, '/');
+  if (normalized.split('/').some((seg) => seg === '..')) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'DICOM study file name cannot traverse parent directories.');
+  }
+  return fileName;
+}
+
+export function assertValidDicomStudyToken(token: unknown): string {
+  if (typeof token !== 'string' || !DICOM_STUDY_TOKEN_RE.test(token)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Malformed DICOM study token.');
+  }
+  return token;
+}
+
+export function assertValidDicomStudyFileRequest(req: unknown): DicomReadStudyFileRequest {
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM study file request.');
+  }
+  const raw = req as Partial<DicomReadStudyFileRequest>;
+  const studyToken = assertValidDicomStudyToken(raw.studyToken);
+  const fileName = assertValidRelativeDicomFileName(raw.fileName);
+  let syncGeneration: number | undefined;
+  if (raw.syncGeneration !== undefined) {
+    if (typeof raw.syncGeneration !== 'number' || !Number.isInteger(raw.syncGeneration) || raw.syncGeneration < 0) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM syncGeneration.');
+    }
+    syncGeneration = raw.syncGeneration;
+  }
+  return { studyToken, fileName, ...(syncGeneration !== undefined ? { syncGeneration } : {}) };
+}
+
+export function assertValidDicomAudienceSyncDescriptor(desc: unknown): DicomAudienceSyncDescriptor {
+  if (!desc || typeof desc !== 'object' || Array.isArray(desc)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM Audience sync descriptor.');
+  }
+  const raw = desc as Partial<DicomAudienceSyncDescriptor>;
+  const docId = assertValidDocId(raw.docId);
+  const studyToken = assertValidDicomStudyToken(raw.studyToken);
+  if (typeof raw.syncGeneration !== 'number' || !Number.isInteger(raw.syncGeneration) || raw.syncGeneration < 0) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM Audience syncGeneration.');
+  }
+  if (raw.sourceKind !== 'disk-backed' && raw.sourceKind !== 'studio-relay') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM Audience sourceKind.');
+  }
+  if (
+    typeof raw.expectedSliceCount !== 'number' ||
+    !Number.isInteger(raw.expectedSliceCount) ||
+    raw.expectedSliceCount <= 0 ||
+    raw.expectedSliceCount > 16384 ||
+    typeof raw.expectedFileCount !== 'number' ||
+    !Number.isInteger(raw.expectedFileCount) ||
+    raw.expectedFileCount <= 0 ||
+    raw.expectedFileCount > 4096 ||
+    !Array.isArray(raw.fileManifest) ||
+    raw.fileManifest.length > 4096
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM Audience manifest dimensions.');
+  }
+  for (const item of raw.fileManifest) {
+    if (!item || typeof item !== 'object') {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM manifest file entry.');
+    }
+    assertValidRelativeDicomFileName((item as { fileName?: unknown }).fileName);
+  }
+  return {
+    ...(raw as DicomAudienceSyncDescriptor),
+    docId,
+    studyToken,
+  };
+}
+
+export function assertValidDicomRelayRegistration(req: unknown): DicomRelayRegistrationRequest {
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay registration request.');
+  }
+  const raw = req as Partial<DicomRelayRegistrationRequest>;
+  const docId = assertValidDocId(raw.docId);
+  if (!Array.isArray(raw.fileManifest) || raw.fileManifest.length === 0 || raw.fileManifest.length > 4096) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay manifest.');
+  }
+  const cleanManifest = raw.fileManifest.map((entry) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay manifest entry.');
+    }
+    const fileName = assertValidRelativeDicomFileName(entry.fileName);
+    const sizeBytes =
+      typeof entry.sizeBytes === 'number' && Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0
+        ? entry.sizeBytes
+        : 0;
+    return { fileName, sizeBytes };
+  });
+  return { docId, fileManifest: cleanManifest };
+}
+
+export function assertValidDicomRelayResponse(res: unknown): DicomRelaySliceResponsePayload {
+  if (!res || typeof res !== 'object' || Array.isArray(res)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay response.');
+  }
+  const raw = res as Partial<DicomRelaySliceResponsePayload>;
+  if (typeof raw.requestId !== 'string' || raw.requestId.length === 0 || raw.requestId.length > 128) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay requestId.');
+  }
+  let normalizedBytes: Uint8Array | undefined;
+  if (raw.bytes !== undefined) {
+    const candidateBytes: unknown = raw.bytes;
+    if (ArrayBuffer.isView(candidateBytes)) {
+      normalizedBytes = new Uint8Array(
+        candidateBytes.buffer,
+        candidateBytes.byteOffset,
+        candidateBytes.byteLength
+      );
+    } else if (candidateBytes instanceof ArrayBuffer) {
+      normalizedBytes = new Uint8Array(candidateBytes);
+    } else {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'DICOM relay bytes must be a Uint8Array.');
+    }
+    if (normalizedBytes.byteLength > MAX_DICOM_SINGLE_FILE_BYTES) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'DICOM relay response exceeds single-file limit.');
+    }
+  }
+  return {
+    requestId: raw.requestId,
+    ok: raw.ok === true,
+    ...(normalizedBytes !== undefined ? { bytes: normalizedBytes } : {}),
+    ...(typeof raw.code === 'string' ? { code: raw.code } : {}),
+    ...(typeof raw.message === 'string' ? { message: raw.message.slice(0, 500) } : {}),
+  };
+}
+
+export function assertValidDicomRelayManifestResponse(res: unknown): DicomRelayManifestCheckResponsePayload {
+  if (!res || typeof res !== 'object' || Array.isArray(res)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay manifest response.');
+  }
+  const raw = res as Partial<DicomRelayManifestCheckResponsePayload>;
+  if (typeof raw.requestId !== 'string' || raw.requestId.length === 0 || raw.requestId.length > 128) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM relay manifest requestId.');
+  }
+  const missingFiles = Array.isArray(raw.missingFiles)
+    ? raw.missingFiles.filter((f): f is string => typeof f === 'string').slice(0, 4096)
+    : [];
+  const verifiedFileCount =
+    typeof raw.verifiedFileCount === 'number' && Number.isInteger(raw.verifiedFileCount) && raw.verifiedFileCount >= 0
+      ? raw.verifiedFileCount
+      : 0;
+  return {
+    requestId: raw.requestId,
+    ok: raw.ok === true,
+    verifiedFileCount,
+    missingFiles,
+    ...(typeof raw.message === 'string' ? { message: raw.message.slice(0, 500) } : {}),
+  };
+}
+
+const VALID_SYNC_PHASES = new Set(['idle', 'syncing', 'ready', 'incomplete', 'error']);
+
+export function assertValidDicomSyncStatus(status: unknown): DicomAudienceSyncStatus {
+  if (!status || typeof status !== 'object' || Array.isArray(status)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM Audience sync status.');
+  }
+  const raw = status as Partial<DicomAudienceSyncStatus>;
+  const docId = raw.docId === null ? null : assertValidDocId(raw.docId);
+  if (typeof raw.syncGeneration !== 'number' || !Number.isInteger(raw.syncGeneration) || raw.syncGeneration < 0) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM status syncGeneration.');
+  }
+  if (typeof raw.phase !== 'string' || !VALID_SYNC_PHASES.has(raw.phase)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid DICOM status phase.');
+  }
+  return {
+    docId,
+    syncGeneration: raw.syncGeneration,
+    phase: raw.phase as DicomAudienceSyncStatus['phase'],
+    expectedSliceCount: typeof raw.expectedSliceCount === 'number' ? raw.expectedSliceCount : 0,
+    expectedFileCount: typeof raw.expectedFileCount === 'number' ? raw.expectedFileCount : 0,
+    verifiedFileCount: typeof raw.verifiedFileCount === 'number' ? raw.verifiedFileCount : 0,
+    hydratedSliceCount: typeof raw.hydratedSliceCount === 'number' ? raw.hydratedSliceCount : 0,
+    activeSliceReady: raw.activeSliceReady === true,
+    missingFiles: Array.isArray(raw.missingFiles)
+      ? raw.missingFiles.filter((f): f is string => typeof f === 'string').slice(0, 256)
+      : [],
+    ...(typeof raw.errorMessage === 'string' ? { errorMessage: raw.errorMessage.slice(0, 500) } : {}),
+  };
 }
 
 export function assertValidSampleName(name: unknown): string {

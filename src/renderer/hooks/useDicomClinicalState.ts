@@ -73,8 +73,30 @@ export function useDicomClinicalState({
   useEffect(() => {
     const firstSlice = activeDoc.slides[0];
     if (activeDoc.sourceFormat === 'dicom' && firstSlice?.dicomMeta) {
-      const entry = dicomRuntimeStore.getSlice(activeDoc.id, firstSlice.dicomMeta.sliceKey);
-      setDicomWindowLevel(computeAutoWindowLevel(entry?.pixels, firstSlice.dicomMeta));
+      const firstMeta = firstSlice.dicomMeta;
+      const entry = dicomRuntimeStore.getSlice(activeDoc.id, firstMeta.sliceKey);
+      if (entry?.pixels || !dicomRuntimeStore.hasSliceSource(activeDoc.id, firstMeta.sliceKey)) {
+        setDicomWindowLevel(computeAutoWindowLevel(entry?.pixels, firstMeta));
+        return;
+      }
+      setDicomWindowLevel(computeAutoWindowLevel(undefined, firstMeta));
+      const ac = new AbortController();
+      void dicomRuntimeStore
+        .ensureSlice(activeDoc.id, firstMeta.sliceKey, { priority: 'high', signal: ac.signal })
+        .then((restored) => {
+          if (!ac.signal.aborted && restored?.pixels) {
+            setDicomWindowLevel((prev) =>
+              prev && prev.presetId && prev.presetId !== 'auto'
+                ? prev
+                : {
+                    ...computeAutoWindowLevel(restored.pixels, restored.meta),
+                    invert: Boolean(prev?.invert),
+                  }
+            );
+          }
+        })
+        .catch(() => {});
+      return () => ac.abort();
     } else {
       setDicomWindowLevel(null);
       setMprOpen(false);
@@ -115,7 +137,12 @@ export function useDicomClinicalState({
     if (!window.slideflow || activeDoc.sourceFormat !== 'dicom' || !activeSlide.dicomMeta) {
       return;
     }
-    const raw = dicomRuntimeStore.getRawFileBytes(activeDoc.id, activeSlide.dicomMeta.fileName);
+    let raw: Uint8Array | null = null;
+    try {
+      raw = await dicomRuntimeStore.getOrLoadRawFileBytes(activeDoc.id, activeSlide.dicomMeta.fileName);
+    } catch {
+      raw = null;
+    }
     if (!raw) {
       showToast('Original DICOM bytes unavailable for header scrubbing.');
       return;

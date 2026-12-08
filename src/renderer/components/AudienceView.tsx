@@ -7,12 +7,15 @@ import {
   X,
 } from 'lucide-react';
 import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
-import {
-  applyAnnotationDeltaToMap,
-  type AudienceOutputState,
-  type AudienceSyncPayload,
-  type LivePresenterState,
+import type {
+  DicomAudienceSyncDescriptor,
+  DicomAudienceSyncStatus,
+  AudienceOutputState,
+  AudienceSyncPayload,
+  LivePresenterState,
 } from '@shared/ipc';
+import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
+import { applyAnnotationDeltaToMap } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   computeReachDockPlacement,
@@ -28,6 +31,7 @@ import {
 } from '@engine/annotations/annotationEngine';
 import { AudiencePdfLifecycleController } from '@engine/parser/audiencePdfController';
 import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { dicomWorkerPool } from '@engine/dicom/dicomWorkerPool';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import {
@@ -115,6 +119,7 @@ export const AudienceView: React.FC = () => {
     })
   );
   const [localMirrorTick, setLocalMirrorTick] = useState(0);
+  const [dicomSyncStatus, setDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     doc: SlideFlowDocument | null;
     annotations: Record<string, AnnotationItem[]>;
@@ -124,6 +129,39 @@ export const AudienceView: React.FC = () => {
   const renderer = useMemo(() => new SlideRenderer(), []);
   const mirrorStore = useMemo(() => new AnnotationStore(), []);
   const pdfController = useMemo(() => new AudiencePdfLifecycleController(sharedThumbnailService), []);
+  const dicomSyncController = useMemo(
+    () =>
+      new AudienceDicomSyncController(
+        {
+          readDicomStudyFile: async (req) => {
+            if (!window.slideflow?.readDicomStudyFile) {
+              return { ok: false, fileName: req.fileName, code: 'UNAUTHORIZED', message: 'IPC bridge unavailable.' };
+            }
+            return window.slideflow.readDicomStudyFile(req);
+          },
+          verifyDicomStudyManifest: async (req) => {
+            if (!window.slideflow?.verifyDicomStudyManifest) {
+              return {
+                ok: false,
+                expectedFileCount: 0,
+                verifiedFileCount: 0,
+                missingFiles: [],
+                totalBytes: 0,
+                code: 'UNAUTHORIZED',
+                message: 'IPC bridge unavailable.',
+              };
+            }
+            return window.slideflow.verifyDicomStudyManifest(req);
+          },
+          onStatusChanged: (nextStatus) => {
+            setDicomSyncStatus(nextStatus);
+            window.slideflow?.sendAudienceDicomSyncStatus?.(nextStatus);
+          },
+        },
+        dicomRuntimeStore
+      ),
+    []
+  );
   const [windowSize, setWindowSize] = useState(() => ({
     w: window.innerWidth || 1280,
     h: window.innerHeight || 720,
@@ -138,6 +176,10 @@ export const AudienceView: React.FC = () => {
     doc: SlideFlowDocument | null;
     annotations: Record<string, AnnotationItem[]>;
     pState: LivePresenterState;
+  } | null>(null);
+  const pendingDicomSyncWhileFrozenRef = useRef<{
+    docId: string;
+    descriptor?: DicomAudienceSyncDescriptor | null;
   } | null>(null);
 
   useEffect(() => {
@@ -233,13 +275,20 @@ export const AudienceView: React.FC = () => {
       });
 
       prevOutputRef.current = nextOut;
+      const effectiveDoc = nextPayload.document !== undefined ? nextPayload.document : docRef.current;
+      const frozenDocId = nextOut === 'frozen' ? frozenSnapshotRef.current?.doc?.id ?? null : null;
       if (nextPayload.document !== undefined) {
-        const prevDoc = docRef.current;
-        if (prevDoc && prevDoc.id !== nextPayload.document?.id && prevDoc.sourceFormat === 'dicom') {
+        if (
+          prevDoc &&
+          prevDoc.id !== nextPayload.document?.id &&
+          prevDoc.id !== frozenDocId &&
+          prevDoc.sourceFormat === 'dicom'
+        ) {
           dicomRuntimeStore.releaseDocument(prevDoc.id);
         }
         if (
           nextPayload.document?.sourceFormat === 'dicom' &&
+          !nextPayload.dicomSync &&
           nextPayload.dicomSliceBuffers &&
           Object.keys(nextPayload.dicomSliceBuffers).length > 0
         ) {
@@ -247,6 +296,40 @@ export const AudienceView: React.FC = () => {
         }
         docRef.current = nextPayload.document;
         setDoc(nextPayload.document);
+      }
+
+      if (nextOut === 'frozen' && frozenDocId && effectiveDoc?.id !== frozenDocId) {
+        if (effectiveDoc) {
+          pendingDicomSyncWhileFrozenRef.current = {
+            docId: effectiveDoc.id,
+            descriptor:
+              nextPayload.dicomSync !== undefined
+                ? nextPayload.dicomSync
+                : pendingDicomSyncWhileFrozenRef.current?.docId === effectiveDoc.id
+                ? pendingDicomSyncWhileFrozenRef.current.descriptor
+                : undefined,
+          };
+        }
+      } else {
+        const pendingWhileFrozen = pendingDicomSyncWhileFrozenRef.current;
+        pendingDicomSyncWhileFrozenRef.current = null;
+        const resolvedDescriptor =
+          nextPayload.dicomSync !== undefined
+            ? nextPayload.dicomSync
+            : pendingWhileFrozen && pendingWhileFrozen.docId === effectiveDoc?.id
+            ? pendingWhileFrozen.descriptor
+            : undefined;
+        if (prevOut === 'frozen' && frozenSnapshotRef.current === null && prevDoc?.sourceFormat === 'dicom' && prevDoc.id !== effectiveDoc?.id) {
+          dicomRuntimeStore.releaseDocument(prevDoc.id);
+        }
+        dicomSyncController.handleSync({
+          doc: effectiveDoc ?? null,
+          descriptor: resolvedDescriptor,
+          activeSlideIndex: nextPayload.presenterState.currentSlideIndex,
+          compareSlideIndex: nextPayload.presenterState.splitCompare?.active
+            ? nextPayload.presenterState.splitCompare.compareSlideIndex
+            : null,
+        });
       }
       if (nextPayload.annotations !== undefined) {
         const nextAnns = structuredClone(nextPayload.annotations);
@@ -297,21 +380,31 @@ export const AudienceView: React.FC = () => {
     window.slideflow?.notifyAudienceReady();
 
     const onBeforeUnload = () => {
+      dicomSyncController.dispose();
       if (docRef.current?.sourceFormat === 'dicom') {
         dicomRuntimeStore.releaseDocument(docRef.current.id);
       }
       pdfController.handleRendererShutdown();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
+    (window as unknown as Record<string, unknown>).__slideflowReadTelemetry = () => ({
+      role: 'audience',
+      docId: docRef.current?.id ?? null,
+      store: dicomRuntimeStore.getStats(),
+      worker: dicomWorkerPool.getWorkerStats(),
+      dicomSync: dicomSyncController.getStatus(),
+    });
     return () => {
+      delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;
       window.removeEventListener('beforeunload', onBeforeUnload);
       unsub?.();
+      dicomSyncController.dispose();
       if (docRef.current?.sourceFormat === 'dicom') {
         dicomRuntimeStore.releaseDocument(docRef.current.id);
       }
       pdfController.releaseOwnedResources();
     };
-  }, [mirrorStore, pdfController]);
+  }, [mirrorStore, pdfController, dicomSyncController]);
 
   const isFrozen = pState?.outputState === 'frozen' && frozenSnapshot;
   const rawDoc = isFrozen ? frozenSnapshot.doc : doc;
@@ -571,6 +664,14 @@ export const AudienceView: React.FC = () => {
 
   return (
     <div
+      data-audience-root="1"
+      data-audience-doc-id={effDoc.id}
+      data-audience-slide-count={effDoc.slides.length}
+      data-audience-slide-index={effPState.currentSlideIndex}
+      data-audience-dicom-phase={dicomSyncStatus?.phase ?? 'idle'}
+      data-audience-verified-files={dicomSyncStatus?.verifiedFileCount ?? 0}
+      data-audience-expected-files={dicomSyncStatus?.expectedFileCount ?? 0}
+      data-audience-active-ready={dicomSyncStatus?.activeSliceReady ? '1' : '0'}
       style={{
         width: '100vw',
         height: '100vh',
@@ -681,6 +782,47 @@ export const AudienceView: React.FC = () => {
 
       {panelPosition === 'right' && slidePanelElement}
       {panelPosition === 'bottom' && slidePanelElement}
+
+      {effDoc.sourceFormat === 'dicom' &&
+        dicomSyncStatus &&
+        dicomSyncStatus.docId === effDoc.id &&
+        (dicomSyncStatus.phase === 'incomplete' ||
+          dicomSyncStatus.phase === 'error' ||
+          (dicomSyncStatus.phase === 'syncing' && !dicomSyncStatus.activeSliceReady)) && (
+          <div
+            role="status"
+            data-testid="audience-dicom-sync-status"
+            data-sync-phase={dicomSyncStatus.phase}
+            style={{
+              position: 'fixed',
+              top: 14,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 95,
+              padding: '8px 14px',
+              borderRadius: 8,
+              background:
+                dicomSyncStatus.phase === 'syncing'
+                  ? 'rgba(15, 23, 42, 0.88)'
+                  : 'rgba(127, 29, 29, 0.94)',
+              border:
+                dicomSyncStatus.phase === 'syncing'
+                  ? '1px solid rgba(56, 189, 248, 0.5)'
+                  : '1px solid rgba(248, 113, 113, 0.75)',
+              color: '#F8FAFC',
+              fontSize: 12,
+              fontWeight: 600,
+              maxWidth: '80vw',
+              textAlign: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            {dicomSyncStatus.phase === 'syncing'
+              ? `Syncing DICOM slice (${dicomSyncStatus.verifiedFileCount}/${dicomSyncStatus.expectedFileCount} verified)…`
+              : dicomSyncStatus.errorMessage ||
+                `DICOM Sync ${dicomSyncStatus.phase.toUpperCase()}: ${dicomSyncStatus.missingFiles.length} missing slice(s).`}
+          </div>
+        )}
 
       {/* Ergonomic Lower-Reach Interactive Board Pill ONLY on interactive displays */}
       {caps.canInteract && (

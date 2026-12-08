@@ -228,7 +228,8 @@ interface AnalyzedMprGeometry {
 }
 
 function validateAndAnalyzeSeriesGeometry(
-  slices: MprSliceInput[]
+  slices: MprSliceInput[],
+  options?: { ignoreMissingPixels?: boolean }
 ): { ok: true; geometry: AnalyzedMprGeometry } | { ok: false; reason: string } {
   if (slices.length < 4) {
     return {
@@ -314,7 +315,7 @@ function validateAndAnalyzeSeriesGeometry(
         reason: `MPR supports monochrome grayscale datasets only (${s.meta.samplesPerPixel}-channel RGB unsupported).`,
       };
     }
-    if (!s.pixels || s.pixels.length < slicePixels) {
+    if (!options?.ignoreMissingPixels && (!s.pixels || s.pixels.length < slicePixels)) {
       return {
         ok: false,
         reason: `${label} has no decoded pixel buffer (unsupported codec or unloaded frame).`,
@@ -520,8 +521,11 @@ function getPlaneAxisSpec(volume: DicomMprVolume, viewerPlane: MprPlane): PlaneA
   };
 }
 
-export function validateSeriesForMpr(slices: MprSliceInput[]): MprCompatibilityResult {
-  const analysis = validateAndAnalyzeSeriesGeometry(slices);
+export function validateSeriesForMpr(
+  slices: MprSliceInput[],
+  options?: { ignoreMissingPixels?: boolean }
+): MprCompatibilityResult {
+  const analysis = validateAndAnalyzeSeriesGeometry(slices, options);
   if (!analysis.ok) {
     return { compatible: false, reason: analysis.reason };
   }
@@ -818,4 +822,12 @@ export function releaseMprVolume(docId: string): void {
 
 export function getMprVolumeCacheCount(): number {
   return volumeCache.size;
+}
+
+export function getMprVolumeCacheStats(): { volumeCount: number; totalBytes: number; maxBytes: number } {
+  return {
+    volumeCount: volumeCache.size,
+    totalBytes: volumeCacheBytesTotal,
+    maxBytes: MAX_MPR_VOLUME_BYTES,
+  };
 }

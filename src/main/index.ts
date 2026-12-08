@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SlideFlowDocument } from '../shared/documentModel';
 import type {
-  DicomFolderFilePayload,
   DicomFolderOpenResult,
   DisplayDescriptor,
   FileOpenResult,
@@ -15,12 +14,14 @@ import type {
 } from '../shared/ipc';
 import { migrateAndValidateSettings, type AppSettings } from '../shared/settings';
 import { validateUpdateSourceUrl } from '../shared/updater';
+import { DicomStudyBroker } from './dicomStudyBroker';
 import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow } from './displayManager';
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
 import { MultiDisplaySyncCoordinator } from './syncCoordinator';
 import {
+  DICOM_EXTENSIONS,
   FileCapabilityManager,
   IMAGE_EXTENSIONS,
   MEDIA_EXTENSIONS,
@@ -37,6 +38,12 @@ import {
   assertValidAudienceSyncPayload,
   assertValidBase64Payload,
   assertValidConfirmOverwriteArgs,
+  assertValidDicomRelayManifestResponse,
+  assertValidDicomRelayRegistration,
+  assertValidDicomRelayResponse,
+  assertValidDicomStudyFileRequest,
+  assertValidDicomStudyToken,
+  assertValidDicomSyncStatus,
   assertValidDisplayPreferencesPatch,
   assertValidDocId,
   assertValidRecoveryEntry,
@@ -71,12 +78,29 @@ let lastRequestedAudienceWindowed: boolean | null = null;
 let forcedSingleDisplayFallback = false;
 const syncCoordinator = new MultiDisplaySyncCoordinator('shared');
 let pendingFileToOpen: string | null = null;
+let pendingDicomFolderToOpen: string | null = null;
 
 let displayManager: DisplayManager;
 let storageManager: StorageAndRecoveryManager;
 let updateManager: UpdateManager | null = null;
 
 const fileCapabilities = new FileCapabilityManager();
+const dicomStudyBroker = new DicomStudyBroker({
+  onRelaySliceRequest: (ownerWindowId, payload) => {
+    if (!studioWindow || studioWindow.isDestroyed() || studioWindow.webContents.id !== ownerWindowId) {
+      return false;
+    }
+    studioWindow.webContents.send('dicom:relay-slice-request', payload);
+    return true;
+  },
+  onRelayManifestCheckRequest: (ownerWindowId, payload) => {
+    if (!studioWindow || studioWindow.isDestroyed() || studioWindow.webContents.id !== ownerWindowId) {
+      return false;
+    }
+    studioWindow.webContents.send('dicom:relay-manifest-request', payload);
+    return true;
+  },
+});
 const distIndexPath = path.join(__dirname, '../../dist/index.html');
 const distDirPath = path.dirname(distIndexPath);
 
@@ -197,6 +221,15 @@ async function openAuthorizedFileForWindow(params: {
   });
 
   const buf = await fs.promises.readFile(cap.canonicalPath);
+  let dicomStudyToken: string | undefined;
+  if (DICOM_EXTENSIONS.has(cap.extension)) {
+    dicomStudyToken = dicomStudyBroker.registerDiskStudy({
+      ownerWindowId: params.ownerWindowId,
+      realRoot: cap.canonicalDir,
+      isSingleFile: true,
+      files: [{ canonicalPath: cap.canonicalPath, relativePath: cap.fileName, sizeBytes: buf.byteLength }],
+    });
+  }
   let recentId: string | undefined;
   if (params.recordRecent) {
     const rec = fileCapabilities.registerTrustedRecentFile(cap.canonicalPath);
@@ -212,6 +245,7 @@ async function openAuthorizedFileForWindow(params: {
   return {
     filePath: cap.fileName,
     fileToken: cap.token,
+    ...(dicomStudyToken ? { dicomStudyToken } : {}),
     canWrite: cap.canWrite,
     recentId,
     fileName: cap.fileName,
@@ -221,11 +255,48 @@ async function openAuthorizedFileForWindow(params: {
   };
 }
 
+function openAuthorizedDicomFolderForWindow(dirPath: string, ownerWindowId: number): DicomFolderOpenResult {
+  const MAX_DICOM_STUDY_FILES = 4096;
+  const MAX_DICOM_STUDY_BYTES = 2 * 1024 * 1024 * 1024;
+  const scan = collectDicomFilesInDirectory(dirPath, {
+    maxFiles: MAX_DICOM_STUDY_FILES,
+    maxTotalBytes: MAX_DICOM_STUDY_BYTES,
+  });
+  const studyToken = dicomStudyBroker.registerDiskStudy({
+    ownerWindowId,
+    realRoot: scan.realRoot,
+    files: scan.files,
+  });
+  return {
+    folderName: path.basename(scan.realRoot) || 'DICOM Series',
+    studyToken,
+    fileManifest: scan.files.map((f) => ({ fileName: f.relativePath, sizeBytes: f.sizeBytes })),
+    files: [],
+    truncated: scan.truncated,
+    totalBytes: scan.totalBytes,
+    rejectedCount: scan.rejectedOutsideRoot.length,
+    usedDicomDir: scan.usedDicomDir,
+  };
+}
+
 function openOrQueueFilePath(filePath: string): void {
   try {
     const validated = validateRawFilePath(filePath);
     if (!fs.existsSync(validated)) return;
     const realTarget = fs.realpathSync(validated);
+    const stat = fs.statSync(realTarget);
+    if (stat.isDirectory()) {
+      if (studioWindow && !studioWindow.isDestroyed()) {
+        const targetWin = studioWindow;
+        const folder = openAuthorizedDicomFolderForWindow(realTarget, targetWin.webContents.id);
+        if (!targetWin.isDestroyed() && folder.fileManifest && folder.fileManifest.length > 0) {
+          targetWin.webContents.send('app:open-dicom-folder', folder);
+        }
+      } else {
+        pendingDicomFolderToOpen = realTarget;
+      }
+      return;
+    }
     if (studioWindow && !studioWindow.isDestroyed()) {
       const targetWin = studioWindow;
       void openAuthorizedFileForWindow({
@@ -302,6 +373,7 @@ function createStudioWindow(): void {
   studioWindow.webContents.on('did-start-navigation', (_event, _navUrl, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       fileCapabilities.revokeAllForWindow(studioWcId);
+      dicomStudyBroker.revokeAllForWindow(studioWcId);
     }
   });
 
@@ -315,6 +387,7 @@ function createStudioWindow(): void {
 
   studioWindow.on('closed', () => {
     fileCapabilities.revokeAllForWindow(studioWcId);
+    dicomStudyBroker.revokeAllForWindow(studioWcId);
     studioWindow = null;
     closeAllAudienceWindows(true);
     clearCachedAudienceState();
@@ -322,6 +395,7 @@ function createStudioWindow(): void {
 }
 
 function clearCachedAudienceState(): void {
+  dicomStudyBroker.cancelPendingRelayRequests();
   syncCoordinator.clearCachedState();
 }
 
@@ -698,44 +772,77 @@ function registerIpcHandlers(): void {
     } satisfies FileOpenResult;
   });
 
-  handleAuthorized('dialog:open-dicom-folder', async (): Promise<DicomFolderOpenResult | null> => {
+  handleAuthorized('dialog:open-dicom-folder', async (auth): Promise<DicomFolderOpenResult | null> => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Open DICOM Series / Folder',
       properties: ['openDirectory'],
     };
     const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
     if (result.canceled || result.filePaths.length === 0) return null;
+    return openAuthorizedDicomFolderForWindow(result.filePaths[0], auth.webContentsId);
+  });
 
-    const MAX_IPC_SERIES_BYTES = 180 * 1024 * 1024;
-    const scan = collectDicomFilesInDirectory(result.filePaths[0], {
-      maxFiles: 400,
-      maxTotalBytes: MAX_IPC_SERIES_BYTES,
+  handleAuthorized('dicom:read-study-file', (auth, _e, req: unknown) => {
+    const valid = assertValidDicomStudyFileRequest(req);
+    return dicomStudyBroker.readFile({
+      studyToken: valid.studyToken,
+      fileName: valid.fileName,
+      syncGeneration: valid.syncGeneration,
+      role: auth.role,
+      senderWebContentsId: auth.webContentsId,
+      getActiveAudienceSync: () => syncCoordinator.getActiveDicomSync(),
     });
-    const files: DicomFolderFilePayload[] = [];
-    let totalBytes = 0;
-    let truncated = scan.truncated;
-    for (const entry of scan.files) {
-      const buf = await fs.promises.readFile(entry.canonicalPath);
-      if (totalBytes + buf.byteLength > MAX_IPC_SERIES_BYTES) {
-        truncated = true;
-        break;
-      }
-      totalBytes += buf.byteLength;
-      files.push({
-        fileName: entry.relativePath,
-        base64: buf.toString('base64'),
-        sizeBytes: buf.byteLength,
-      });
-    }
+  });
 
-    return {
-      folderName: path.basename(scan.realRoot) || 'DICOM Series',
-      files,
-      truncated,
-      totalBytes,
-      rejectedCount: scan.rejectedOutsideRoot.length,
-      usedDicomDir: scan.usedDicomDir,
-    };
+  handleAuthorized('dicom:verify-study-manifest', (auth, _e, req: unknown) => {
+    const raw = req && typeof req === 'object' ? (req as { studyToken?: unknown; syncGeneration?: unknown }) : {};
+    const studyToken = assertValidDicomStudyToken(raw.studyToken);
+    let syncGeneration: number | undefined;
+    if (raw.syncGeneration !== undefined) {
+      if (typeof raw.syncGeneration !== 'number' || !Number.isInteger(raw.syncGeneration) || raw.syncGeneration < 0) {
+        throw new Error('Invalid DICOM manifest syncGeneration.');
+      }
+      syncGeneration = raw.syncGeneration;
+    }
+    return dicomStudyBroker.verifyStudyManifest({
+      studyToken,
+      syncGeneration,
+      role: auth.role,
+      senderWebContentsId: auth.webContentsId,
+      activeAudienceSync: syncCoordinator.getActiveDicomSync(),
+    });
+  });
+
+  handleAuthorized('dicom:register-relay-study', (auth, _e, req: unknown) => {
+    const valid = assertValidDicomRelayRegistration(req);
+    return dicomStudyBroker.registerRelayStudy({
+      ownerWindowId: auth.webContentsId,
+      docId: valid.docId,
+      fileManifest: valid.fileManifest,
+    });
+  });
+
+  handleAuthorized('dicom:release-study', (auth, _e, studyToken: unknown) => {
+    const validToken = assertValidDicomStudyToken(studyToken);
+    return dicomStudyBroker.revokeStudy(validToken, auth.webContentsId);
+  });
+
+  onAuthorized('dicom:relay-slice-response', (auth, _e, res: unknown) => {
+    const valid = assertValidDicomRelayResponse(res);
+    dicomStudyBroker.resolveRelaySliceResponse(auth.webContentsId, valid);
+  });
+
+  onAuthorized('dicom:relay-manifest-response', (auth, _e, res: unknown) => {
+    const valid = assertValidDicomRelayManifestResponse(res);
+    dicomStudyBroker.resolveRelayManifestCheckResponse(auth.webContentsId, valid);
+  });
+
+  onAuthorized('audience:dicom-sync-status', (_auth, _e, status: unknown) => {
+    const validStatus = assertValidDicomSyncStatus(status);
+    const accepted = syncCoordinator.updateAudienceDicomSyncStatus(validStatus);
+    if (accepted && studioWindow && !studioWindow.isDestroyed()) {
+      studioWindow.webContents.send('audience:dicom-sync-status', accepted);
+    }
   });
 
   handleAuthorized('file:read-authorized', async (auth, _e, fileToken: unknown) => {
@@ -964,6 +1071,12 @@ function registerIpcHandlers(): void {
 
   onAuthorized('audience:sync', (_auth, _e, payload: unknown) => {
     const validPayload = assertValidAudienceSyncPayload(payload);
+    if (validPayload.dicomSync !== undefined) {
+      const gen = validPayload.dicomSync ? validPayload.dicomSync.syncGeneration : Number.MAX_SAFE_INTEGER;
+      dicomStudyBroker.cancelPendingRelayRequests({ belowSyncGeneration: gen });
+    } else if (validPayload.document && validPayload.document.sourceFormat !== 'dicom') {
+      dicomStudyBroker.cancelPendingRelayRequests();
+    }
     const { outboundPayload } = syncCoordinator.processStudioSync(validPayload);
     for (const entry of audienceWindows.values()) {
       if (!entry.replacing && !entry.win.isDestroyed()) {
@@ -1100,6 +1213,17 @@ function registerIpcHandlers(): void {
     return null;
   });
 
+  handleAuthorized('app:consume-pending-dicom-folder', (auth) => {
+    if (pendingDicomFolderToOpen && fs.existsSync(pendingDicomFolderToOpen)) {
+      const target = pendingDicomFolderToOpen;
+      pendingDicomFolderToOpen = null;
+      if (fs.statSync(target).isDirectory()) {
+        return openAuthorizedDicomFolderForWindow(target, auth.webContentsId);
+      }
+    }
+    return null;
+  });
+
   handleAuthorized('app:info', (auth) => ({
     version: app.getVersion(),
     platform: process.platform,
@@ -1130,6 +1254,8 @@ if (hasSingleInstanceLock) {
     const launchedFile = extractLaunchFilePath(commandLine, {
       appPath: app.getAppPath(),
       existsSync: fs.existsSync,
+      isDirectorySync: (p) => fs.statSync(p).isDirectory(),
+      allowDirectories: true,
     });
     if (launchedFile) {
       openOrQueueFilePath(launchedFile);
@@ -1242,13 +1368,21 @@ if (hasSingleInstanceLock) {
     const cliArg = extractLaunchFilePath(process.argv, {
       appPath: app.getAppPath(),
       existsSync: fs.existsSync,
+      isDirectorySync: (p) => fs.statSync(p).isDirectory(),
+      allowDirectories: true,
     });
     if (cliArg) {
       try {
         const validated = validateRawFilePath(cliArg);
-        pendingFileToOpen = fs.realpathSync(validated);
+        const realCliTarget = fs.realpathSync(validated);
+        if (fs.statSync(realCliTarget).isDirectory()) {
+          pendingDicomFolderToOpen = realCliTarget;
+        } else {
+          pendingFileToOpen = realCliTarget;
+        }
       } catch {
         pendingFileToOpen = null;
+        pendingDicomFolderToOpen = null;
       }
     }
 

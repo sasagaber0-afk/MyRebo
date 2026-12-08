@@ -1,8 +1,10 @@
 import type { DicomSeriesSummary, DicomSliceMeta } from '@shared/dicomModel';
 import type { SlideFlowDocument, SlideModel, SlideSection } from '@shared/documentModel';
+import type { DicomStudyFileEntry } from '@shared/ipc';
 import { createBlankDocument, makeId } from '@engine/document/documentFactory';
 import { parseDicomPart10, type ParsedDicomFrame } from './dicomParser';
 import { dicomRuntimeStore, DicomSliceStore } from './dicomPixelPipeline';
+import { dicomWorkerPool } from './dicomWorkerPool';
 
 function resolveSeriesReferenceNormal(group: Array<{ meta: DicomSliceMeta }>): [number, number, number] {
   const candidates: Array<{ normal: [number, number, number]; count: number; key: string }> = [];
@@ -105,46 +107,15 @@ export function sortDicomSlicesInPatientSpace<T extends { meta: DicomSliceMeta }
   return sortedAll;
 }
 
-export function loadDicomFilesIntoDocument(
-  files: Array<{ fileName: string; bytes: Uint8Array }>,
+function buildDocumentFromSortedFrames(
+  sortedFrames: ParsedDicomFrame[],
+  parseWarnings: SlideFlowDocument['warnings'],
   options: {
+    docId?: string;
     title?: string;
     filePath?: string;
-    store?: DicomSliceStore;
-  } = {}
+  }
 ): SlideFlowDocument {
-  const allFrames: ParsedDicomFrame[] = [];
-  const rawFiles: Array<{ fileName: string; bytes: Uint8Array }> = [];
-  const parseWarnings: SlideFlowDocument['warnings'] = [];
-
-  for (const f of files) {
-    try {
-      const parsed = parseDicomPart10(f.bytes, { fileName: f.fileName });
-      if (parsed.unsupportedCodecReason) {
-        parseWarnings.push({
-          code: 'DICOM_UNSUPPORTED_CODEC',
-          severity: 'warning',
-          message: `${f.fileName}: ${parsed.unsupportedCodecReason}`,
-        });
-      }
-      allFrames.push(...parsed.frames);
-      rawFiles.push({ fileName: f.fileName, bytes: f.bytes });
-    } catch (err) {
-      parseWarnings.push({
-        code: 'DICOM_PARSE_SKIPPED',
-        severity: 'warning',
-        message: `${f.fileName}: ${err instanceof Error ? err.message : String(err)}`,
-      });
-    }
-  }
-
-  if (allFrames.length === 0) {
-    throw new Error(
-      parseWarnings[0]?.message || 'No valid DICOM image instances were found in the selected source.'
-    );
-  }
-
-  const sortedFrames = sortDicomSlicesInPatientSpace(allFrames);
   const firstMeta = sortedFrames[0].meta;
   const fallbackTitle =
     options.title ||
@@ -154,6 +125,9 @@ export function loadDicomFilesIntoDocument(
     'DICOM Series';
 
   const doc = createBlankDocument(fallbackTitle);
+  if (options.docId) {
+    doc.id = options.docId;
+  }
   doc.sourceFormat = 'dicom';
   doc.readOnlySource = true;
   doc.filePath = options.filePath;
@@ -164,9 +138,6 @@ export function loadDicomFilesIntoDocument(
     Math.min(960, Math.round((960 * firstMeta.rows) / Math.max(1, firstMeta.columns)))
   );
   doc.warnings = parseWarnings;
-
-  const store = options.store ?? dicomRuntimeStore;
-  store.registerDocumentSlices(doc.id, sortedFrames, rawFiles);
 
   const sections: SlideSection[] = [];
   const seriesSummaries: DicomSeriesSummary[] = [];
@@ -213,5 +184,216 @@ export function loadDicomFilesIntoDocument(
   doc.slides = slides;
   doc.sections = sections;
   doc.dicomSeries = seriesSummaries;
+  return doc;
+}
+
+export function loadDicomFilesIntoDocument(
+  files: Array<{ fileName: string; bytes: Uint8Array }>,
+  options: {
+    title?: string;
+    filePath?: string;
+    store?: DicomSliceStore;
+    blobSource?: {
+      sourceKind: 'disk-backed' | 'blob-backed';
+      studyToken?: string;
+      readFileBytes: (fileName: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
+      onRelease?: () => void;
+    };
+  } = {}
+): SlideFlowDocument {
+  const allFrames: ParsedDicomFrame[] = [];
+  const rawFiles: Array<{ fileName: string; bytes: Uint8Array }> = [];
+  const manifestEntries: Array<DicomStudyFileEntry & { sliceKeys?: string[] }> = [];
+  const parseWarnings: SlideFlowDocument['warnings'] = [];
+
+  for (const f of files) {
+    try {
+      const parsed = parseDicomPart10(f.bytes, { fileName: f.fileName });
+      if (parsed.unsupportedCodecReason) {
+        parseWarnings.push({
+          code: 'DICOM_UNSUPPORTED_CODEC',
+          severity: 'warning',
+          message: `${f.fileName}: ${parsed.unsupportedCodecReason}`,
+        });
+      }
+      allFrames.push(...parsed.frames);
+      rawFiles.push({ fileName: f.fileName, bytes: f.bytes });
+      manifestEntries.push({
+        fileName: f.fileName,
+        sizeBytes: f.bytes.byteLength,
+        sliceKeys: parsed.frames.map((fr) => fr.sliceKey),
+      });
+    } catch (err) {
+      parseWarnings.push({
+        code: 'DICOM_PARSE_SKIPPED',
+        severity: 'warning',
+        message: `${f.fileName}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  if (allFrames.length === 0) {
+    throw new Error(
+      parseWarnings[0]?.message || 'No valid DICOM image instances were found in the selected source.'
+    );
+  }
+
+  const sortedFrames = sortDicomSlicesInPatientSpace(allFrames);
+  const doc = buildDocumentFromSortedFrames(sortedFrames, parseWarnings, options);
+
+  const store = options.store ?? dicomRuntimeStore;
+  if (options.blobSource) {
+    store.registerDocumentSource(doc.id, {
+      docId: doc.id,
+      studyToken: options.blobSource.studyToken,
+      sourceKind: options.blobSource.sourceKind,
+      fileManifest: manifestEntries,
+      readFileBytes: options.blobSource.readFileBytes,
+      onRelease: options.blobSource.onRelease,
+    });
+    store.registerDocumentSlices(doc.id, sortedFrames);
+  } else {
+    store.registerDocumentSource(doc.id, {
+      docId: doc.id,
+      sourceKind: 'memory-only',
+      fileManifest: manifestEntries,
+      readFileBytes: async () => null,
+    });
+    store.registerDocumentSlices(doc.id, sortedFrames, rawFiles);
+  }
+
+  return doc;
+}
+
+export async function loadDicomStudyFromSource(params: {
+  title?: string;
+  filePath?: string;
+  fileManifest: DicomStudyFileEntry[];
+  studyToken?: string;
+  sourceKind: 'disk-backed' | 'blob-backed';
+  readFileBytes: (fileName: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
+  onRelease?: () => void;
+  store?: DicomSliceStore;
+  concurrency?: number;
+  signal?: AbortSignal;
+}): Promise<SlideFlowDocument> {
+  const store = params.store ?? dicomRuntimeStore;
+  const docId = makeId('doc');
+  const total = params.fileManifest.length;
+  const concurrency = Math.max(1, Math.min(8, params.concurrency ?? 4));
+  const perFileResults: Array<{
+    fileEntry: DicomStudyFileEntry;
+    frames?: ParsedDicomFrame[];
+    warning?: SlideFlowDocument['warnings'][number];
+  }> = new Array(total);
+
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < total) {
+      if (params.signal?.aborted) {
+        const err = new Error('DICOM study load cancelled');
+        err.name = 'AbortError';
+        throw err;
+      }
+      const idx = cursor++;
+      const fileEntry = params.fileManifest[idx];
+      try {
+        const bytes = await params.readFileBytes(fileEntry.fileName, params.signal);
+        if (!bytes) {
+          perFileResults[idx] = {
+            fileEntry,
+            warning: {
+              code: 'DICOM_READ_FAILED',
+              severity: 'warning',
+              message: `${fileEntry.fileName}: Unable to read authorized DICOM file bytes.`,
+            },
+          };
+          continue;
+        }
+        const parsed = await dicomWorkerPool.decodeDicomFile(docId, fileEntry.fileName, bytes, {
+          signal: params.signal,
+          priority: 'high',
+        });
+        perFileResults[idx] = {
+          fileEntry,
+          frames: parsed.frames,
+          ...(parsed.unsupportedCodecReason
+            ? {
+                warning: {
+                  code: 'DICOM_UNSUPPORTED_CODEC',
+                  severity: 'warning',
+                  message: `${fileEntry.fileName}: ${parsed.unsupportedCodecReason}`,
+                },
+              }
+            : {}),
+        };
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw err;
+        }
+        perFileResults[idx] = {
+          fileEntry,
+          warning: {
+            code: 'DICOM_PARSE_SKIPPED',
+            severity: 'warning',
+            message: `${fileEntry.fileName}: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        };
+      }
+    }
+  };
+
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, () => runWorker())
+    );
+  } catch (err) {
+    dicomWorkerPool.cancelDocument(docId);
+    params.onRelease?.();
+    throw err;
+  }
+
+  const allFrames: ParsedDicomFrame[] = [];
+  const parseWarnings: SlideFlowDocument['warnings'] = [];
+  const verifiedManifest: Array<DicomStudyFileEntry & { sliceKeys?: string[] }> = [];
+
+  for (const res of perFileResults) {
+    if (!res) continue;
+    if (res.warning) parseWarnings.push(res.warning);
+    if (res.frames && res.frames.length > 0) {
+      allFrames.push(...res.frames);
+      verifiedManifest.push({
+        fileName: res.fileEntry.fileName,
+        sizeBytes: res.fileEntry.sizeBytes,
+        sliceKeys: res.frames.map((fr) => fr.sliceKey),
+      });
+    }
+  }
+
+  if (allFrames.length === 0) {
+    params.onRelease?.();
+    throw new Error(
+      parseWarnings[0]?.message || 'No valid DICOM image instances were found in the selected source.'
+    );
+  }
+
+  const sortedFrames = sortDicomSlicesInPatientSpace(allFrames);
+  const doc = buildDocumentFromSortedFrames(sortedFrames, parseWarnings, {
+    docId,
+    title: params.title,
+    filePath: params.filePath,
+  });
+
+  store.registerDocumentSource(doc.id, {
+    docId: doc.id,
+    studyToken: params.studyToken,
+    sourceKind: params.sourceKind,
+    fileManifest: verifiedManifest,
+    readFileBytes: params.readFileBytes,
+    onRelease: params.onRelease,
+  });
+  // Register decoded frames in LRU without storing all raw files in RAM
+  store.registerDocumentSlices(doc.id, sortedFrames);
+
   return doc;
 }

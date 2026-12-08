@@ -31,9 +31,21 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+export interface DicomSingleFileSourceOption {
+  sourceKind: 'disk-backed' | 'blob-backed';
+  studyToken?: string;
+  readFileBytes: (fileName: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
+  onRelease?: () => void;
+}
+
 export async function loadDocumentFromBytes(
   bytes: Uint8Array,
-  options: { filePath?: string; fileName: string; extension?: string }
+  options: {
+    filePath?: string;
+    fileName: string;
+    extension?: string;
+    dicomStudySource?: DicomSingleFileSourceOption;
+  }
 ): Promise<SlideFlowDocument> {
   const ext = (options.extension ?? options.fileName.split('.').pop() ?? 'pptx').toLowerCase();
   if (ext === 'pdf') {
@@ -48,6 +60,7 @@ export async function loadDocumentFromBytes(
   if (ext === 'dcm' || ext === 'dicom' || ext === 'ima' || isDicomMagic(bytes)) {
     return loadDicomFilesIntoDocument([{ fileName: options.fileName, bytes }], {
       filePath: options.filePath,
+      ...(options.dicomStudySource ? { blobSource: options.dicomStudySource } : {}),
     });
   }
   const mediaInfo = inferMediaMimeType(ext);
@@ -92,7 +105,12 @@ export async function loadDocumentFromBytes(
 
 export async function loadDocumentFromBase64(
   base64: string,
-  options: { filePath?: string; fileName: string; extension?: string }
+  options: {
+    filePath?: string;
+    fileName: string;
+    extension?: string;
+    dicomStudySource?: DicomSingleFileSourceOption;
+  }
 ): Promise<SlideFlowDocument> {
   return loadDocumentFromBytes(base64ToUint8Array(base64), options);
 }

@@ -178,6 +178,116 @@ export type AudienceInputEvent = AudienceInputPayload & {
   clientSeq?: number;
 };
 
+export interface DicomStudyFileEntry {
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface DicomAudienceSyncFileSpec {
+  fileName: string;
+  sizeBytes: number;
+  sliceKeys: string[];
+}
+
+export interface DicomAudienceSyncDescriptor {
+  docId: string;
+  syncGeneration: number;
+  studyToken: string;
+  sourceKind: 'disk-backed' | 'studio-relay';
+  expectedSliceCount: number;
+  expectedFileCount: number;
+  totalBytes: number;
+  fileManifest: DicomAudienceSyncFileSpec[];
+}
+
+export type DicomAudienceSyncPhase = 'idle' | 'syncing' | 'ready' | 'incomplete' | 'error';
+
+export interface DicomAudienceSyncStatus {
+  docId: string | null;
+  syncGeneration: number;
+  phase: DicomAudienceSyncPhase;
+  expectedSliceCount: number;
+  expectedFileCount: number;
+  verifiedFileCount: number;
+  hydratedSliceCount: number;
+  activeSliceReady: boolean;
+  missingFiles: string[];
+  errorMessage?: string;
+}
+
+export interface DicomReadStudyFileRequest {
+  studyToken: string;
+  fileName: string;
+  syncGeneration?: number;
+}
+
+export interface DicomReadStudyFileResult {
+  ok: boolean;
+  fileName: string;
+  bytes?: Uint8Array;
+  code?:
+    | 'STALE_SYNC_GENERATION'
+    | 'UNAUTHORIZED'
+    | 'NOT_FOUND'
+    | 'SYMLINK_ESCAPE'
+    | 'CANCELLED'
+    | 'RELAY_FAILED'
+    | 'LIMIT_EXCEEDED';
+  message?: string;
+}
+
+export interface DicomVerifyStudyManifestRequest {
+  studyToken: string;
+  syncGeneration?: number;
+}
+
+export interface DicomVerifyStudyManifestResult {
+  ok: boolean;
+  expectedFileCount: number;
+  verifiedFileCount: number;
+  missingFiles: string[];
+  totalBytes: number;
+  code?: 'STALE_SYNC_GENERATION' | 'UNAUTHORIZED' | 'NOT_FOUND';
+  message?: string;
+}
+
+export interface DicomRelayRegistrationRequest {
+  docId: string;
+  fileManifest: DicomStudyFileEntry[];
+}
+
+export interface DicomRelaySliceRequestPayload {
+  requestId: string;
+  docId: string;
+  studyToken: string;
+  syncGeneration: number;
+  fileName: string;
+}
+
+export interface DicomRelaySliceResponsePayload {
+  requestId: string;
+  ok: boolean;
+  bytes?: Uint8Array;
+  code?: 'NOT_FOUND' | 'CANCELLED' | 'RELAY_FAILED';
+  message?: string;
+}
+
+export interface DicomRelayManifestCheckRequestPayload {
+  requestId: string;
+  docId: string;
+  studyToken: string;
+  syncGeneration: number;
+  fileNames: string[];
+}
+
+export interface DicomRelayManifestCheckResponsePayload {
+  requestId: string;
+  ok: boolean;
+  verifiedFileCount: number;
+  missingFiles: string[];
+  message?: string;
+}
+
 export interface AudienceSyncPayload {
   document?: SlideFlowDocument | null;
   annotations?: Record<string, AnnotationItem[]>;
@@ -185,6 +295,8 @@ export interface AudienceSyncPayload {
   syncSeq?: number;
   viewportOwner?: ControlSourceRole;
   pdfBytesBase64?: string | null;
+  dicomSync?: DicomAudienceSyncDescriptor | null;
+  /** @deprecated Legacy inline buffer map kept only for internal unit test compatibility; production sync uses dicomSync */
   dicomSliceBuffers?: Record<string, string>;
   presenterState: LivePresenterState;
 }
@@ -192,6 +304,7 @@ export interface AudienceSyncPayload {
 export interface FileOpenResult {
   filePath: string;
   fileToken?: string;
+  dicomStudyToken?: string;
   canWrite?: boolean;
   recentId?: string;
   fileName: string;
@@ -228,6 +341,8 @@ export interface DicomFolderFilePayload {
 
 export interface DicomFolderOpenResult {
   folderName: string;
+  studyToken?: string;
+  fileManifest?: DicomStudyFileEntry[];
   files: DicomFolderFilePayload[];
   truncated: boolean;
   totalBytes: number;

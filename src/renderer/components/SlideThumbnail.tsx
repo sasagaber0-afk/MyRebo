@@ -32,6 +32,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [assetTick, setAssetTick] = useState(0);
+  const [dicomReadyTick, setDicomReadyTick] = useState(0);
   const [settledWidth, setSettledWidth] = useState(width);
 
   useEffect(() => {
@@ -75,10 +76,21 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
   }, [visible, hasImages, renderer, slide.id, thumbnailService]);
 
   useEffect(() => {
+    if (!visible || doc.sourceFormat !== 'dicom' || !slide.dicomMeta) return;
+    const targetSliceKey = slide.dicomMeta.sliceKey;
+    return dicomRuntimeStore.subscribeSliceReady((readyDocId, readySliceKey) => {
+      if (readyDocId === doc.id && readySliceKey === targetSliceKey) {
+        setDicomReadyTick((t) => t + 1);
+      }
+    });
+  }, [visible, doc.id, doc.sourceFormat, slide.dicomMeta?.sliceKey]);
+
+  useEffect(() => {
     if (!visible) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
+    let restoreAbort: AbortController | null = null;
 
     const rafId = window.requestAnimationFrame(() => {
       if (cancelled) return;
@@ -98,6 +110,18 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = '#020617';
         ctx.fillRect(0, 0, targetW, targetH);
+
+        if (!entry && !meta.unsupportedCodecReason && dicomRuntimeStore.hasSliceSource(doc.id, meta.sliceKey)) {
+          restoreAbort = new AbortController();
+          void dicomRuntimeStore
+            .ensureSlice(doc.id, meta.sliceKey, { priority: 'low', signal: restoreAbort.signal })
+            .then((restored) => {
+              if (!cancelled && restored) {
+                setDicomReadyTick((t) => t + 1);
+              }
+            })
+            .catch(() => {});
+        }
 
         const drawOverlayAnnotations = () => {
           if (!annotations || annotations.length === 0) return;
@@ -188,6 +212,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
 
     return () => {
       cancelled = true;
+      restoreAbort?.abort();
       window.cancelAnimationFrame(rafId);
     };
   }, [
@@ -199,6 +224,7 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
     settledHeight,
     annotations,
     assetTick,
+    dicomReadyTick,
     thumbnailService,
   ]);
 

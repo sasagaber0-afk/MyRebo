@@ -834,7 +834,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             pctx.textBaseline = 'middle';
             const msg =
               inp.slide.dicomMeta.unsupportedCodecReason ||
-              'DICOM pixel buffer unloaded or awaiting sync hydration.';
+              (dicomRuntimeStore.hasSliceSource(inp.doc.id, inp.slide.dicomMeta.sliceKey)
+                ? 'Loading DICOM slice…'
+                : 'DICOM pixel buffer unloaded or awaiting sync hydration.');
             pctx.fillText(msg, dx + dw / 2, dy + dh / 2, Math.max(120, dw - 48));
           }
         } else if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
@@ -1066,8 +1068,71 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (laserRafRef.current !== null) window.cancelAnimationFrame(laserRafRef.current);
       if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
       if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
+      for (const bmp of dicomBitmapCacheRef.current.values()) {
+        bmp?.close?.();
+      }
+      dicomBitmapCacheRef.current.clear();
+      dicomBitmapPendingRef.current.clear();
     };
   }, []);
+
+  // Release cached JPEG ImageBitmaps belonging to switched/closed documents
+  useEffect(() => {
+    const prefix = `${doc.id}::`;
+    for (const [k, bmp] of [...dicomBitmapCacheRef.current.entries()]) {
+      if (!k.startsWith(prefix)) {
+        dicomBitmapCacheRef.current.delete(k);
+        bmp?.close?.();
+      }
+    }
+  }, [doc.id]);
+
+  // Subscribe to async DICOM slice restoration / Audience sync readiness & trigger on-demand reload on cache miss
+  useEffect(() => {
+    if (doc.sourceFormat !== 'dicom' || !slide.dicomMeta || whiteboard?.active) return;
+    const targetSliceKey = slide.dicomMeta.sliceKey;
+    const unsubReady = dicomRuntimeStore.subscribeSliceReady((readyDocId, readySliceKey) => {
+      if (readyDocId === doc.id && readySliceKey === targetSliceKey) {
+        setDicomBitmapTick((t) => t + 1);
+      }
+    });
+
+    const ac = new AbortController();
+    const curCached = dicomRuntimeStore.getSlice(doc.id, targetSliceKey);
+    if (!curCached && !slide.dicomMeta.unsupportedCodecReason && dicomRuntimeStore.hasSliceSource(doc.id, targetSliceKey)) {
+      void dicomRuntimeStore
+        .ensureSlice(doc.id, targetSliceKey, { priority: 'high', signal: ac.signal })
+        .then((restored) => {
+          if (!ac.signal.aborted && restored) {
+            setDicomBitmapTick((t) => t + 1);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const curIdx = doc.slides.findIndex((s) => s.id === slide.id);
+    if (curIdx >= 0) {
+      for (const offset of [1, -1]) {
+        const adj = doc.slides[curIdx + offset];
+        const am = adj?.dicomMeta;
+        if (
+          am &&
+          !am.unsupportedCodecReason &&
+          !dicomRuntimeStore.getSlice(doc.id, am.sliceKey) &&
+          dicomRuntimeStore.hasSliceSource(doc.id, am.sliceKey)
+        ) {
+          void dicomRuntimeStore
+            .ensureSlice(doc.id, am.sliceKey, { priority: 'low', signal: ac.signal })
+            .catch(() => {});
+        }
+      }
+    }
+
+    return () => {
+      ac.abort();
+      unsubReady();
+    };
+  }, [doc.id, doc.sourceFormat, doc.slides, slide.id, slide.dicomMeta?.sliceKey, slide.dicomMeta?.unsupportedCodecReason, whiteboard?.active]);
 
   // Subscribe to progressive image decoding readiness
   useEffect(() => {
@@ -2719,6 +2784,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   );
 
   const dicomCornerOverlay = useMemo(() => {
+    void dicomBitmapTick;
     if (mode === 'edit' || whiteboard?.active || !slide.dicomMeta) return null;
     const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
     const effWl =
@@ -2733,7 +2799,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }),
       burnInWarning: resolveDicomBurnInWarning(slide.dicomMeta),
     };
-  }, [doc.id, doc.slides, slide.id, slide.dicomMeta, mode, whiteboard?.active, dicomWindowLevel, dicomPrivacyMask]);
+  }, [doc.id, doc.slides, slide.id, slide.dicomMeta, mode, whiteboard?.active, dicomWindowLevel, dicomPrivacyMask, dicomBitmapTick]);
 
   const activeTool = annotationSettings?.tool ?? 'none';
   const fitVpEdge = fitSlide(viewport.viewportWidth, viewport.viewportHeight, doc.slideWidth, doc.slideHeight, 32);

@@ -3,7 +3,17 @@ import type {
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
+  DicomAudienceSyncStatus,
   DicomFolderOpenResult,
+  DicomReadStudyFileRequest,
+  DicomReadStudyFileResult,
+  DicomRelayManifestCheckRequestPayload,
+  DicomRelayManifestCheckResponsePayload,
+  DicomRelayRegistrationRequest,
+  DicomRelaySliceRequestPayload,
+  DicomRelaySliceResponsePayload,
+  DicomVerifyStudyManifestRequest,
+  DicomVerifyStudyManifestResult,
   DisplayDescriptor,
   DisplayPreferences,
   FileOpenResult,
@@ -23,6 +33,18 @@ export interface SlideFlowBridge {
   openMediaDialog: () => Promise<FileOpenResult | null>;
   openDicomFolderDialog: () => Promise<DicomFolderOpenResult | null>;
   openSessionDialog: () => Promise<SessionFileOpenResult | null>;
+  readDicomStudyFile: (req: DicomReadStudyFileRequest) => Promise<DicomReadStudyFileResult>;
+  verifyDicomStudyManifest: (req: DicomVerifyStudyManifestRequest) => Promise<DicomVerifyStudyManifestResult>;
+  registerDicomRelayStudy: (req: DicomRelayRegistrationRequest) => Promise<string>;
+  releaseDicomStudy: (studyToken: string) => Promise<boolean>;
+  onDicomRelaySliceRequest: (cb: (req: DicomRelaySliceRequestPayload) => void) => () => void;
+  sendDicomRelaySliceResponse: (res: DicomRelaySliceResponsePayload) => void;
+  onDicomRelayManifestRequest: (cb: (req: DicomRelayManifestCheckRequestPayload) => void) => () => void;
+  sendDicomRelayManifestResponse: (res: DicomRelayManifestCheckResponsePayload) => void;
+  sendAudienceDicomSyncStatus: (status: DicomAudienceSyncStatus) => void;
+  onAudienceDicomSyncStatus: (cb: (status: DicomAudienceSyncStatus) => void) => () => void;
+  onOpenDicomFolderRequest: (cb: (folder: DicomFolderOpenResult) => void) => () => void;
+  consumePendingDicomFolder: () => Promise<DicomFolderOpenResult | null>;
   readAuthorizedFile: (fileToken: string) => Promise<FileOpenResult>;
   saveFileDialog: (options: SaveFileOptions) => Promise<SaveFileResult | null>;
   writeAuthorizedFile: (fileToken: string, base64: string) => Promise<boolean>;
@@ -76,6 +98,34 @@ const api: SlideFlowBridge = {
   openMediaDialog: () => ipcRenderer.invoke('dialog:open-media'),
   openDicomFolderDialog: () => ipcRenderer.invoke('dialog:open-dicom-folder'),
   openSessionDialog: () => ipcRenderer.invoke('file:open-session-dialog'),
+  readDicomStudyFile: (req) => ipcRenderer.invoke('dicom:read-study-file', req),
+  verifyDicomStudyManifest: (req) => ipcRenderer.invoke('dicom:verify-study-manifest', req),
+  registerDicomRelayStudy: (req) => ipcRenderer.invoke('dicom:register-relay-study', req),
+  releaseDicomStudy: (studyToken) => ipcRenderer.invoke('dicom:release-study', studyToken),
+  onDicomRelaySliceRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, req: DicomRelaySliceRequestPayload) => cb(req);
+    ipcRenderer.on('dicom:relay-slice-request', handler);
+    return () => ipcRenderer.removeListener('dicom:relay-slice-request', handler);
+  },
+  sendDicomRelaySliceResponse: (res) => ipcRenderer.send('dicom:relay-slice-response', res),
+  onDicomRelayManifestRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, req: DicomRelayManifestCheckRequestPayload) => cb(req);
+    ipcRenderer.on('dicom:relay-manifest-request', handler);
+    return () => ipcRenderer.removeListener('dicom:relay-manifest-request', handler);
+  },
+  sendDicomRelayManifestResponse: (res) => ipcRenderer.send('dicom:relay-manifest-response', res),
+  sendAudienceDicomSyncStatus: (status) => ipcRenderer.send('audience:dicom-sync-status', status),
+  onAudienceDicomSyncStatus: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: DicomAudienceSyncStatus) => cb(status);
+    ipcRenderer.on('audience:dicom-sync-status', handler);
+    return () => ipcRenderer.removeListener('audience:dicom-sync-status', handler);
+  },
+  onOpenDicomFolderRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, folder: DicomFolderOpenResult) => cb(folder);
+    ipcRenderer.on('app:open-dicom-folder', handler);
+    return () => ipcRenderer.removeListener('app:open-dicom-folder', handler);
+  },
+  consumePendingDicomFolder: () => ipcRenderer.invoke('app:consume-pending-dicom-folder'),
   readAuthorizedFile: (fileToken) => ipcRenderer.invoke('file:read-authorized', fileToken),
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),
   writeAuthorizedFile: (fileToken, base64) => ipcRenderer.invoke('file:write-authorized', fileToken, base64),

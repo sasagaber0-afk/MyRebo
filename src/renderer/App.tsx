@@ -50,6 +50,8 @@ import {
   type AnnotationDeltaOp,
   type CameraBookmark,
   type ControlAuthorityMode,
+  type DicomAudienceSyncStatus,
+  type DicomFolderOpenResult,
   type DisplayDescriptor,
   type DisplayPreferences,
   type FileOpenResult,
@@ -108,9 +110,12 @@ import {
   setSlideHidden,
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
+import { buildAudienceDicomSyncDescriptor } from '@engine/dicom/audienceDicomSync';
 import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { dicomWorkerPool } from '@engine/dicom/dicomWorkerPool';
+import { getMprVolumeCacheStats } from '@engine/dicom/mprVolume';
 import { isDicomMagic } from '@engine/dicom/dicomParser';
-import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
+import { loadDicomFilesIntoDocument, loadDicomStudyFromSource } from '@engine/dicom/dicomSeries';
 import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
 import { acquirePdfLease, getPdfBase64, releasePdfBundle } from '@engine/parser/pdfParser';
 import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
@@ -434,6 +439,9 @@ export const App: React.FC = () => {
     void api.consumePendingFile().then((pending) => {
       if (pending) void openFileResult(pending);
     });
+    void api.consumePendingDicomFolder?.().then((pendingFolder) => {
+      if (pendingFolder) void openDicomFolderResultRef.current?.(pendingFolder);
+    });
 
     const unsubDisp = api.onDisplaysChanged((nextDisplays, reason) => {
       setDisplays(nextDisplays);
@@ -445,11 +453,72 @@ export const App: React.FC = () => {
     });
 
     const unsubAudClosed = api.onAudienceClosed(() => {
+      setAudienceDicomSyncStatus(null);
       setPresenterState((prev) => ({ ...prev, audienceConnected: false }));
     });
 
     const unsubOpenReq = api.onOpenFileRequest((file) => {
       void openFileResult(file);
+    });
+    const unsubOpenDicomReq = api.onOpenDicomFolderRequest?.((folder) => {
+      void openDicomFolderResultRef.current?.(folder);
+    });
+    const unsubRelaySliceReq = api.onDicomRelaySliceRequest?.((req) => {
+      void dicomRuntimeStore
+        .getOrLoadRawFileBytes(req.docId, req.fileName)
+        .then((bytes) => {
+          if (!bytes) {
+            api.sendDicomRelaySliceResponse?.({
+              requestId: req.requestId,
+              ok: false,
+              code: 'NOT_FOUND',
+              message: `Slice "${req.fileName}" unavailable in Studio source.`,
+            });
+            return;
+          }
+          api.sendDicomRelaySliceResponse?.({
+            requestId: req.requestId,
+            ok: true,
+            bytes,
+          });
+        })
+        .catch((err) => {
+          api.sendDicomRelaySliceResponse?.({
+            requestId: req.requestId,
+            ok: false,
+            code: 'RELAY_FAILED',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        });
+    });
+    const unsubRelayManifestReq = api.onDicomRelayManifestRequest?.((req) => {
+      const src = dicomRuntimeStore.getDocumentSource(req.docId);
+      const manifestSet = new Set(src?.fileManifest.map((m) => m.fileName) ?? []);
+      const missingFiles: string[] = [];
+      let verifiedFileCount = 0;
+      for (const fname of req.fileNames) {
+        if (manifestSet.has(fname) || dicomRuntimeStore.getRawFileBytes(req.docId, fname)) {
+          verifiedFileCount += 1;
+        } else {
+          missingFiles.push(fname);
+        }
+      }
+      api.sendDicomRelayManifestResponse?.({
+        requestId: req.requestId,
+        ok: Boolean(src) && missingFiles.length === 0,
+        verifiedFileCount,
+        missingFiles,
+        ...(!src ? { message: 'Studio DICOM document source is closed.' } : {}),
+      });
+    });
+    const unsubAudienceDicomStatus = api.onAudienceDicomSyncStatus?.((status) => {
+      setAudienceDicomSyncStatus(status);
+      if (status.phase === 'incomplete' || status.phase === 'error') {
+        showToast(
+          status.errorMessage || `Audience DICOM sync ${status.phase}: ${status.missingFiles.length} missing slice(s).`,
+          5500
+        );
+      }
     });
 
     void api.getUpdateState?.().then((snap) => {
@@ -463,6 +532,10 @@ export const App: React.FC = () => {
       unsubDisp();
       unsubAudClosed();
       unsubOpenReq();
+      unsubOpenDicomReq?.();
+      unsubRelaySliceReq?.();
+      unsubRelayManifestReq?.();
+      unsubAudienceDicomStatus?.();
       unsubSettingsChanged?.();
       unsubUpdateState?.();
     };
@@ -507,8 +580,24 @@ export const App: React.FC = () => {
     const onBeforeUnload = () => {
       releaseAllDocRuntimeResources(sessionsRef.current.map((s) => s.doc));
     };
+    (window as unknown as Record<string, unknown>).__slideflowReadTelemetry = () => ({
+      role: 'studio',
+      activeDocId: activeDocRef.current?.id ?? null,
+      openDocCount: sessionsRef.current.length,
+      openDocs: sessionsRef.current.map((s) => ({
+        id: s.doc.id,
+        title: s.doc.title,
+        sourceFormat: s.doc.sourceFormat,
+        slideCount: s.doc.slides.length,
+        activeSlideIndex: s.activeSlideIndex,
+      })),
+      store: dicomRuntimeStore.getStats(),
+      worker: dicomWorkerPool.getWorkerStats(),
+      mpr: getMprVolumeCacheStats(),
+    });
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, []);
@@ -617,6 +706,12 @@ export const App: React.FC = () => {
   const lastSentAnnVersionRef = useRef(-1);
   const pendingDeltaRef = useRef<AnnotationDeltaOp | null>(null);
   const wasAudienceConnectedRef = useRef(false);
+  const dicomSyncGenRef = useRef(0);
+  const lastSyncedDicomKeyRef = useRef<string | null>(null);
+  const dicomRelayRegisteringRef = useRef<Set<string>>(new Set());
+  const [dicomRelayTick, setDicomRelayTick] = useState(0);
+  const [audienceDicomSyncStatus, setAudienceDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
+  const openDicomFolderResultRef = useRef<((folder: DicomFolderOpenResult) => Promise<void>) | null>(null);
 
   const queueAnnotationDelta = useCallback((delta: AnnotationDeltaOp) => {
     if (pendingDeltaRef.current === null) {
@@ -911,6 +1006,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!window.slideflow || !presenterState.audienceConnected) {
       wasAudienceConnectedRef.current = false;
+      lastSyncedDicomKeyRef.current = null;
       return;
     }
     const justConnected = !wasAudienceConnectedRef.current;
@@ -953,14 +1049,66 @@ export const App: React.FC = () => {
         lightweightAudienceDoc.sourceFormat === 'pdf'
           ? getPdfBase64(lightweightAudienceDoc.id) ?? null
           : null;
-      if (lightweightAudienceDoc.sourceFormat === 'dicom') {
-        const dicomBuffers = dicomRuntimeStore.exportDocumentRawBuffers(lightweightAudienceDoc.id);
-        if (dicomBuffers) {
-          payload.dicomSliceBuffers = dicomBuffers;
-        }
+      if (lightweightAudienceDoc.sourceFormat !== 'dicom') {
+        lastSyncedDicomKeyRef.current = null;
+        payload.dicomSync = null;
       }
       lastSentDocRef.current = lightweightAudienceDoc;
     }
+
+    if (lightweightAudienceDoc.sourceFormat === 'dicom') {
+      const docSource = dicomRuntimeStore.getDocumentSource(lightweightAudienceDoc.id);
+      if (docSource?.studyToken) {
+        const syncKey = `${lightweightAudienceDoc.id}::${docSource.studyToken}`;
+        if (justConnected || docChanged || lastSyncedDicomKeyRef.current !== syncKey) {
+          dicomSyncGenRef.current += 1;
+          lastSyncedDicomKeyRef.current = syncKey;
+          payload.dicomSync = buildAudienceDicomSyncDescriptor({
+            doc: lightweightAudienceDoc,
+            syncGeneration: dicomSyncGenRef.current,
+            studyToken: docSource.studyToken,
+            sourceKind: docSource.sourceKind === 'disk-backed' ? 'disk-backed' : 'studio-relay',
+          });
+        }
+      } else if (
+        docSource &&
+        docSource.fileManifest.length > 0 &&
+        window.slideflow.registerDicomRelayStudy &&
+        !dicomRelayRegisteringRef.current.has(lightweightAudienceDoc.id)
+      ) {
+        const targetDocId = lightweightAudienceDoc.id;
+        dicomRelayRegisteringRef.current.add(targetDocId);
+        void window.slideflow
+          .registerDicomRelayStudy({
+            docId: targetDocId,
+            fileManifest: docSource.fileManifest.map((m) => ({
+              fileName: m.fileName,
+              sizeBytes: m.sizeBytes,
+            })),
+          })
+          .then((token) => {
+            dicomRelayRegisteringRef.current.delete(targetDocId);
+            const liveSource = dicomRuntimeStore.getDocumentSource(targetDocId);
+            if (!liveSource) {
+              void window.slideflow?.releaseDicomStudy?.(token);
+              return;
+            }
+            const prevRelease = liveSource.onRelease;
+            liveSource.studyToken = token;
+            liveSource.onRelease = () => {
+              prevRelease?.();
+              void window.slideflow?.releaseDicomStudy?.(token);
+            };
+            setDicomRelayTick((t) => t + 1);
+          })
+          .catch(() => {
+            dicomRelayRegisteringRef.current.delete(targetDocId);
+          });
+      } else if ((justConnected || docChanged) && !docSource) {
+        payload.dicomSync = null;
+      }
+    }
+
     if (justConnected || annChanged) {
       const queuedDelta = !justConnected ? pendingDeltaRef.current : null;
       pendingDeltaRef.current = null;
@@ -993,6 +1141,7 @@ export const App: React.FC = () => {
     dicomWindowLevel,
     dicomPrivacyMask,
     mediaStates,
+    dicomRelayTick,
   ]);
 
   const compareDoc = useMemo(
@@ -1045,10 +1194,26 @@ export const App: React.FC = () => {
 
   const openFileResult = useCallback(async (file: FileOpenResult) => {
     try {
+      const studyToken = file.dicomStudyToken;
       const parsed = await loadDocumentFromBase64(file.base64, {
         filePath: file.filePath,
         fileName: file.fileName,
         extension: file.extension,
+        ...(studyToken && typeof window.slideflow?.readDicomStudyFile === 'function'
+          ? {
+              dicomStudySource: {
+                sourceKind: 'disk-backed' as const,
+                studyToken,
+                readFileBytes: async (fileName: string) => {
+                  const res = await window.slideflow!.readDicomStudyFile({ studyToken, fileName });
+                  return res.ok && res.bytes ? res.bytes : null;
+                },
+                onRelease: () => {
+                  void window.slideflow?.releaseDicomStudy?.(studyToken);
+                },
+              },
+            }
+          : {}),
       });
       parsed.fileToken = file.fileToken;
       if (file.canWrite === false) {
@@ -1087,16 +1252,36 @@ export const App: React.FC = () => {
     if (res) await openFileResult(res);
   }, [openFileResult]);
 
-  const handleOpenDicomFolder = useCallback(async () => {
-    if (!window.slideflow?.openDicomFolderDialog) return;
+  const openDicomFolderResult = useCallback(async (folder: DicomFolderOpenResult) => {
     try {
-      const folder = await window.slideflow.openDicomFolderDialog();
-      if (!folder) return;
-      const decodedFiles = folder.files.map((f) => ({
-        fileName: f.fileName,
-        bytes: base64ToUint8Array(f.base64),
-      }));
-      const parsed = loadDicomFilesIntoDocument(decodedFiles, { title: folder.folderName });
+      let parsed: SlideFlowDocument;
+      if (
+        folder.studyToken &&
+        folder.fileManifest &&
+        folder.fileManifest.length > 0 &&
+        typeof window.slideflow?.readDicomStudyFile === 'function'
+      ) {
+        const studyToken = folder.studyToken;
+        parsed = await loadDicomStudyFromSource({
+          title: folder.folderName,
+          fileManifest: folder.fileManifest,
+          studyToken,
+          sourceKind: 'disk-backed',
+          readFileBytes: async (fileName) => {
+            const res = await window.slideflow!.readDicomStudyFile({ studyToken, fileName });
+            return res.ok && res.bytes ? res.bytes : null;
+          },
+          onRelease: () => {
+            void window.slideflow?.releaseDicomStudy?.(studyToken);
+          },
+        });
+      } else {
+        const decodedFiles = (folder.files ?? []).map((f) => ({
+          fileName: f.fileName,
+          bytes: f.base64 ? base64ToUint8Array(f.base64) : new Uint8Array(0),
+        }));
+        parsed = loadDicomFilesIntoDocument(decodedFiles, { title: folder.folderName });
+      }
       setSessions((prev) => [
         ...prev,
         {
@@ -1114,13 +1299,28 @@ export const App: React.FC = () => {
         liveViewportLatestRef.current = next;
         return next;
       });
-      const truncNotice = folder.truncated ? ' (series capped cleanly at safety limit)' : '';
+      const truncNotice = folder.truncated ? ' (series reached configured file cap)' : '';
       const rejectNotice = folder.rejectedCount > 0 ? ` · ${folder.rejectedCount} unsafe symlink(s) skipped` : '';
       showToast(`Loaded DICOM ${parsed.slides.length} slice(s)${truncNotice}${rejectNotice}`);
     } catch (err) {
+      if (folder.studyToken) {
+        void window.slideflow?.releaseDicomStudy?.(folder.studyToken);
+      }
       showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [showToast, syncSessionSwitch]);
+  openDicomFolderResultRef.current = openDicomFolderResult;
+
+  const handleOpenDicomFolder = useCallback(async () => {
+    if (!window.slideflow?.openDicomFolderDialog) return;
+    try {
+      const folder = await window.slideflow.openDicomFolderDialog();
+      if (!folder) return;
+      await openDicomFolderResult(folder);
+    } catch (err) {
+      showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [openDicomFolderResult, showToast]);
 
   const handleSaveAs = useCallback(async () => {
     try {
@@ -3158,14 +3358,26 @@ export const App: React.FC = () => {
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const files = [...e.dataTransfer.files];
-      const dicomBatch: Array<{ fileName: string; bytes: Uint8Array }> = [];
+      const dicomDropFiles = new Map<string, File>();
+      const dicomManifest: Array<{ fileName: string; sizeBytes: number }> = [];
       for (const f of files) {
         const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
-        const buf = new Uint8Array(await f.arrayBuffer());
-        if (['dcm', 'dicom', 'ima'].includes(ext) || (!ext && isDicomMagic(buf)) || isDicomMagic(buf)) {
-          dicomBatch.push({ fileName: f.name, bytes: buf });
+        let isDicomFile = ['dcm', 'dicom', 'ima'].includes(ext);
+        if (!isDicomFile) {
+          const head = new Uint8Array(await f.slice(0, 132).arrayBuffer());
+          isDicomFile = isDicomMagic(head);
+        }
+        if (isDicomFile) {
+          let uniqueName = f.name;
+          let dupIdx = 1;
+          while (dicomDropFiles.has(uniqueName)) {
+            uniqueName = `${dupIdx++}_${f.name}`;
+          }
+          dicomDropFiles.set(uniqueName, f);
+          dicomManifest.push({ fileName: uniqueName, sizeBytes: f.size });
           continue;
         }
+        const buf = new Uint8Array(await f.arrayBuffer());
         if (['pptx', 'pptm', 'ppsx', 'ppt', 'pdf'].includes(ext) || Boolean(inferMediaMimeType(ext))) {
           const parsed = await loadDocumentFromBytes(buf, { fileName: f.name, extension: ext });
           setSessions((prev) => [
@@ -3195,10 +3407,21 @@ export const App: React.FC = () => {
           });
         }
       }
-      if (dicomBatch.length > 0) {
+      if (dicomManifest.length > 0) {
         try {
-          const parsed = loadDicomFilesIntoDocument(dicomBatch, {
-            title: dicomBatch.length === 1 ? dicomBatch[0].fileName : `DICOM Drop (${dicomBatch.length} files)`,
+          const firstName = dicomManifest[0].fileName;
+          const parsed = await loadDicomStudyFromSource({
+            title: dicomManifest.length === 1 ? firstName : `DICOM Drop (${dicomManifest.length} files)`,
+            fileManifest: dicomManifest,
+            sourceKind: 'blob-backed',
+            readFileBytes: async (fileName) => {
+              const fileObj = dicomDropFiles.get(fileName);
+              if (!fileObj) return null;
+              return new Uint8Array(await fileObj.arrayBuffer());
+            },
+            onRelease: () => {
+              dicomDropFiles.clear();
+            },
           });
           setSessions((prev) => [
             ...prev,
@@ -3219,6 +3442,7 @@ export const App: React.FC = () => {
           });
           showToast(`Loaded DICOM ${parsed.slides.length} slice(s)`);
         } catch (err) {
+          dicomDropFiles.clear();
           showToast(`Failed to open dropped DICOM: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
@@ -3322,6 +3546,9 @@ export const App: React.FC = () => {
   return (
     <div
       className={controlsModes.smartBoard.largeTouchUi ? 'sf-large-touch-ui' : undefined}
+      data-studio-doc-id={activeDoc.id}
+      data-studio-slide-count={activeDoc.slides.length}
+      data-audience-dicom-phase={audienceDicomSyncStatus?.phase ?? 'idle'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDropOnApp}
       style={{

@@ -8,6 +8,8 @@ import {
   type AudienceSyncPayload,
   type ControlAuthorityMode,
   type ControlSourceRole,
+  type DicomAudienceSyncDescriptor,
+  type DicomAudienceSyncStatus,
   type LivePresenterState,
   type NormalizedAudienceViewport,
 } from '../shared/ipc';
@@ -65,7 +67,9 @@ export class MultiDisplaySyncCoordinator {
   private cachedAnnotations: Record<string, AnnotationItem[]> | undefined = undefined;
   private cachedPdfBytesBase64: string | null | undefined = undefined;
   private cachedMediaStates: Record<string, MediaPlaybackState> | undefined = undefined;
+  private cachedDicomSync: DicomAudienceSyncDescriptor | null | undefined = undefined;
   private cachedDicomSliceBuffers: Record<string, string> | undefined = undefined;
+  private lastDicomSyncStatus: DicomAudienceSyncStatus | null = null;
   private cachedDicomWindowLevel: DicomWindowLevel | null | undefined = undefined;
   private cachedDicomPrivacyMask: boolean | undefined = undefined;
   private cachedPresenterState: LivePresenterState | null = null;
@@ -104,7 +108,9 @@ export class MultiDisplaySyncCoordinator {
     this.cachedAnnotations = undefined;
     this.cachedPdfBytesBase64 = undefined;
     this.cachedMediaStates = undefined;
+    this.cachedDicomSync = undefined;
     this.cachedDicomSliceBuffers = undefined;
+    this.lastDicomSyncStatus = null;
     this.cachedDicomWindowLevel = undefined;
     this.cachedDicomPrivacyMask = undefined;
     this.cachedPresenterState = null;
@@ -126,6 +132,29 @@ export class MultiDisplaySyncCoordinator {
     this.cachedAnnotations = applyAnnotationDeltaToMap(this.cachedAnnotations ?? {}, delta);
   }
 
+  public getActiveDicomSync(): DicomAudienceSyncDescriptor | null {
+    return this.cachedDicomSync ?? null;
+  }
+
+  public updateAudienceDicomSyncStatus(status: DicomAudienceSyncStatus): DicomAudienceSyncStatus | null {
+    if (!this.cachedDicomSync) {
+      return null;
+    }
+    // Discard stale status reports from earlier sync generations or switched studies
+    if (
+      status.syncGeneration < this.cachedDicomSync.syncGeneration ||
+      (status.docId && status.docId !== this.cachedDicomSync.docId)
+    ) {
+      return null;
+    }
+    this.lastDicomSyncStatus = structuredClone(status);
+    return this.lastDicomSyncStatus;
+  }
+
+  public getAudienceDicomSyncStatus(): DicomAudienceSyncStatus | null {
+    return this.lastDicomSyncStatus ? structuredClone(this.lastDicomSyncStatus) : null;
+  }
+
   public processStudioSync(
     payload: AudienceSyncPayload,
     nowMs = Date.now()
@@ -135,7 +164,9 @@ export class MultiDisplaySyncCoordinator {
     if (payload.document !== undefined) {
       this.cachedDoc = payload.document ?? null;
       if (payload.document?.sourceFormat !== 'dicom') {
+        this.cachedDicomSync = undefined;
         this.cachedDicomSliceBuffers = undefined;
+        this.lastDicomSyncStatus = null;
         this.cachedDicomWindowLevel = undefined;
         this.cachedDicomPrivacyMask = undefined;
       }
@@ -143,7 +174,12 @@ export class MultiDisplaySyncCoordinator {
     if (payload.pdfBytesBase64 !== undefined) {
       this.cachedPdfBytesBase64 = payload.pdfBytesBase64;
     }
-    if (payload.dicomSliceBuffers !== undefined) {
+    if (payload.dicomSync !== undefined) {
+      this.cachedDicomSync = payload.dicomSync ? structuredClone(payload.dicomSync) : null;
+      this.cachedDicomSliceBuffers = undefined;
+      this.lastDicomSyncStatus = null;
+    }
+    if (payload.dicomSliceBuffers !== undefined && this.cachedDicomSync === undefined) {
       this.cachedDicomSliceBuffers = payload.dicomSliceBuffers;
     }
     if (payload.presenterState.dicomWindowLevel !== undefined) {
@@ -291,6 +327,7 @@ export class MultiDisplaySyncCoordinator {
       document: this.cachedDoc,
       annotations: this.cachedAnnotations,
       pdfBytesBase64: this.cachedPdfBytesBase64,
+      ...(this.cachedDicomSync !== undefined ? { dicomSync: structuredClone(this.cachedDicomSync) } : {}),
       ...(this.cachedDicomSliceBuffers !== undefined ? { dicomSliceBuffers: this.cachedDicomSliceBuffers } : {}),
       syncSeq: this.syncSeq,
       ...(this.viewportOwner ? { viewportOwner: this.viewportOwner } : {}),

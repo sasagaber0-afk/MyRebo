@@ -1,10 +1,39 @@
 import { resolveDicomValueUnit, type DicomSliceMeta, type DicomWindowLevel } from '@shared/dicomModel';
+import type { DicomStudyFileEntry } from '@shared/ipc';
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
-import { DICOM_LIMITS, parseDicomPart10, type DicomTypedPixels, type ParsedDicomFrame } from './dicomParser';
+import {
+  DICOM_LIMITS,
+  parseDicomPart10,
+  type DicomTypedPixels,
+  type ParsedDicomFrame,
+  type ParsedDicomInstance,
+} from './dicomParser';
+import { dicomWorkerPool } from './dicomWorkerPool';
 
 export interface StoredDicomSlice extends ParsedDicomFrame {
   docId: string;
   byteLength: number;
+}
+
+export interface DicomDocumentSource {
+  docId: string;
+  studyToken?: string;
+  sourceKind: 'disk-backed' | 'blob-backed' | 'audience-ipc' | 'memory-only';
+  fileManifest: Array<DicomStudyFileEntry & { sliceKeys?: string[] }>;
+  readFileBytes: (fileName: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
+  onRelease?: () => void;
+}
+
+export interface DicomSliceStoreOptions {
+  maxDecodedBytes?: number;
+  maxRawBytes?: number;
+  maxRawBytesPerDoc?: number;
+  decodeFile?: (
+    docId: string,
+    fileName: string,
+    bytes: Uint8Array,
+    opts?: { signal?: AbortSignal; priority?: 'high' | 'low' }
+  ) => Promise<ParsedDicomInstance>;
 }
 
 export interface DicomStoreStats {
@@ -12,6 +41,15 @@ export interface DicomStoreStats {
   rawFileCount: number;
   totalBytes: number;
   maxBytes: number;
+  rawBytesTotal: number;
+  maxRawBytes: number;
+  maxRawBytesPerDoc: number;
+  evictionCount: number;
+  rawEvictionCount: number;
+  redecodeCount: number;
+  inFlightCount: number;
+  sourceDocCount: number;
+  indexedSliceCount: number;
 }
 
 export function computeAutoWindowLevel(
@@ -229,35 +267,289 @@ export function samplePixelValueAt(
   return { raw: sampled.raw, hu: sampled.value, unit: sampled.unit };
 }
 
+interface RawFileCacheEntry {
+  docId: string;
+  fileName: string;
+  bytes: Uint8Array;
+  byteLength: number;
+}
+
+interface SliceSourceIndexEntry {
+  docId: string;
+  sliceKey: string;
+  fileName: string;
+  frameIndex: number;
+  unsupportedCodecReason?: string;
+}
+
+interface InFlightWaiter {
+  sliceKey: string;
+  resolve: (slice: StoredDicomSlice | null) => void;
+  reject: (err: unknown) => void;
+  cleanupAbort?: () => void;
+}
+
+interface InFlightFileDecodeJob {
+  docId: string;
+  fileName: string;
+  abortController: AbortController;
+  waiters: Set<InFlightWaiter>;
+  cancelled: boolean;
+}
+
+function createStoreAbortError(message = 'DICOM slice request cancelled'): Error {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
 export class DicomSliceStore {
   private readonly maxBytes: number;
+  private readonly maxRawBytes: number;
+  private readonly maxRawBytesPerDoc: number;
+  private readonly decodeFileFn: (
+    docId: string,
+    fileName: string,
+    bytes: Uint8Array,
+    opts?: { signal?: AbortSignal; priority?: 'high' | 'low' }
+  ) => Promise<ParsedDicomInstance>;
+
   private slices = new Map<string, StoredDicomSlice>();
   private docSliceKeys = new Map<string, Set<string>>();
-  private rawFiles = new Map<string, { docId: string; fileName: string; bytes: Uint8Array }>();
+  private sliceSources = new Map<string, SliceSourceIndexEntry>();
+  private docSourceKeys = new Map<string, Set<string>>();
+  private rawFiles = new Map<string, RawFileCacheEntry>();
   private docRawKeys = new Map<string, Set<string>>();
-  private sliceBytesTotal = 0;
+  private rawBytesByDoc = new Map<string, number>();
+  private docSources = new Map<string, DicomDocumentSource>();
+  private docAbortControllers = new Map<string, AbortController>();
+  private inFlightByFile = new Map<string, InFlightFileDecodeJob>();
+  private sliceReadyListeners = new Set<(docId: string, sliceKey: string) => void>();
 
-  constructor(maxBytes = 256 * 1024 * 1024) {
-    this.maxBytes = Math.max(1024, maxBytes);
+  private sliceBytesTotal = 0;
+  private rawBytesTotal = 0;
+  private evictionCount = 0;
+  private rawEvictionCount = 0;
+  private redecodeCount = 0;
+
+  constructor(maxBytesOrOptions: number | DicomSliceStoreOptions = 256 * 1024 * 1024) {
+    if (typeof maxBytesOrOptions === 'number') {
+      this.maxBytes = Math.max(1024, maxBytesOrOptions);
+      this.maxRawBytes = 128 * 1024 * 1024;
+      this.maxRawBytesPerDoc = 64 * 1024 * 1024;
+      this.decodeFileFn = (docId, fileName, bytes, opts) =>
+        dicomWorkerPool.decodeDicomFile(docId, fileName, bytes, opts);
+    } else {
+      this.maxBytes = Math.max(1024, maxBytesOrOptions.maxDecodedBytes ?? 256 * 1024 * 1024);
+      this.maxRawBytes = Math.max(1024, maxBytesOrOptions.maxRawBytes ?? 128 * 1024 * 1024);
+      this.maxRawBytesPerDoc = Math.max(
+        1024,
+        Math.min(this.maxRawBytes, maxBytesOrOptions.maxRawBytesPerDoc ?? 64 * 1024 * 1024)
+      );
+      this.decodeFileFn =
+        maxBytesOrOptions.decodeFile ??
+        ((docId, fileName, bytes, opts) =>
+          dicomWorkerPool.decodeDicomFile(docId, fileName, bytes, opts));
+    }
   }
 
   private compositeKey(docId: string, sliceKey: string): string {
     return `${docId}::${sliceKey}`;
   }
 
+  private fileCompositeKey(docId: string, fileName: string): string {
+    return `${docId}::${fileName}`;
+  }
+
   private measureSliceBytes(frame: ParsedDicomFrame): number {
     return (frame.pixels?.byteLength ?? 0) + (frame.encodedFrameBytes?.byteLength ?? 0);
   }
 
-  private evictIfNeeded(): void {
-    while (this.sliceBytesTotal > this.maxBytes && this.slices.size > 0) {
-      const oldestKey = this.slices.keys().next().value;
-      if (!oldestKey) break;
-      const victim = this.slices.get(oldestKey);
-      this.slices.delete(oldestKey);
+  private evictIfNeeded(protectedKey?: string): void {
+    if (this.sliceBytesTotal <= this.maxBytes) return;
+    const keys = [...this.slices.keys()];
+    for (const k of keys) {
+      if (this.sliceBytesTotal <= this.maxBytes) break;
+      if (k === protectedKey && this.slices.size > 1) continue;
+      const victim = this.slices.get(k);
+      this.slices.delete(k);
       if (victim) {
         this.sliceBytesTotal = Math.max(0, this.sliceBytesTotal - victim.byteLength);
-        this.docSliceKeys.get(victim.docId)?.delete(oldestKey);
+        this.docSliceKeys.get(victim.docId)?.delete(k);
+        this.evictionCount += 1;
+      }
+    }
+  }
+
+  private deleteRawKey(rk: string): void {
+    const entry = this.rawFiles.get(rk);
+    if (!entry) return;
+    this.rawFiles.delete(rk);
+    this.rawBytesTotal = Math.max(0, this.rawBytesTotal - entry.byteLength);
+    const prevDocBytes = this.rawBytesByDoc.get(entry.docId) ?? 0;
+    const nextDocBytes = Math.max(0, prevDocBytes - entry.byteLength);
+    if (nextDocBytes === 0) {
+      this.rawBytesByDoc.delete(entry.docId);
+    } else {
+      this.rawBytesByDoc.set(entry.docId, nextDocBytes);
+    }
+    this.docRawKeys.get(entry.docId)?.delete(rk);
+    this.rawEvictionCount += 1;
+  }
+
+  private evictRawIfNeeded(docId: string, protectedKey?: string): void {
+    const docKeySet = this.docRawKeys.get(docId);
+    if (docKeySet) {
+      while ((this.rawBytesByDoc.get(docId) ?? 0) > this.maxRawBytesPerDoc && docKeySet.size > 0) {
+        let evicted = false;
+        for (const rk of docKeySet) {
+          if (rk === protectedKey && docKeySet.size > 1) continue;
+          this.deleteRawKey(rk);
+          evicted = true;
+          break;
+        }
+        if (!evicted) break;
+      }
+    }
+
+    // Prefer evicting raw entries for docs backed by an external source first
+    if (this.rawBytesTotal > this.maxRawBytes) {
+      for (const rk of [...this.rawFiles.keys()]) {
+        if (this.rawBytesTotal <= this.maxRawBytes) break;
+        if (rk === protectedKey && this.rawFiles.size > 1) continue;
+        const entry = this.rawFiles.get(rk);
+        const src = entry ? this.docSources.get(entry.docId) : undefined;
+        if (src && src.sourceKind !== 'memory-only') {
+          this.deleteRawKey(rk);
+        }
+      }
+    }
+
+    while (this.rawBytesTotal > this.maxRawBytes && this.rawFiles.size > 0) {
+      let evicted = false;
+      for (const rk of this.rawFiles.keys()) {
+        if (rk === protectedKey && this.rawFiles.size > 1) continue;
+        this.deleteRawKey(rk);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+  }
+
+  private storeRawFileEntry(docId: string, fileName: string, bytes: Uint8Array): void {
+    const rk = this.fileCompositeKey(docId, fileName);
+    const prev = this.rawFiles.get(rk);
+    if (prev) {
+      this.rawFiles.delete(rk);
+      this.rawBytesTotal = Math.max(0, this.rawBytesTotal - prev.byteLength);
+      this.rawBytesByDoc.set(docId, Math.max(0, (this.rawBytesByDoc.get(docId) ?? 0) - prev.byteLength));
+    }
+
+    // Never exceed per-doc raw cap with a single externally backed file
+    const src = this.docSources.get(docId);
+    if (bytes.byteLength > this.maxRawBytesPerDoc && src && src.sourceKind !== 'memory-only') {
+      return;
+    }
+
+    let rawKeySet = this.docRawKeys.get(docId);
+    if (!rawKeySet) {
+      rawKeySet = new Set<string>();
+      this.docRawKeys.set(docId, rawKeySet);
+    }
+
+    this.rawFiles.set(rk, { docId, fileName, bytes, byteLength: bytes.byteLength });
+    this.rawBytesTotal += bytes.byteLength;
+    this.rawBytesByDoc.set(docId, (this.rawBytesByDoc.get(docId) ?? 0) + bytes.byteLength);
+    rawKeySet.add(rk);
+
+    this.evictRawIfNeeded(docId, rk);
+  }
+
+  private indexSliceSource(docId: string, frame: ParsedDicomFrame): void {
+    const key = this.compositeKey(docId, frame.sliceKey);
+    let sourceSet = this.docSourceKeys.get(docId);
+    if (!sourceSet) {
+      sourceSet = new Set<string>();
+      this.docSourceKeys.set(docId, sourceSet);
+    }
+    this.sliceSources.set(key, {
+      docId,
+      sliceKey: frame.sliceKey,
+      fileName: frame.meta.fileName,
+      frameIndex: frame.meta.frameIndex,
+      ...(frame.meta.unsupportedCodecReason ? { unsupportedCodecReason: frame.meta.unsupportedCodecReason } : {}),
+    });
+    sourceSet.add(key);
+  }
+
+  private insertSliceFrame(docId: string, frame: ParsedDicomFrame, protectedKey?: string): StoredDicomSlice {
+    let sliceKeySet = this.docSliceKeys.get(docId);
+    if (!sliceKeySet) {
+      sliceKeySet = new Set<string>();
+      this.docSliceKeys.set(docId, sliceKeySet);
+    }
+    this.indexSliceSource(docId, frame);
+
+    const key = this.compositeKey(docId, frame.sliceKey);
+    const prev = this.slices.get(key);
+    if (prev) {
+      this.sliceBytesTotal = Math.max(0, this.sliceBytesTotal - prev.byteLength);
+      this.slices.delete(key);
+    }
+    const byteLength = this.measureSliceBytes(frame);
+    const entry: StoredDicomSlice = {
+      ...frame,
+      docId,
+      byteLength,
+    };
+    this.slices.set(key, entry);
+    this.sliceBytesTotal += byteLength;
+    sliceKeySet.add(key);
+    this.evictIfNeeded(protectedKey);
+    return entry;
+  }
+
+  public registerDocumentSource(docId: string, source: DicomDocumentSource): void {
+    this.docSources.set(docId, source);
+    if (!this.docAbortControllers.has(docId)) {
+      this.docAbortControllers.set(docId, new AbortController());
+    }
+    if (!this.docSliceKeys.has(docId)) {
+      this.docSliceKeys.set(docId, new Set());
+    }
+  }
+
+  public getDocumentSource(docId: string): DicomDocumentSource | undefined {
+    return this.docSources.get(docId);
+  }
+
+  public getDocumentSliceSources(docId: string): Array<{ fileName: string; sliceKey: string; frameIndex: number }> {
+    const keys = this.docSourceKeys.get(docId);
+    if (!keys) return [];
+    const out: Array<{ fileName: string; sliceKey: string; frameIndex: number }> = [];
+    for (const k of keys) {
+      const rec = this.sliceSources.get(k);
+      if (rec) {
+        out.push({ fileName: rec.fileName, sliceKey: rec.sliceKey, frameIndex: rec.frameIndex });
+      }
+    }
+    return out;
+  }
+
+  public subscribeSliceReady(cb: (docId: string, sliceKey: string) => void): () => void {
+    this.sliceReadyListeners.add(cb);
+    return () => {
+      this.sliceReadyListeners.delete(cb);
+    };
+  }
+
+  private emitSliceReady(docId: string, sliceKey: string): void {
+    for (const cb of [...this.sliceReadyListeners]) {
+      try {
+        cb(docId, sliceKey);
+      } catch {
+        // Ignore subscriber error
       }
     }
   }
@@ -267,43 +559,29 @@ export class DicomSliceStore {
     frames: ParsedDicomFrame[],
     rawFilesList?: Array<{ fileName: string; bytes: Uint8Array }>
   ): void {
-    let sliceKeySet = this.docSliceKeys.get(docId);
-    if (!sliceKeySet) {
-      sliceKeySet = new Set<string>();
-      this.docSliceKeys.set(docId, sliceKeySet);
+    if (!this.docAbortControllers.has(docId)) {
+      this.docAbortControllers.set(docId, new AbortController());
     }
-
     for (const frame of frames) {
-      const key = this.compositeKey(docId, frame.sliceKey);
-      const prev = this.slices.get(key);
-      if (prev) {
-        this.sliceBytesTotal = Math.max(0, this.sliceBytesTotal - prev.byteLength);
-        this.slices.delete(key);
-      }
-      const byteLength = this.measureSliceBytes(frame);
-      const entry: StoredDicomSlice = {
-        ...frame,
-        docId,
-        byteLength,
-      };
-      this.slices.set(key, entry);
-      this.sliceBytesTotal += byteLength;
-      sliceKeySet.add(key);
+      this.insertSliceFrame(docId, frame);
     }
-
-    this.evictIfNeeded();
 
     if (rawFilesList && rawFilesList.length > 0) {
-      let rawKeySet = this.docRawKeys.get(docId);
-      if (!rawKeySet) {
-        rawKeySet = new Set<string>();
-        this.docRawKeys.set(docId, rawKeySet);
-      }
       for (const rf of rawFilesList) {
-        const rk = `${docId}::${rf.fileName}`;
-        this.rawFiles.set(rk, { docId, fileName: rf.fileName, bytes: rf.bytes });
-        rawKeySet.add(rk);
+        this.storeRawFileEntry(docId, rf.fileName, rf.bytes);
       }
+    }
+  }
+
+  public indexDocumentSlicesWithoutDecoding(docId: string, frames: ParsedDicomFrame[]): void {
+    if (!this.docAbortControllers.has(docId)) {
+      this.docAbortControllers.set(docId, new AbortController());
+    }
+    if (!this.docSliceKeys.has(docId)) {
+      this.docSliceKeys.set(docId, new Set());
+    }
+    for (const frame of frames) {
+      this.indexSliceSource(docId, frame);
     }
   }
 
@@ -317,10 +595,258 @@ export class DicomSliceStore {
     return entry;
   }
 
-  public getRawFileBytes(docId: string, fileName: string): Uint8Array | null {
-    return this.rawFiles.get(`${docId}::${fileName}`)?.bytes ?? null;
+  public hasSliceSource(docId: string, sliceKey: string): boolean {
+    const key = this.compositeKey(docId, sliceKey);
+    if (this.slices.has(key)) return true;
+    const idx = this.sliceSources.get(key);
+    if (!idx || idx.unsupportedCodecReason) return false;
+    if (this.rawFiles.has(this.fileCompositeKey(docId, idx.fileName))) return true;
+    return this.docSources.has(docId);
   }
 
+  public getRawFileBytes(docId: string, fileName: string): Uint8Array | null {
+    const rk = this.fileCompositeKey(docId, fileName);
+    const rec = this.rawFiles.get(rk);
+    if (!rec) return null;
+    // Refresh LRU order
+    this.rawFiles.delete(rk);
+    this.rawFiles.set(rk, rec);
+    return rec.bytes;
+  }
+
+  public async getOrLoadRawFileBytes(
+    docId: string,
+    fileName: string,
+    signal?: AbortSignal
+  ): Promise<Uint8Array | null> {
+    if (signal?.aborted) {
+      throw createStoreAbortError();
+    }
+    const cached = this.getRawFileBytes(docId, fileName);
+    if (cached) return cached;
+    const source = this.docSources.get(docId);
+    if (!source) return null;
+    const bytes = await source.readFileBytes(fileName, signal);
+    if (signal?.aborted) {
+      throw createStoreAbortError();
+    }
+    if (bytes && this.docSliceKeys.has(docId)) {
+      this.storeRawFileEntry(docId, fileName, bytes);
+    }
+    return bytes;
+  }
+
+  public ensureSlice(
+    docId: string,
+    sliceKey: string,
+    opts?: { signal?: AbortSignal; priority?: 'high' | 'low' }
+  ): Promise<StoredDicomSlice | null> {
+    if (opts?.signal?.aborted) {
+      return Promise.reject(createStoreAbortError());
+    }
+    const fast = this.getSlice(docId, sliceKey);
+    if (fast) {
+      return Promise.resolve(fast);
+    }
+
+    const srcIdx = this.sliceSources.get(this.compositeKey(docId, sliceKey));
+    if (!srcIdx || srcIdx.unsupportedCodecReason) {
+      return Promise.resolve(null);
+    }
+
+    const cachedRaw = this.getRawFileBytes(docId, srcIdx.fileName);
+    const docSource = this.docSources.get(docId);
+    if (!cachedRaw && !docSource) {
+      return Promise.resolve(null);
+    }
+
+    const fileKey = this.fileCompositeKey(docId, srcIdx.fileName);
+    let job = this.inFlightByFile.get(fileKey);
+
+    if (!job) {
+      const abortController = new AbortController();
+      const docSignal = this.docAbortControllers.get(docId)?.signal;
+      if (docSignal?.aborted) {
+        return Promise.reject(createStoreAbortError('DICOM document released'));
+      }
+      if (docSignal) {
+        docSignal.addEventListener('abort', () => abortController.abort(), { once: true });
+      }
+      job = {
+        docId,
+        fileName: srcIdx.fileName,
+        abortController,
+        waiters: new Set(),
+        cancelled: false,
+      };
+      this.inFlightByFile.set(fileKey, job);
+      void this.executeFileRestoreJob(fileKey, job, opts?.priority ?? 'high');
+    }
+
+    return new Promise<StoredDicomSlice | null>((resolve, reject) => {
+      const activeJob = job!;
+      const waiter: InFlightWaiter = {
+        sliceKey,
+        resolve,
+        reject,
+      };
+      if (opts?.signal) {
+        const onAbort = () => {
+          activeJob.waiters.delete(waiter);
+          waiter.cleanupAbort = undefined;
+          reject(createStoreAbortError());
+          if (activeJob.waiters.size === 0 && !activeJob.cancelled) {
+            activeJob.cancelled = true;
+            this.inFlightByFile.delete(fileKey);
+            activeJob.abortController.abort();
+          }
+        };
+        waiter.cleanupAbort = () => opts.signal?.removeEventListener('abort', onAbort);
+        opts.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      activeJob.waiters.add(waiter);
+    });
+  }
+
+  private async executeFileRestoreJob(
+    fileKey: string,
+    job: InFlightFileDecodeJob,
+    priority: 'high' | 'low'
+  ): Promise<void> {
+    try {
+      const { docId, fileName, abortController } = job;
+      if (abortController.signal.aborted || !this.docSliceKeys.has(docId)) {
+        throw createStoreAbortError();
+      }
+
+      let bytes = this.getRawFileBytes(docId, fileName);
+      if (!bytes) {
+        const docSource = this.docSources.get(docId);
+        if (!docSource) {
+          if (this.inFlightByFile.get(fileKey) === job) {
+            this.inFlightByFile.delete(fileKey);
+          }
+          for (const w of job.waiters) {
+            w.cleanupAbort?.();
+            w.resolve(null);
+          }
+          job.waiters.clear();
+          return;
+        }
+        bytes = await docSource.readFileBytes(fileName, abortController.signal);
+        if (bytes && this.docSliceKeys.has(docId) && !abortController.signal.aborted) {
+          this.storeRawFileEntry(docId, fileName, bytes);
+        }
+      }
+
+      if (abortController.signal.aborted || job.cancelled || !this.docSliceKeys.has(docId)) {
+        throw createStoreAbortError();
+      }
+      if (!bytes) {
+        if (this.inFlightByFile.get(fileKey) === job) {
+          this.inFlightByFile.delete(fileKey);
+        }
+        for (const w of job.waiters) {
+          w.cleanupAbort?.();
+          w.resolve(null);
+        }
+        job.waiters.clear();
+        return;
+      }
+
+      const parsed = await this.decodeFileFn(docId, fileName, bytes, {
+        signal: abortController.signal,
+        priority,
+      });
+
+      if (abortController.signal.aborted || job.cancelled || !this.docSliceKeys.has(docId)) {
+        throw createStoreAbortError();
+      }
+
+      if (this.inFlightByFile.get(fileKey) === job) {
+        this.inFlightByFile.delete(fileKey);
+      }
+
+      const requestedKeys = new Set([...job.waiters].map((w) => this.compositeKey(docId, w.sliceKey)));
+      const firstProtected = requestedKeys.values().next().value;
+      const insertedByKey = new Map<string, StoredDicomSlice>();
+
+      for (const frame of parsed.frames) {
+        const stored = this.insertSliceFrame(docId, frame, firstProtected);
+        insertedByKey.set(frame.sliceKey, stored);
+      }
+      // Re-touch every requested frame so concurrent waiters never evict each other in the same file
+      for (const w of job.waiters) {
+        this.getSlice(docId, w.sliceKey);
+      }
+
+      this.redecodeCount += 1;
+      for (const frame of parsed.frames) {
+        this.emitSliceReady(docId, frame.sliceKey);
+      }
+
+      for (const w of [...job.waiters]) {
+        w.cleanupAbort?.();
+        const found = insertedByKey.get(w.sliceKey) ?? this.getSlice(docId, w.sliceKey);
+        w.resolve(found ?? null);
+      }
+      job.waiters.clear();
+    } catch (err) {
+      if (this.inFlightByFile.get(fileKey) === job) {
+        this.inFlightByFile.delete(fileKey);
+      }
+      for (const w of [...job.waiters]) {
+        w.cleanupAbort?.();
+        w.reject(err);
+      }
+      job.waiters.clear();
+    }
+  }
+
+  public async ensureSlices(
+    docId: string,
+    sliceKeys: string[],
+    opts?: {
+      signal?: AbortSignal;
+      concurrency?: number;
+      priority?: 'high' | 'low';
+      onProgress?: (done: number, total: number) => void;
+    }
+  ): Promise<Map<string, StoredDicomSlice>> {
+    const uniqueKeys = [...new Set(sliceKeys)];
+    const results = new Map<string, StoredDicomSlice>();
+    let done = 0;
+    const total = uniqueKeys.length;
+    const concurrency = Math.max(1, Math.min(8, opts?.concurrency ?? 4));
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < total) {
+        if (opts?.signal?.aborted) {
+          throw createStoreAbortError();
+        }
+        const myIdx = cursor++;
+        const sk = uniqueKeys[myIdx];
+        const slice = await this.ensureSlice(docId, sk, {
+          signal: opts?.signal,
+          priority: opts?.priority ?? 'high',
+        });
+        if (slice) {
+          results.set(sk, slice);
+        }
+        done += 1;
+        opts?.onProgress?.(done, total);
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, () => worker()));
+    return results;
+  }
+
+  /**
+   * @deprecated Production Audience sync uses DicomStudyBroker streaming rather than base64 bulk export.
+   * Explicitly throws instead of silently truncating studies over maxTotalBytes.
+   */
   public exportDocumentRawBuffers(docId: string, maxTotalBytes = 180 * 1024 * 1024): Record<string, string> | undefined {
     const rawKeySet = this.docRawKeys.get(docId);
     if (!rawKeySet || rawKeySet.size === 0) return undefined;
@@ -329,7 +855,11 @@ export class DicomSliceStore {
     for (const rk of rawKeySet) {
       const rec = this.rawFiles.get(rk);
       if (!rec) continue;
-      if (total + rec.bytes.byteLength > maxTotalBytes) break;
+      if (total + rec.bytes.byteLength > maxTotalBytes) {
+        throw new Error(
+          `DICOM study exceeds synchronous raw buffer export limit (${maxTotalBytes} bytes). Use on-demand study broker streaming.`
+        );
+      }
       total += rec.bytes.byteLength;
       out[rec.fileName] = uint8ArrayToBase64(rec.bytes);
     }
@@ -358,6 +888,37 @@ export class DicomSliceStore {
   }
 
   public releaseDocument(docId: string): void {
+    const docAbort = this.docAbortControllers.get(docId);
+    if (docAbort) {
+      docAbort.abort();
+      this.docAbortControllers.delete(docId);
+    }
+
+    for (const [fk, job] of [...this.inFlightByFile.entries()]) {
+      if (job.docId === docId) {
+        job.cancelled = true;
+        this.inFlightByFile.delete(fk);
+        job.abortController.abort();
+        for (const w of [...job.waiters]) {
+          w.cleanupAbort?.();
+          w.reject(createStoreAbortError('DICOM document closed'));
+        }
+        job.waiters.clear();
+      }
+    }
+
+    dicomWorkerPool.cancelDocument(docId);
+
+    const docSource = this.docSources.get(docId);
+    this.docSources.delete(docId);
+    if (docSource?.onRelease) {
+      try {
+        docSource.onRelease();
+      } catch {
+        // Ignore release callback failures during teardown
+      }
+    }
+
     const keys = this.docSliceKeys.get(docId);
     if (keys) {
       for (const k of keys) {
@@ -370,12 +931,29 @@ export class DicomSliceStore {
       this.docSliceKeys.delete(docId);
     }
 
+    const sKeys = this.docSourceKeys.get(docId);
+    if (sKeys) {
+      for (const sk of sKeys) {
+        this.sliceSources.delete(sk);
+      }
+      this.docSourceKeys.delete(docId);
+    }
+
     const rKeys = this.docRawKeys.get(docId);
     if (rKeys) {
-      for (const rk of rKeys) {
-        this.rawFiles.delete(rk);
+      for (const rk of [...rKeys]) {
+        const rec = this.rawFiles.get(rk);
+        if (rec) {
+          this.rawBytesTotal = Math.max(0, this.rawBytesTotal - rec.byteLength);
+          this.rawFiles.delete(rk);
+        }
       }
       this.docRawKeys.delete(docId);
+    }
+    this.rawBytesByDoc.delete(docId);
+
+    if (this.docSources.size === 0 && this.docSliceKeys.size === 0) {
+      dicomWorkerPool.dispose();
     }
   }
 
@@ -385,6 +963,15 @@ export class DicomSliceStore {
       rawFileCount: this.rawFiles.size,
       totalBytes: this.sliceBytesTotal,
       maxBytes: this.maxBytes,
+      rawBytesTotal: this.rawBytesTotal,
+      maxRawBytes: this.maxRawBytes,
+      maxRawBytesPerDoc: this.maxRawBytesPerDoc,
+      evictionCount: this.evictionCount,
+      rawEvictionCount: this.rawEvictionCount,
+      redecodeCount: this.redecodeCount,
+      inFlightCount: this.inFlightByFile.size,
+      sourceDocCount: this.docSources.size,
+      indexedSliceCount: this.sliceSources.size,
     };
   }
 }

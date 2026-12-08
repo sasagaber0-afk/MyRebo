@@ -7,6 +7,7 @@ import {
   extractMprPlaneRgba,
   getOrBuildMprVolume,
   mapPlaneClickToCursor,
+  releaseMprVolume,
   sampleMprCursorValue,
   stepMprCursorAlongPlane,
   validateSeriesForMpr,
@@ -322,11 +323,80 @@ export const MprViewer: React.FC<MprViewerProps> = ({
 }) => {
   const activeSlide = doc.slides[activeSlideIndex] ?? doc.slides[0];
   const seriesUid = activeSlide?.dicomMeta?.seriesInstanceUid;
+  const [restoreTick, setRestoreTick] = useState(0);
+  const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      releaseMprVolume(doc.id);
+    };
+  }, [doc.id]);
+
+  const targetSlides = useMemo(
+    () => doc.slides.filter((s) => s.dicomMeta && (!seriesUid || s.dicomMeta.seriesInstanceUid === seriesUid)),
+    [doc.slides, seriesUid]
+  );
+
+  const preflightCompat = useMemo(() => {
+    const metaInputs = targetSlides
+      .map((s) => (s.dicomMeta ? { meta: s.dicomMeta, pixels: undefined } : null))
+      .filter((x): x is { meta: NonNullable<typeof activeSlide.dicomMeta>; pixels: undefined } => Boolean(x));
+    return validateSeriesForMpr(metaInputs, { ignoreMissingPixels: true });
+  }, [targetSlides]);
+
+  useEffect(() => {
+    setRestoreError(null);
+    if (!preflightCompat.compatible || !seriesUid) {
+      setRestoreProgress(null);
+      return;
+    }
+    const missingKeys: string[] = [];
+    for (const s of targetSlides) {
+      const m = s.dicomMeta;
+      if (!m) continue;
+      if (!dicomRuntimeStore.getSlice(doc.id, m.sliceKey) && dicomRuntimeStore.hasSliceSource(doc.id, m.sliceKey)) {
+        missingKeys.push(m.sliceKey);
+      }
+    }
+    if (missingKeys.length === 0) {
+      setRestoreProgress(null);
+      return;
+    }
+
+    const ac = new AbortController();
+    setRestoreProgress({ done: 0, total: missingKeys.length });
+    void dicomRuntimeStore
+      .ensureSlices(doc.id, missingKeys, {
+        signal: ac.signal,
+        concurrency: 4,
+        priority: 'high',
+        onProgress: (done, total) => {
+          if (!ac.signal.aborted) {
+            setRestoreProgress({ done, total });
+          }
+        },
+      })
+      .then(() => {
+        if (!ac.signal.aborted) {
+          setRestoreProgress(null);
+          setRestoreTick((t) => t + 1);
+        }
+      })
+      .catch((err) => {
+        if (ac.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+        setRestoreProgress(null);
+        setRestoreError(err instanceof Error ? err.message : String(err));
+      });
+
+    return () => ac.abort();
+  }, [doc.id, seriesUid, preflightCompat.compatible, targetSlides]);
 
   const seriesData = useMemo(() => {
-    const targetSlides = doc.slides.filter(
-      (s) => s.dicomMeta && (!seriesUid || s.dicomMeta.seriesInstanceUid === seriesUid)
-    );
+    void restoreTick;
+    if (!preflightCompat.compatible || !seriesUid) {
+      return { compat: preflightCompat, volume: null as DicomMprVolume | null, initialZ: 0 };
+    }
     const sliceInputs = targetSlides
       .map((s) => {
         const cached = s.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, s.dicomMeta.sliceKey) : null;
@@ -339,7 +409,7 @@ export const MprViewer: React.FC<MprViewerProps> = ({
       .filter((x): x is { meta: NonNullable<typeof activeSlide.dicomMeta>; pixels: undefined } => Boolean(x));
 
     const compat = validateSeriesForMpr(sliceInputs);
-    if (!compat.compatible || !seriesUid) {
+    if (!compat.compatible) {
       return { compat, volume: null as DicomMprVolume | null, initialZ: 0 };
     }
 
@@ -350,7 +420,7 @@ export const MprViewer: React.FC<MprViewerProps> = ({
       volume,
       initialZ: idxInSeries >= 0 ? idxInSeries : Math.floor(volume.dims[2] / 2),
     };
-  }, [doc.id, doc.slides, seriesUid, activeSlide]);
+  }, [doc.id, targetSlides, seriesUid, activeSlide?.id, preflightCompat, restoreTick]);
 
   const [cursor, setCursor] = useState<MprCursor3D>(() =>
     seriesData.volume
@@ -373,6 +443,46 @@ export const MprViewer: React.FC<MprViewerProps> = ({
       z: seriesData.initialZ,
     });
   }, [seriesData.volume, seriesData.initialZ]);
+
+  if (restoreProgress && !seriesData.volume) {
+    return (
+      <div
+        style={{
+          flex: 1,
+          display: 'grid',
+          placeItems: 'center',
+          background: 'var(--bg-canvas)',
+          padding: 24,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: 420,
+            padding: 20,
+            borderRadius: 12,
+            border: '1px solid var(--border-subtle)',
+            background: 'var(--bg-surface-1)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14 }}>
+            <Box size={16} style={{ color: '#38BDF8' }} />
+            <span>Preparing 3D MPR Volume…</span>
+          </div>
+          <p className="sf-tabular" style={{ fontSize: 12, color: 'var(--text-secondary)', margin: 0 }}>
+            Restoring slices from authorized DICOM source ({restoreProgress.done} / {restoreProgress.total})
+          </p>
+          <div>
+            <button type="button" className="sf-btn sf-btn-outline" onClick={onExitMpr}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!seriesData.compat.compatible || !seriesData.volume) {
     return (
@@ -402,7 +512,7 @@ export const MprViewer: React.FC<MprViewerProps> = ({
             <span>2D Fallback — Volumetric MPR Unavailable</span>
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
-            {!seriesData.compat.compatible ? seriesData.compat.reason : 'No active DICOM series found.'}
+            {restoreError || (!seriesData.compat.compatible ? seriesData.compat.reason : 'No active DICOM series found.')}
           </p>
           <div>
             <button type="button" className="sf-btn sf-btn-primary" onClick={onExitMpr}>
