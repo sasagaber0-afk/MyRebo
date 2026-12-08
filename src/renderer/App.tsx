@@ -65,6 +65,11 @@ import {
   getEffectivePixelSpacing,
   type DicomWindowLevel,
 } from '@shared/dicomModel';
+import {
+  createDefaultTeachingCase,
+  findNearestSlideByPatientZ,
+  type TeachingCaseData,
+} from '@shared/clinicalTools';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   applyMediaCommand,
@@ -157,6 +162,7 @@ import { QuickSmartBoardDock } from './components/QuickSmartBoardDock';
 import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
 import { SmartBoardWorkspace } from './components/SmartBoardWorkspace';
+import { TeachingCasePanel } from './components/TeachingCasePanel';
 import { TopBar } from './components/TopBar';
 
 interface OpenDocSession {
@@ -359,6 +365,9 @@ export const App: React.FC = () => {
   const [cameraBookmarksBySlide, setCameraBookmarksBySlide] = useState<Record<string, CameraBookmark[]>>({});
   const [calibratingRuler, setCalibratingRuler] = useState(false);
   const [calibrateTargetMm, setCalibrateTargetMm] = useState(50);
+  const [calibrationsBySlide, setCalibrationsBySlide] = useState<Record<string, number>>({});
+  const [teachingCaseOpen, setTeachingCaseOpen] = useState(false);
+  const [teachingCase, setTeachingCase] = useState<TeachingCaseData>(() => createDefaultTeachingCase());
   const [mediaStates, setMediaStates] = useState<Record<string, MediaPlaybackState>>({});
   const spaceHeldRef = useRef(false);
   const spaceUsedForPanRef = useRef(false);
@@ -622,10 +631,18 @@ export const App: React.FC = () => {
           docCamBookmarks[sid] = list;
         }
       }
+      const docCalibrations: Record<string, number> = {};
+      for (const [sid, val] of Object.entries(calibrationsBySlideRef.current)) {
+        if (slideIds.has(sid)) {
+          docCalibrations[sid] = val;
+        }
+      }
       return serializeTeachingSession({
         doc: sess.doc,
         activeSlideIndex: sess.activeSlideIndex,
         cameraBookmarks: docCamBookmarks,
+        calibrationsBySlide: docCalibrations,
+        teachingCase: teachingCaseRef.current,
         mmPerPt: annotationSettingsRef.current.mmPerPt,
         radiologyFilter: radiologyFilterRef.current,
         splitCompare: splitCompareRef.current,
@@ -718,6 +735,10 @@ export const App: React.FC = () => {
   splitCompareRef.current = splitCompare;
   const mmPerPtRef = useRef(annotationSettings.mmPerPt);
   mmPerPtRef.current = annotationSettings.mmPerPt;
+  const calibrationsBySlideRef = useRef(calibrationsBySlide);
+  calibrationsBySlideRef.current = calibrationsBySlide;
+  const teachingCaseRef = useRef(teachingCase);
+  teachingCaseRef.current = teachingCase;
   const compareViewportRef = useRef(compareViewport);
   compareViewportRef.current = compareViewport;
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 480, y: 270 });
@@ -1082,10 +1103,18 @@ export const App: React.FC = () => {
   }, [activeDoc.id, activeDoc.sourceFormat, activeDoc.slides]);
 
   useEffect(() => {
+    const savedPerSlide = calibrationsBySlide[activeSlide.id];
+    if (savedPerSlide && savedPerSlide > 0) {
+      setAnnotationSettings((prev) => (prev.mmPerPt === savedPerSlide ? prev : { ...prev, mmPerPt: savedPerSlide }));
+      return;
+    }
     const sp = getEffectivePixelSpacing(activeSlide.dicomMeta);
     if (activeDoc.sourceFormat === 'dicom' && sp && activeSlide.dicomMeta) {
       const nextMmPerPt = (sp[1] * activeSlide.dicomMeta.columns) / Math.max(1, activeDoc.slideWidth);
+      setCalibrationsBySlide((prev) => (prev[activeSlide.id] === nextMmPerPt ? prev : { ...prev, [activeSlide.id]: nextMmPerPt }));
       setAnnotationSettings((prev) => (prev.mmPerPt === nextMmPerPt ? prev : { ...prev, mmPerPt: nextMmPerPt }));
+    } else {
+      setAnnotationSettings((prev) => (prev.mmPerPt === null ? prev : { ...prev, mmPerPt: null }));
     }
   }, [
     activeDoc.id,
@@ -1093,6 +1122,29 @@ export const App: React.FC = () => {
     activeDoc.slideWidth,
     activeSlide.id,
     activeSlide.dicomMeta,
+    calibrationsBySlide,
+  ]);
+
+  const compareDoc = useMemo(
+    () =>
+      (splitCompare.compareDocId
+        ? sessions.find((s) => s.doc.id === splitCompare.compareDocId)?.doc
+        : undefined) ?? activeDoc,
+    [splitCompare.compareDocId, sessions, activeDoc]
+  );
+
+  useEffect(() => {
+    if (!splitCompare.active || !splitCompare.patientSpaceLock || !activeSlide.dicomMeta) return;
+    const matched = findNearestSlideByPatientZ(activeSlide, compareDoc.slides);
+    if (matched >= 0 && matched !== splitCompare.compareSlideIndex) {
+      updateSplitCompareRef.current({ compareSlideIndex: matched });
+    }
+  }, [
+    splitCompare.active,
+    splitCompare.patientSpaceLock,
+    splitCompare.compareSlideIndex,
+    activeSlide,
+    compareDoc.slides,
   ]);
 
   const updateActiveSession = useCallback(
@@ -1321,6 +1373,12 @@ export const App: React.FC = () => {
       setWhiteboard(parsedSession.whiteboard);
       setAnnotationsVisible(parsedSession.annotationsVisible);
       setCameraBookmarksBySlide((prev) => ({ ...prev, ...remapped.cameraBookmarks }));
+      if (Object.keys(remapped.calibrationsBySlide).length > 0) {
+        setCalibrationsBySlide((prev) => ({ ...prev, ...remapped.calibrationsBySlide }));
+      }
+      if (parsedSession.teachingCase) {
+        setTeachingCase(parsedSession.teachingCase);
+      }
       setSessions((prev) =>
         prev.map((s) =>
           s.doc.id === targetDoc.id
@@ -2180,11 +2238,12 @@ export const App: React.FC = () => {
     (distPt: number) => {
       if (distPt <= 0 || calibrateTargetMm <= 0) return;
       const nextMmPerPt = calibrateTargetMm / distPt;
+      setCalibrationsBySlide((prev) => ({ ...prev, [activeSlide.id]: nextMmPerPt }));
       setAnnotationSettings((prev) => ({ ...prev, mmPerPt: nextMmPerPt, tool: 'ruler' }));
       setCalibratingRuler(false);
       showToast(`Ruler calibrated: ${calibrateTargetMm} mm = ${Math.round(distPt)} pt`);
     },
-    [calibrateTargetMm, showToast]
+    [calibrateTargetMm, activeSlide.id, showToast]
   );
 
   // Cancel smooth camera animation on unmount
@@ -3733,6 +3792,8 @@ export const App: React.FC = () => {
         onToggleShortcutHints={toggleShortcutHints}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
+        teachingCaseOpen={teachingCaseOpen}
+        onToggleTeachingCase={() => setTeachingCaseOpen((v) => !v)}
         onOpenSearch={() => {
           setSearchBarOpen(true);
           setSearchFocusTrigger((v) => v + 1);
@@ -4197,23 +4258,71 @@ export const App: React.FC = () => {
 
                 {splitCompare.active && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                    <span className="sf-badge sf-badge-emerald">1x2 Split View</span>
-                    <span className="sf-badge sf-badge-primary">
-                      Active: {activeSplitPane === 'compare' ? 'Right Pane' : 'Left Pane'}
+                    <span className="sf-badge sf-badge-emerald">
+                      {splitCompare.layout === '2x2' ? '2×2 Compare' : '1×2 Compare'}
                     </span>
+                    <button
+                      type="button"
+                      className={`sf-btn ${splitCompare.layout === '2x2' ? 'sf-btn-primary' : ''}`}
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={() =>
+                        updateSplitCompare({
+                          layout: splitCompare.layout === '2x2' ? '1x2' : '2x2',
+                          extraSlideIndices: splitCompare.extraSlideIndices ?? [
+                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 1)),
+                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 2)),
+                          ],
+                        })
+                      }
+                      title="Toggle 1×2 Side-by-Side or 2×2 Clinical Quad Grid"
+                    >
+                      <span>{splitCompare.layout === '2x2' ? '2×2 Grid' : '1×2 Split'}</span>
+                    </button>
+                    {sessions.length > 1 && (
+                      <select
+                        className="sf-select"
+                        aria-label="Compare document"
+                        value={compareDoc.id}
+                        onChange={(e) =>
+                          updateSplitCompare({
+                            compareDocId: e.target.value === activeDoc.id ? null : e.target.value,
+                            compareSlideIndex: 0,
+                          })
+                        }
+                        style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 145 }}
+                      >
+                        {sessions.map((s) => (
+                          <option key={s.doc.id} value={s.doc.id}>
+                            Doc: {s.doc.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       className="sf-select"
                       aria-label="Compare slide"
-                      value={splitCompare.compareSlideIndex}
+                      value={Math.min(Math.max(0, compareDoc.slides.length - 1), splitCompare.compareSlideIndex)}
                       onChange={(e) => updateSplitCompare({ compareSlideIndex: Number(e.target.value) })}
-                      style={{ height: 24, fontSize: 11, padding: '0 6px' }}
+                      style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 170 }}
                     >
-                      {activeDoc.slides.map((s, idx) => (
+                      {compareDoc.slides.map((s, idx) => (
                         <option key={s.id} value={idx}>
-                          Compare: Slide {idx + 1} — {s.title || `Slide ${idx + 1}`}
+                          Compare: {idx + 1}. {s.title || `Slide ${idx + 1}`}
                         </option>
                       ))}
                     </select>
+                    {activeSlide.dicomMeta && compareDoc.slides.some((s) => Boolean(s.dicomMeta)) && (
+                      <button
+                        type="button"
+                        className={`sf-btn ${splitCompare.patientSpaceLock ? 'sf-btn-primary' : ''}`}
+                        aria-pressed={Boolean(splitCompare.patientSpaceLock)}
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => updateSplitCompare({ patientSpaceLock: !splitCompare.patientSpaceLock })}
+                        title="Lock compare slice to nearest DICOM anatomical Z location"
+                      >
+                        <span>Z-Lock</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`sf-btn ${splitCompare.linkZoomPan ? 'sf-btn-primary' : ''}`}
@@ -4282,16 +4391,33 @@ export const App: React.FC = () => {
             )}
             <div
               ref={splitContainerRef}
-              style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}
+              style={{
+                display: splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2' ? 'grid' : 'flex',
+                ...(splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2'
+                  ? {
+                      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                      gridTemplateRows: 'minmax(0, 1fr) minmax(0, 1fr)',
+                      gap: 2,
+                      background: 'var(--border-subtle)',
+                    }
+                  : {}),
+                flex: 1,
+                minHeight: 0,
+                position: 'relative',
+              }}
             >
               <div
                 data-split-pane="primary"
                 onPointerDownCapture={() => updateActiveSplitPane('primary')}
                 className={splitCompare.active && mode !== 'edit' && activeSplitPane === 'primary' ? 'sf-pane-active-ring' : undefined}
                 style={{
-                  flex: splitCompare.active && mode !== 'edit' ? '0 0 auto' : 1,
-                  width: splitCompare.active && mode !== 'edit' ? `${controlsModes.layout.splitRatio * 100}%` : undefined,
+                  flex: splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2' ? '0 0 auto' : 1,
+                  width:
+                    splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2'
+                      ? `${controlsModes.layout.splitRatio * 100}%`
+                      : undefined,
                   minWidth: 0,
+                  minHeight: 0,
                   position: 'relative',
                   display: 'flex',
                 }}
@@ -4387,29 +4513,42 @@ export const App: React.FC = () => {
               </div>
 
               {splitCompare.active && mode !== 'edit' && (() => {
-                const compareIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
-                const compareSlide = activeDoc.slides[compareIdx] ?? activeSlide;
+                const compareIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
+                const compareSlide = compareDoc.slides[compareIdx] ?? activeSlide;
+                const isQuad = splitCompare.layout === '2x2';
+                const extraIdxA = Math.max(
+                  0,
+                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[0] ?? compareIdx)
+                );
+                const extraIdxB = Math.max(
+                  0,
+                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[1] ?? compareIdx)
+                );
+                const extraSlideA = compareDoc.slides[extraIdxA] ?? compareSlide;
+                const extraSlideB = compareDoc.slides[extraIdxB] ?? compareSlide;
                 return (
                   <>
-                    <PanelResizer
-                      className="sf-split-resizer"
-                      touchExpanded={controlsModes.smartBoard.largeTouchUi}
-                      showGrip
-                      ariaLabel="Resize Split View panes"
-                      onResize={(dx) => {
-                        const rect = splitContainerRef.current?.getBoundingClientRect();
-                        const totalW = rect?.width || 1000;
-                        const deltaRatio = dx / Math.max(240, totalW);
-                        setControlsModes((prev) =>
-                          patchControlsModes(prev, {
-                            layout: {
-                              splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
-                            },
-                          })
-                        );
-                      }}
-                      onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
-                    />
+                    {!isQuad && (
+                      <PanelResizer
+                        className="sf-split-resizer"
+                        touchExpanded={controlsModes.smartBoard.largeTouchUi}
+                        showGrip
+                        ariaLabel="Resize Split View panes"
+                        onResize={(dx) => {
+                          const rect = splitContainerRef.current?.getBoundingClientRect();
+                          const totalW = rect?.width || 1000;
+                          const deltaRatio = dx / Math.max(240, totalW);
+                          setControlsModes((prev) =>
+                            patchControlsModes(prev, {
+                              layout: {
+                                splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
+                              },
+                            })
+                          );
+                        }}
+                        onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
+                      />
+                    )}
                     <div
                       data-split-pane="compare"
                       onPointerDownCapture={() => updateActiveSplitPane('compare')}
@@ -4417,9 +4556,10 @@ export const App: React.FC = () => {
                       style={{
                         flex: 1,
                         minWidth: 0,
+                        minHeight: 0,
                         position: 'relative',
                         display: 'flex',
-                        borderLeft: '1px solid var(--border-strong)',
+                        borderLeft: isQuad ? undefined : '1px solid var(--border-strong)',
                       }}
                     >
                       <div
@@ -4432,10 +4572,10 @@ export const App: React.FC = () => {
                           pointerEvents: 'none',
                         }}
                       >
-                        Compare: Slide {compareIdx + 1}
+                        {compareDoc.id !== activeDoc.id ? `${compareDoc.title} · ` : ''}Compare: {compareIdx + 1}
                       </div>
                       <SlideCanvas
-                        doc={activeDoc}
+                        doc={compareDoc}
                         slide={compareSlide}
                         mode="reading"
                         renderer={renderer}
@@ -4465,7 +4605,7 @@ export const App: React.FC = () => {
                         onTogglePin={handleTogglePin}
                         onNextSlide={() =>
                           updateSplitCompare({
-                            compareSlideIndex: Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
+                            compareSlideIndex: Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
                           })
                         }
                         onPrevSlide={() =>
@@ -4483,9 +4623,79 @@ export const App: React.FC = () => {
                         canPrevSlide={compareIdx > 0}
                         mediaStates={mediaStates}
                         onMediaCommand={handleMediaCommand}
-                        canNextSlide={compareIdx < activeDoc.slides.length - 1}
+                        canNextSlide={compareIdx < compareDoc.slides.length - 1}
                       />
                     </div>
+                    {isQuad && (
+                      <>
+                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
+                            <select
+                              className="sf-select"
+                              aria-label="Quad pane 3 slide"
+                              value={extraIdxA}
+                              onChange={(e) =>
+                                updateSplitCompare({ extraSlideIndices: [Number(e.target.value), extraIdxB] })
+                              }
+                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
+                            >
+                              {compareDoc.slides.map((s, idx) => (
+                                <option key={s.id} value={idx}>
+                                  Pane 3: {idx + 1}. {s.title || `Slide ${idx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <SlideCanvas
+                            doc={compareDoc}
+                            slide={extraSlideA}
+                            mode="reading"
+                            renderer={renderer}
+                            viewport={compareViewport}
+                            onViewportChange={handleCompareViewportChange}
+                            annotations={visibleAnnotationsBySlide[extraSlideA.id] ?? []}
+                            radiologyFilter={radiologyFilter}
+                            dicomWindowLevel={dicomWindowLevel}
+                            dicomPrivacyMask={dicomPrivacyMask}
+                            hideAnnotations={!annotationsVisible}
+                            readOnly
+                          />
+                        </div>
+                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
+                            <select
+                              className="sf-select"
+                              aria-label="Quad pane 4 slide"
+                              value={extraIdxB}
+                              onChange={(e) =>
+                                updateSplitCompare({ extraSlideIndices: [extraIdxA, Number(e.target.value)] })
+                              }
+                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
+                            >
+                              {compareDoc.slides.map((s, idx) => (
+                                <option key={s.id} value={idx}>
+                                  Pane 4: {idx + 1}. {s.title || `Slide ${idx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <SlideCanvas
+                            doc={compareDoc}
+                            slide={extraSlideB}
+                            mode="reading"
+                            renderer={renderer}
+                            viewport={compareViewport}
+                            onViewportChange={handleCompareViewportChange}
+                            annotations={visibleAnnotationsBySlide[extraSlideB.id] ?? []}
+                            radiologyFilter={radiologyFilter}
+                            dicomWindowLevel={dicomWindowLevel}
+                            dicomPrivacyMask={dicomPrivacyMask}
+                            hideAnnotations={!annotationsVisible}
+                            readOnly
+                          />
+                        </div>
+                      </>
+                    )}
                   </>
                 );
               })()}
@@ -4712,6 +4922,40 @@ export const App: React.FC = () => {
               />
             )}
           </main>
+
+          {teachingCaseOpen && (
+            <TeachingCasePanel
+              teachingCase={teachingCase}
+              currentSlideIndex={activeSession.activeSlideIndex}
+              onChange={setTeachingCase}
+              onCaptureSnapshot={(label) => {
+                const snapId = makeId('snap');
+                setTeachingCase((prev) => ({
+                  ...prev,
+                  snapshots: [
+                    ...prev.snapshots,
+                    {
+                      id: snapId,
+                      label,
+                      slideIndex: activeSession.activeSlideIndex,
+                      windowLevel: dicomWindowLevel ? { ...dicomWindowLevel } : null,
+                      createdAt: Date.now(),
+                    },
+                  ],
+                }));
+                showToast(`Saved case snapshot "${label}"`);
+              }}
+              onJumpToSnapshot={(snapId) => {
+                const snap = teachingCase.snapshots.find((s) => s.id === snapId);
+                if (!snap) return;
+                handleSelectSlide(snap.slideIndex, 'single');
+                if (snap.windowLevel) {
+                  setDicomWindowLevel({ ...snap.windowLevel });
+                }
+              }}
+              onClose={() => setTeachingCaseOpen(false)}
+            />
+          )}
 
           {rightPanelOpen && (
             <>

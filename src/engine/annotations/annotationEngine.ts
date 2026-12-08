@@ -625,7 +625,7 @@ export class AnnotationStore {
         pointToSegmentDistance(pt, bl, tl) <= r
       );
     }
-    if ((item.kind === 'circle' || item.kind === 'focusCircle') && item.points.length >= 2) {
+    if ((item.kind === 'circle' || item.kind === 'focusCircle' || item.kind === 'roiEllipse') && item.points.length >= 2) {
       const p0 = item.points[0];
       const p1 = item.points[item.points.length - 1];
       const cx = (p0.x + p1.x) / 2;
@@ -652,7 +652,7 @@ export class AnnotationStore {
         const b = item.points[i];
         if (pointToSegmentDistance(pt, a, b) <= r) return true;
       }
-      if (item.kind === 'focusFreehand' && item.points.length >= 3) {
+      if ((item.kind === 'focusFreehand' || item.kind === 'roiPolygon') && item.points.length >= 3) {
         const first = item.points[0];
         const last = item.points[item.points.length - 1];
         if (pointToSegmentDistance(pt, last, first) <= r) return true;
@@ -677,7 +677,13 @@ export function createAnnotationItem(
   settings: AnnotationToolSettings,
   points: AnnotationPoint[],
   text?: string,
-  extra?: { pinNumber?: number; revealed?: boolean; layerId?: AnnotationLayerId; author?: AnnotationItem['author'] }
+  extra?: {
+    pinNumber?: number;
+    revealed?: boolean;
+    layerId?: AnnotationLayerId;
+    author?: AnnotationItem['author'];
+    roiStats?: AnnotationItem['roiStats'];
+  }
 ): AnnotationItem {
   const isFocusMask = kind === 'focusCircle' || kind === 'focusRect' || kind === 'focusFreehand';
   return {
@@ -692,7 +698,11 @@ export function createAnnotationItem(
     dimOpacity: isFocusMask ? settings.focusDimOpacity : undefined,
     borderOpacity: isFocusMask ? settings.focusBorderOpacity : undefined,
     dashed: isFocusMask ? settings.focusBorderDashed : undefined,
-    mmPerPt: kind === 'ruler' ? (settings.mmPerPt ?? undefined) : undefined,
+    mmPerPt:
+      kind === 'ruler' || kind === 'roiEllipse' || kind === 'roiPolygon'
+        ? (settings.mmPerPt ?? undefined)
+        : undefined,
+    roiStats: extra?.roiStats,
     pinNumber: kind === 'pin' ? extra?.pinNumber : undefined,
     revealed: kind === 'pin' ? (extra?.revealed ?? !settings.pinQuizHiddenByDefault) : undefined,
     temporary: settings.temporary,

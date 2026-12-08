@@ -19,6 +19,12 @@ import type {
   TextRun,
 } from '@shared/documentModel';
 import type { WhiteboardState } from '@shared/ipc';
+import {
+  computeCobbAngleDeg,
+  computeEllipseAreaPt2,
+  computePolygonAreaPt2,
+  formatClinicalArea,
+} from '@shared/clinicalTools';
 import { computeAngleDeg, computeDistancePt } from '@engine/annotations/annotationEngine';
 import { ImagePyramidCache } from '@engine/zoom/imagePyramid';
 import {
@@ -1824,6 +1830,173 @@ export class SlideRenderer {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(label, lx, ly);
+        }
+      } else if (ann.kind === 'cobbAngle' && ann.points.length >= 2) {
+        const z = Math.max(0.25, viewportZoom);
+        const p0 = ann.points[0];
+        const p1 = ann.points[1];
+        const p2 = ann.points[2];
+        const p3 = ann.points[3];
+        ctx.lineWidth = Math.max(1.2, 2 / z);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        if (p2 && p3) {
+          ctx.moveTo(p2.x, p2.y);
+          ctx.lineTo(p3.x, p3.y);
+        }
+        ctx.stroke();
+
+        // Endplate ticks
+        for (const [a, b] of [
+          [p0, p1],
+          ...(p2 && p3 ? [[p2, p3] as const] : []),
+        ]) {
+          const ang = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+          const tk = 6 / z;
+          ctx.beginPath();
+          ctx.moveTo(a.x - tk * Math.cos(ang), a.y - tk * Math.sin(ang));
+          ctx.lineTo(a.x + tk * Math.cos(ang), a.y + tk * Math.sin(ang));
+          ctx.moveTo(b.x - tk * Math.cos(ang), b.y - tk * Math.sin(ang));
+          ctx.lineTo(b.x + tk * Math.cos(ang), b.y + tk * Math.sin(ang));
+          ctx.stroke();
+        }
+
+        if (p2 && p3) {
+          ctx.save();
+          ctx.setLineDash([4 / z, 4 / z]);
+          ctx.lineWidth = Math.max(1, 1.2 / z);
+          const m1x = (p0.x + p1.x) / 2;
+          const m1y = (p0.y + p1.y) / 2;
+          const m2x = (p2.x + p3.x) / 2;
+          const m2y = (p2.y + p3.y) / 2;
+          ctx.beginPath();
+          ctx.moveTo(m1x, m1y);
+          ctx.lineTo(m2x, m2y);
+          ctx.stroke();
+          ctx.restore();
+
+          const deg = computeCobbAngleDeg(p0, p1, p2, p3);
+          const label = `Cobb: ${deg.toFixed(1)}°`;
+          const fs = 11 / z;
+          ctx.font = `700 ${fs}px Inter, sans-serif`;
+          const tw = ctx.measureText(label).width;
+          const pw = tw + 12 / z;
+          const ph = 18 / z;
+          const lx = (m1x + m2x) / 2;
+          const ly = (m1y + m2y) / 2;
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+          ctx.beginPath();
+          ctx.roundRect(lx - pw / 2, ly - ph / 2, pw, ph, 4 / z);
+          ctx.fill();
+          ctx.strokeStyle = ann.color;
+          ctx.lineWidth = 1 / z;
+          ctx.stroke();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, lx, ly);
+        }
+      } else if (ann.kind === 'roiEllipse' && ann.points.length >= 2) {
+        const z = Math.max(0.25, viewportZoom);
+        const p0 = ann.points[0];
+        const p1 = ann.points[ann.points.length - 1];
+        const cx = (p0.x + p1.x) / 2;
+        const cy = (p0.y + p1.y) / 2;
+        const rx = Math.max(2, Math.abs(p1.x - p0.x) / 2);
+        const ry = Math.max(2, Math.abs(p1.y - p0.y) / 2);
+
+        ctx.save();
+        ctx.fillStyle = ann.color;
+        ctx.globalAlpha = Math.min(0.22, ann.opacity * 0.2);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.lineWidth = Math.max(1.2, 1.8 / z);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const areaPt2 = ann.roiStats?.areaPt2 ?? computeEllipseAreaPt2(p0, p1);
+        const areaText = formatClinicalArea(areaPt2, ann.mmPerPt);
+        const statText =
+          ann.roiStats?.mean !== undefined
+            ? `Mean ${ann.roiStats.mean} ± ${ann.roiStats.stdDev ?? 0} ${ann.roiStats.unit ?? ''}`
+            : null;
+        const label = statText ? `${areaText} · ${statText}` : `ROI ${areaText}`;
+        const fs = 10.5 / z;
+        ctx.font = `700 ${fs}px Inter, sans-serif`;
+        const tw = ctx.measureText(label).width;
+        const pw = tw + 12 / z;
+        const ph = 17 / z;
+        const ly = cy - ry - 12 / z;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect(cx - pw / 2, ly - ph / 2, pw, ph, 4 / z);
+        ctx.fill();
+        ctx.strokeStyle = ann.color;
+        ctx.lineWidth = 1 / z;
+        ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, cx, ly);
+      } else if (ann.kind === 'roiPolygon' && ann.points.length >= 2) {
+        const z = Math.max(0.25, viewportZoom);
+        const closed = ann.points.length >= 3;
+        ctx.lineWidth = Math.max(1.2, 1.8 / z);
+        ctx.beginPath();
+        ctx.moveTo(ann.points[0].x, ann.points[0].y);
+        for (let i = 1; i < ann.points.length; i++) {
+          ctx.lineTo(ann.points[i].x, ann.points[i].y);
+        }
+        if (closed) {
+          ctx.closePath();
+          ctx.save();
+          ctx.fillStyle = ann.color;
+          ctx.globalAlpha = Math.min(0.22, ann.opacity * 0.2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.stroke();
+
+        let sumX = 0;
+        let minY = Infinity;
+        for (const p of ann.points) {
+          sumX += p.x;
+          if (p.y < minY) minY = p.y;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 2.8 / z, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (closed) {
+          const areaPt2 = ann.roiStats?.areaPt2 ?? computePolygonAreaPt2(ann.points);
+          const areaText = formatClinicalArea(areaPt2, ann.mmPerPt);
+          const statText =
+            ann.roiStats?.mean !== undefined
+              ? `Mean ${ann.roiStats.mean} ± ${ann.roiStats.stdDev ?? 0} ${ann.roiStats.unit ?? ''}`
+              : null;
+          const label = statText ? `${areaText} · ${statText}` : `ROI ${areaText}`;
+          const fs = 10.5 / z;
+          ctx.font = `700 ${fs}px Inter, sans-serif`;
+          const tw = ctx.measureText(label).width;
+          const pw = tw + 12 / z;
+          const ph = 17 / z;
+          const cx = sumX / ann.points.length;
+          const ly = minY - 12 / z;
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+          ctx.beginPath();
+          ctx.roundRect(cx - pw / 2, ly - ph / 2, pw, ph, 4 / z);
+          ctx.fill();
+          ctx.strokeStyle = ann.color;
+          ctx.lineWidth = 1 / z;
+          ctx.stroke();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, cx, ly);
         }
       } else if (ann.kind === 'pin' && ann.points.length >= 1) {
         const z = Math.max(0.25, viewportZoom);

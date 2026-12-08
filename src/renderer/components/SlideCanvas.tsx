@@ -48,6 +48,7 @@ import {
 } from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
 import { computeSliceScrubSteps, resolveSmartBoardPointerBehavior } from '@shared/smartBoardTouch';
+import { computeDicomRoiStats } from '@shared/clinicalTools';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   applyHandleResizeToBBox,
@@ -391,6 +392,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   const dragRef = useRef<DragMode>({ kind: 'none' });
   const angleDraftRef = useRef<AnnotationPoint[] | null>(null);
+  const cobbDraftRef = useRef<AnnotationPoint[] | null>(null);
+  const polyDraftRef = useRef<AnnotationPoint[] | null>(null);
   const lastCineStepAtRef = useRef(0);
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
@@ -1146,6 +1149,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     setAnnMarqueeBox(null);
     setEraserHoverPt(null);
     angleDraftRef.current = null;
+    cobbDraftRef.current = null;
+    polyDraftRef.current = null;
     setLiveAnnotation(null);
   }, [effectiveSlideId, annotationSettings?.tool]);
 
@@ -1437,6 +1442,34 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const curVp = liveViewportRef.current;
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
+
+      if (mode !== 'edit' && !readOnly && annotationSettings?.tool === 'roiPolygon' && polyDraftRef.current && polyDraftRef.current.length >= 2) {
+        const finalPts = [...polyDraftRef.current, slidePt];
+        polyDraftRef.current = null;
+        setLiveAnnotation(null);
+        if (finalPts.length >= 3) {
+          const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+          const roiStats = computeDicomRoiStats({
+            kind: 'roiPolygon',
+            points: finalPts,
+            slideWidth: doc.slideWidth,
+            slideHeight: doc.slideHeight,
+            mmPerPt: annotationSettings.mmPerPt,
+            slice,
+          });
+          const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, finalPts, undefined, {
+            roiStats,
+          });
+          let committed = true;
+          if (annotationStore) {
+            committed = annotationStore.addItem(item);
+            if (committed) onAnnotationsChanged?.();
+            else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+          }
+          if (committed) onAnnotationAdded?.(item);
+        }
+        return;
+      }
 
       if (mode === 'edit' && !readOnly) {
         const hit = renderer.hitTestElementAtPoint(slide, slidePt.x, slidePt.y);
@@ -1819,6 +1852,75 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }
           return;
         }
+        if (effectiveTool === 'cobbAngle') {
+          const draft = cobbDraftRef.current;
+          const pt: AnnotationPoint = { x: slidePt.x, y: slidePt.y };
+          if (!draft) {
+            cobbDraftRef.current = [pt];
+            dragRef.current = { kind: 'annotate', kindName: 'cobbAngle', points: [pt] };
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, [pt, pt]));
+            }
+          } else if (draft.length < 3) {
+            const nextPts = [...draft, pt];
+            cobbDraftRef.current = nextPts;
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, [...nextPts, pt]));
+            }
+          } else {
+            const finalPts = [draft[0], draft[1], draft[2], pt];
+            cobbDraftRef.current = null;
+            setLiveAnnotation(null);
+            if (annotationSettings) {
+              const item = createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, finalPts);
+              let committed = true;
+              if (annotationStore) {
+                committed = annotationStore.addItem(item);
+                if (committed) onAnnotationsChanged?.();
+                else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
+              if (committed) onAnnotationAdded?.(item);
+            }
+          }
+          return;
+        }
+        if (effectiveTool === 'roiPolygon') {
+          const draft = polyDraftRef.current ?? [];
+          const pt: AnnotationPoint = { x: slidePt.x, y: slidePt.y };
+          const closeDist = 10 / Math.max(0.3, curVp.zoom);
+          if (draft.length >= 3 && Math.hypot(pt.x - draft[0].x, pt.y - draft[0].y) <= closeDist) {
+            polyDraftRef.current = null;
+            setLiveAnnotation(null);
+            if (annotationSettings) {
+              const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+              const roiStats = computeDicomRoiStats({
+                kind: 'roiPolygon',
+                points: draft,
+                slideWidth: doc.slideWidth,
+                slideHeight: doc.slideHeight,
+                mmPerPt: annotationSettings.mmPerPt,
+                slice,
+              });
+              const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, draft, undefined, {
+                roiStats,
+              });
+              let committed = true;
+              if (annotationStore) {
+                committed = annotationStore.addItem(item);
+                if (committed) onAnnotationsChanged?.();
+                else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
+              if (committed) onAnnotationAdded?.(item);
+            }
+            return;
+          }
+          const nextPts = [...draft, pt];
+          polyDraftRef.current = nextPts;
+          if (annotationSettings && nextPts.length >= 2) {
+            setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, nextPts));
+          }
+          return;
+        }
         const pressure = smartBoardSettings?.stylusPressureEnabled ? e.pressure || 0.5 : 0.5;
         const annKind = effectiveTool as AnnotationItem['kind'];
         const pts: AnnotationPoint[] = [{ x: slidePt.x, y: slidePt.y, pressure }];
@@ -2057,6 +2159,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (mode !== 'edit' && tool === 'angle' && angleDraftRef.current && e.buttons === 0 && annotationSettings) {
         setLiveAnnotation(
           createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, [...angleDraftRef.current, slidePt])
+        );
+        return;
+      }
+      if (mode !== 'edit' && tool === 'cobbAngle' && cobbDraftRef.current && e.buttons === 0 && annotationSettings) {
+        const previewPts =
+          cobbDraftRef.current.length === 2
+            ? [...cobbDraftRef.current, slidePt, slidePt]
+            : [...cobbDraftRef.current, slidePt];
+        setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, previewPts));
+        return;
+      }
+      if (mode !== 'edit' && tool === 'roiPolygon' && polyDraftRef.current && e.buttons === 0 && annotationSettings) {
+        setLiveAnnotation(
+          createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, [...polyDraftRef.current, slidePt])
         );
         return;
       }
@@ -2401,6 +2517,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }
           return;
         }
+        if (d.kindName === 'cobbAngle') {
+          if (d.points.length >= 2 && computeDistancePt(d.points[0], d.points[d.points.length - 1]) > 8) {
+            cobbDraftRef.current = [d.points[0], d.points[d.points.length - 1]];
+          }
+          return;
+        }
         if (d.points.length > 0 && annotationSettings) {
           if (d.kindName === 'ruler' && calibratingRuler) {
             const distPt = d.points.length >= 2 ? computeDistancePt(d.points[0], d.points[d.points.length - 1]) : 0;
@@ -2413,7 +2535,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const isFocus =
             d.kindName === 'focusCircle' || d.kindName === 'focusRect' || d.kindName === 'focusFreehand';
           let shouldCommit = true;
-          if (isFocus || d.kindName === 'ruler') {
+          if (isFocus || d.kindName === 'ruler' || d.kindName === 'roiEllipse') {
             let minX = Infinity;
             let minY = Infinity;
             let maxX = -Infinity;
@@ -2427,7 +2549,25 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             shouldCommit = d.points.length >= 2 && (maxX - minX > 6 || maxY - minY > 6);
           }
           if (shouldCommit) {
-            const item = createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, d.points);
+            const roiStats =
+              d.kindName === 'roiEllipse'
+                ? computeDicomRoiStats({
+                    kind: 'roiEllipse',
+                    points: d.points,
+                    slideWidth: doc.slideWidth,
+                    slideHeight: doc.slideHeight,
+                    mmPerPt: annotationSettings.mmPerPt,
+                    slice: slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null,
+                  })
+                : undefined;
+            const item = createAnnotationItem(
+              effectiveSlideId,
+              d.kindName,
+              annotationSettings,
+              d.points,
+              undefined,
+              roiStats ? { roiStats } : undefined
+            );
             let committed = true;
             if (annotationStore) {
               committed = annotationStore.addItem(item);
@@ -2608,6 +2748,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       activeTool === 'focusFreehand' ||
       activeTool === 'ruler' ||
       activeTool === 'angle' ||
+      activeTool === 'cobbAngle' ||
+      activeTool === 'roiEllipse' ||
+      activeTool === 'roiPolygon' ||
       activeTool === 'pin' ||
       calibratingRuler
     ? 'crosshair'

@@ -25,11 +25,13 @@ import {
   Minus,
   MousePointer,
   Pen,
+  Pentagon,
   Plus,
   Presentation,
   Redo2,
   RotateCcw,
   Ruler,
+  ScanLine,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -231,7 +233,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     { id: 'highlighter', label: 'Smooth Highlighter', action: 'toolHighlighter', icon: <Highlighter size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'arrow', label: 'Arrow', action: 'toolArrow', icon: <ArrowUpRight size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'ruler', label: 'Calibrated Medical Ruler', action: 'toolRuler', icon: <Ruler size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
-    { id: 'angle', label: 'Angle / Cobb Measurement', action: 'toolAngle', icon: <Compass size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'angle', label: '3-Point Angle Measurement', action: 'toolAngle', icon: <Compass size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'cobbAngle', label: '4-Point Cobb Angle', icon: <ScanLine size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'roiEllipse', label: 'Ellipse ROI (Area & HU Stats)', icon: <Circle size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
+    { id: 'roiPolygon', label: 'Polygon ROI (Area & HU Stats)', icon: <Pentagon size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'pin', label: 'Anatomical Quiz Pin', action: 'toolPin', icon: <MapPin size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'line', label: 'Line', icon: <Minus size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
     { id: 'rect', label: 'Rectangle', icon: <Square size={iconSize} strokeWidth={1.75} aria-hidden="true" /> },
@@ -254,6 +259,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     settings.tool === 'focusFreehand' ||
     settings.tool === 'ruler' ||
     settings.tool === 'angle' ||
+    settings.tool === 'cobbAngle' ||
+    settings.tool === 'roiEllipse' ||
+    settings.tool === 'roiPolygon' ||
     settings.tool === 'pin' ||
     settings.tool === 'eraser';
 
@@ -510,6 +518,24 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           {settings.tool === 'angle' && (
             <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
               Click/drag Point 1 → Vertex → Point 2 to measure angle
+            </span>
+          )}
+
+          {settings.tool === 'cobbAngle' && (
+            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              Cobb Angle: 4 clicks (2 endplates) to measure spinal curvature [0–90°]
+            </span>
+          )}
+
+          {settings.tool === 'roiEllipse' && (
+            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              Ellipse ROI: drag over anatomy for area & HU Mean ± SD stats
+            </span>
+          )}
+
+          {settings.tool === 'roiPolygon' && (
+            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              Polygon ROI: click vertices, double-click or click start vertex to close
             </span>
           )}
 

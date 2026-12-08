@@ -1,3 +1,4 @@
+import type { RoiStatsSummary } from './clinicalTools';
 import type { DicomSeriesSummary, DicomSliceMeta } from './dicomModel';
 
 export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'media' | 'dicom' | 'new';
@@ -394,6 +395,9 @@ export type AnnotationTool =
   | 'focusFreehand'
   | 'ruler'
   | 'angle'
+  | 'cobbAngle'
+  | 'roiEllipse'
+  | 'roiPolygon'
   | 'pin'
   | 'arrow'
   | 'pen'
@@ -455,6 +459,9 @@ export interface AnnotationItem {
     | 'focusFreehand'
     | 'ruler'
     | 'angle'
+    | 'cobbAngle'
+    | 'roiEllipse'
+    | 'roiPolygon'
     | 'pin';
   color: string;
   thickness: number; // pt
@@ -463,6 +470,7 @@ export interface AnnotationItem {
   borderOpacity?: number; // 0..1 for focus shape perimeter
   dashed?: boolean; // dashed outline for focus cutouts
   mmPerPt?: number; // calibrated radiology ruler factor
+  roiStats?: RoiStatsSummary;
   pinNumber?: number; // numbered anatomical pin (1, 2, 3...)
   revealed?: boolean; // quiz pin label reveal toggle
   temporary: boolean;

@@ -1,4 +1,9 @@
 import {
+  sanitizeTeachingCase,
+  type RoiStatsSummary,
+  type TeachingCaseData,
+} from './clinicalTools';
+import {
   DEFAULT_ANNOTATION_LAYER_ID,
   createDefaultAnnotationLayers,
   resolveAnnotationLayerId,
@@ -36,6 +41,8 @@ export interface TeachingSessionV1 {
   bookmarks: string[];
   cameraBookmarks: Record<string, CameraBookmark[]>;
   mmPerPt: number | null;
+  calibrationsBySlide?: Record<string, number>;
+  teachingCase?: TeachingCaseData;
   radiologyFilter: RadiologyFilter;
   splitCompare: SplitCompareState;
   whiteboard: WhiteboardState;
@@ -50,6 +57,8 @@ export interface SerializeTeachingSessionInput {
   activeSlideIndex: number;
   cameraBookmarks?: Record<string, CameraBookmark[]>;
   mmPerPt?: number | null;
+  calibrationsBySlide?: Record<string, number>;
+  teachingCase?: TeachingCaseData;
   radiologyFilter?: RadiologyFilter;
   splitCompare?: SplitCompareState;
   whiteboard?: WhiteboardState;
@@ -70,6 +79,7 @@ export interface RemappedTeachingSessionData {
   annotationsBySlide: Record<string, AnnotationItem[]>;
   bookmarks: string[];
   cameraBookmarks: Record<string, CameraBookmark[]>;
+  calibrationsBySlide: Record<string, number>;
   activeSlideIndex: number;
   remappedSlides: number;
   unmatchedSlideIds: string[];
@@ -96,6 +106,9 @@ const VALID_TOOLS_KINDS = new Set<AnnotationItem['kind']>([
   'focusFreehand',
   'ruler',
   'angle',
+  'cobbAngle',
+  'roiEllipse',
+  'roiPolygon',
   'pin',
 ]);
 
@@ -271,6 +284,9 @@ function sanitizePersistentAnnotations(
         ...(typeof ann.mmPerPt === 'number' && Number.isFinite(ann.mmPerPt) && ann.mmPerPt > 0
           ? { mmPerPt: ann.mmPerPt }
           : {}),
+        ...(ann.roiStats && typeof ann.roiStats === 'object' && typeof ann.roiStats.areaPt2 === 'number'
+          ? { roiStats: sanitizeRoiStats(ann.roiStats) }
+          : {}),
         ...(typeof ann.pinNumber === 'number' && Number.isFinite(ann.pinNumber)
           ? { pinNumber: Math.max(1, Math.round(ann.pinNumber)) }
           : {}),
@@ -331,6 +347,10 @@ export function buildTeachingSessionObject(input: SerializeTeachingSessionInput)
     bookmarks: Array.isArray(input.doc.bookmarks) ? [...new Set(input.doc.bookmarks)] : [],
     cameraBookmarks: sanitizeCameraBookmarks(input.cameraBookmarks),
     mmPerPt,
+    ...(input.calibrationsBySlide && Object.keys(input.calibrationsBySlide).length > 0
+      ? { calibrationsBySlide: sanitizeCalibrationsBySlide(input.calibrationsBySlide) }
+      : {}),
+    ...(input.teachingCase ? { teachingCase: sanitizeTeachingCase(input.teachingCase) } : {}),
     radiologyFilter: sanitizeRadiologyFilter(input.radiologyFilter),
     splitCompare: {
       active: Boolean(sc.active),
@@ -440,6 +460,9 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
       ? (obj.activeLayerId as AnnotationLayerId)
       : DEFAULT_ANNOTATION_LAYER_ID;
 
+  const sanitizedCalibrations = sanitizeCalibrationsBySlide(obj.calibrationsBySlide);
+  const sanitizedCase = sanitizeTeachingCase(obj.teachingCase);
+
   const session: TeachingSessionV1 = {
     schemaVersion: TEACHING_SESSION_SCHEMA_VERSION,
     kind: 'slideflow-teaching-session',
@@ -471,6 +494,8 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
       : [],
     cameraBookmarks: sanitizeCameraBookmarks(obj.cameraBookmarks, warnings),
     mmPerPt,
+    ...(Object.keys(sanitizedCalibrations).length > 0 ? { calibrationsBySlide: sanitizedCalibrations } : {}),
+    ...(sanitizedCase ? { teachingCase: sanitizedCase } : {}),
     radiologyFilter: sanitizeRadiologyFilter(obj.radiologyFilter, warnings),
     splitCompare: {
       active: Boolean(rawSc.active),
@@ -479,6 +504,11 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
           ? Math.max(0, Math.min(maxIdx, Math.round(rawSc.compareSlideIndex)))
           : 0,
       linkZoomPan: rawSc.linkZoomPan !== undefined ? Boolean(rawSc.linkZoomPan) : true,
+      ...(rawSc.layout === '2x2' || rawSc.layout === '1x2' ? { layout: rawSc.layout } : {}),
+      ...(typeof rawSc.compareDocId === 'string' || rawSc.compareDocId === null
+        ? { compareDocId: rawSc.compareDocId }
+        : {}),
+      ...(typeof rawSc.patientSpaceLock === 'boolean' ? { patientSpaceLock: rawSc.patientSpaceLock } : {}),
     },
     whiteboard: {
       active: Boolean(rawWb.active),
@@ -561,13 +591,53 @@ export function remapSessionAnnotationsToDocument(
     cameraBookmarks[resolved] = list.map((bm) => ({ ...bm }));
   }
 
+  const calibrationsBySlide: Record<string, number> = {};
+  if (session.calibrationsBySlide) {
+    for (const [sourceSlideId, factor] of Object.entries(session.calibrationsBySlide)) {
+      const resolved = resolveTargetSlideId(sourceSlideId);
+      if (!resolved || resolved === '__whiteboard__') continue;
+      if (typeof factor === 'number' && Number.isFinite(factor) && factor > 0) {
+        calibrationsBySlide[resolved] = factor;
+      }
+    }
+  }
+
   const maxTargetIdx = Math.max(0, targetDoc.slides.length - 1);
   return {
     annotationsBySlide,
     bookmarks: [...bookmarkSet],
     cameraBookmarks,
+    calibrationsBySlide,
     activeSlideIndex: Math.max(0, Math.min(maxTargetIdx, session.activeSlideIndex)),
     remappedSlides,
     unmatchedSlideIds,
   };
+}
+
+function sanitizeRoiStats(raw: Partial<RoiStatsSummary>): RoiStatsSummary {
+  const cleanNum = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  return {
+    areaPt2: typeof raw.areaPt2 === 'number' && Number.isFinite(raw.areaPt2) && raw.areaPt2 >= 0 ? raw.areaPt2 : 0,
+    ...(cleanNum(raw.areaMm2) !== undefined ? { areaMm2: cleanNum(raw.areaMm2) } : {}),
+    ...(cleanNum(raw.perimeterPt) !== undefined ? { perimeterPt: cleanNum(raw.perimeterPt) } : {}),
+    ...(cleanNum(raw.perimeterMm) !== undefined ? { perimeterMm: cleanNum(raw.perimeterMm) } : {}),
+    ...(cleanNum(raw.sampleCount) !== undefined ? { sampleCount: cleanNum(raw.sampleCount) } : {}),
+    ...(cleanNum(raw.mean) !== undefined ? { mean: cleanNum(raw.mean) } : {}),
+    ...(cleanNum(raw.stdDev) !== undefined ? { stdDev: cleanNum(raw.stdDev) } : {}),
+    ...(cleanNum(raw.min) !== undefined ? { min: cleanNum(raw.min) } : {}),
+    ...(cleanNum(raw.max) !== undefined ? { max: cleanNum(raw.max) } : {}),
+    ...(typeof raw.unit === 'string' && raw.unit ? { unit: raw.unit.slice(0, 16) } : {}),
+  };
+}
+
+function sanitizeCalibrationsBySlide(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [sid, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (sid && typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      out[sid] = val;
+    }
+  }
+  return out;
 }

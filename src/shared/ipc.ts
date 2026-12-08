@@ -106,6 +106,10 @@ export interface SplitCompareState {
   active: boolean;
   compareSlideIndex: number;
   linkZoomPan: boolean;
+  layout?: '1x2' | '2x2';
+  compareDocId?: string | null;
+  patientSpaceLock?: boolean;
+  extraSlideIndices?: [number, number];
 }
 
 export interface LivePresenterState {

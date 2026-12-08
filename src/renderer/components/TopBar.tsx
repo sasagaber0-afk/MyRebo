@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowRight,
   Circle,
+  ClipboardList,
   Columns2,
   Download,
   FilePlus,
@@ -112,6 +113,8 @@ interface TopBarProps {
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
   onOpenSlideBrowser?: () => void;
+  teachingCaseOpen?: boolean;
+  onToggleTeachingCase?: () => void;
   controlsModes?: ControlsModesState;
   onApplyControlsPreset?: (preset: EditableControlModePresetId) => void;
   onPatchControlsModes?: (patch: ControlsModesPatch) => void;
@@ -193,6 +196,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenShortcuts,
   onOpenSearch,
   onOpenSlideBrowser,
+  teachingCaseOpen = false,
+  onToggleTeachingCase,
   controlsModes,
   onApplyControlsPreset,
   onPatchControlsModes,
@@ -497,6 +502,27 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Show / Hide Shortcut Badges on Buttons (Shift+H)"
             >
               <span>Keys</span>
+            </button>
+          )}
+          {onToggleTeachingCase && (
+            <button
+              type="button"
+              className="sf-btn"
+              aria-pressed={teachingCaseOpen}
+              onClick={onToggleTeachingCase}
+              title="Toggle Clinical Teaching Case Organizer"
+              style={{
+                minHeight: 26,
+                padding: '0 8px',
+                fontSize: 11.5,
+                gap: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+                border: teachingCaseOpen ? '1px solid var(--accent-primary)' : undefined,
+              }}
+            >
+              <ClipboardList size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Case</span>
             </button>
           )}
           {onOpenSlideBrowser && (

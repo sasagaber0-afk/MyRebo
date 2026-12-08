@@ -114,12 +114,24 @@ export function hitTestSingleAnnotation(
     return d <= r + tolerancePt;
   }
 
-  if ((item.kind === 'rect' || item.kind === 'focusRect') && pts.length >= 2) {
-    const minX = Math.min(pts[0].x, pts[1].x) - tolerancePt;
-    const maxX = Math.max(pts[0].x, pts[1].x) + tolerancePt;
-    const minY = Math.min(pts[0].y, pts[1].y) - tolerancePt;
-    const maxY = Math.max(pts[0].y, pts[1].y) + tolerancePt;
+  if ((item.kind === 'rect' || item.kind === 'focusRect' || item.kind === 'roiEllipse') && pts.length >= 2) {
+    const p0 = pts[0];
+    const p1 = pts[pts.length - 1];
+    const minX = Math.min(p0.x, p1.x) - tolerancePt;
+    const maxX = Math.max(p0.x, p1.x) + tolerancePt;
+    const minY = Math.min(p0.y, p1.y) - tolerancePt;
+    const maxY = Math.max(p0.y, p1.y) + tolerancePt;
     return pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY;
+  }
+
+  if (item.kind === 'roiPolygon' && pts.length >= 3) {
+    const effTolSq = (tolerancePt + item.thickness * 0.5) ** 2;
+    for (let i = 0; i < pts.length; i++) {
+      if (pointToSegmentDistSq(pt, pts[i], pts[(i + 1) % pts.length]) <= effTolSq) {
+        return true;
+      }
+    }
+    return false;
   }
 
   if (pts.length === 1) {

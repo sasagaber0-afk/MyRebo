@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), and 7 (Native 2D DICOM Foundation) Complete → Planning Phase 8 (Clinical Measurements, Compare & Cases)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), and 8 (Clinical Measurements, Compare & Cases) Complete → Planning Phase 9 (Volumetric Imaging & MPR)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,14 +12,28 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–7) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–7 completely. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–8) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–8 completely. |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 7 — Native 2D DICOM Foundation — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 8 — Clinical Measurements, Compare & Cases — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Created pure `src/shared/clinicalTools.ts` (`computeCobbAngleDeg`, `computeEllipseAreaPt2`, `computeEllipsePerimeterPt`, `computePolygonAreaPt2`, `computePolygonPerimeterPt`, `formatClinicalArea`, `computeDicomRoiStats`, `findNearestSlideByPatientZ`, `createDefaultTeachingCase`, `sanitizeTeachingCase`).
+  - Extended `src/shared/documentModel.ts`, `src/shared/ipc.ts` (`SplitCompareState` `1x2`/`2x2`, `compareDocId`, `patientSpaceLock`, `extraSlideIndices`), `src/shared/teachingSession.ts` (`cobbAngle`/`roiEllipse`/`roiPolygon`, `roiStats`, per-slide `calibrationsBySlide`, `teachingCase` v1 serialization & cross-restart remapping), `src/engine/annotations/annotationEngine.ts`, and `src/engine/annotations/annotationSelection.ts`.
+  - Upgraded `src/engine/renderer/slideRenderer.ts`, `src/renderer/components/SlideCanvas.tsx`, and `src/renderer/components/AnnotationToolbar.tsx` with 4-point Cobb Angle (`[0–90°]`), Ellipse ROI (drag), and Polygon ROI (click vertices / double-click or close-start) with live area (`mm²`/`cm²`/`pt²`) and exact DICOM HU statistics (`mean`, `stdDev`, `min`, `max`, `sampleCount`).
+  - Built `src/renderer/components/TeachingCasePanel.tsx` and wired per-slide calibrations, Cross-Document + `2×2` Quad Compare + patient-space `Z-Lock`, and `Case` organizer + W/L snapshots into `src/renderer/components/TopBar.tsx` and `src/renderer/App.tsx`.
+  - Added 5 unit and session round-trip tests in `tests/clinicalMeasurementsAndCases.test.ts`.
+- **Independent Review & Verification Results:**
+  - `git diff --check` clean; `package.json` & `package-lock.json` unchanged.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`23 / 23` test files passed · `177 / 177` tests passed** (2.51s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 320`).
+
+### [2026-12-08] Phase 7 — Native 2D DICOM Foundation — Completed, Reviewed & Checkpointed (`bdc9ee0`)
 - **DICOM Library ADR & Architecture:**
   - Chose a zero-dependency, strict-TypeScript DICOM Part 10 engine (`src/engine/dicom/`, `src/shared/dicomModel.ts`, `src/shared/dicomDir.ts`) keeping `package.json`/`package-lock.json` unchanged and maintaining 100% Electron `sandbox: true` + strict CSP compatibility without WASM/COOP/WebGL multi-window issues.
 - **Completed Work:**
@@ -133,7 +147,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 22 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 23 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -141,4 +155,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 8 (Clinical Measurements, Compare & Cases — per-image calibration persistence + `PixelSpacing`, Distance/Angle/4-pt Cobb angle, Ellipse & Polygon ROI + area & HU pixel stats, cross-document & 2x2 Compare with patient-space lock, and structured Teaching Case workflow).
+1. Plan and execute Phase 9 (Volumetric Imaging & MPR — compatible series volume builder, Axial/Coronal/Sagittal orthogonal slicing with synchronized 3D crosshairs & spatial reference lines, MIP/MinIP slab thickness, spatial geometry verification tests, and clean 2D fallback).
