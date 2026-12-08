@@ -15,6 +15,12 @@ import {
   Square,
 } from 'lucide-react';
 import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type {
+  ControlsModesPatch,
+  ControlsModesState,
+  EditableControlModePresetId,
+  QuickInkStroke,
+} from '@shared/controlsModes';
 import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
 import type { ResolvedShortcutMap } from '@shared/shortcuts';
@@ -23,6 +29,8 @@ import type { SlideRenderer } from '@engine/renderer/slideRenderer';
 import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import type { ViewportState } from '@engine/zoom/zoomEngine';
 import { FloatingAnnotationDock } from './AnnotationToolbar';
+import { ControlsModesPopover } from './ControlsModesPopover';
+import { QuickSmartBoardDock } from './QuickSmartBoardDock';
 import { SlideBrowser } from './SlideBrowser';
 import { SlideCanvas } from './SlideCanvas';
 import { SlideThumbnail } from './SlideThumbnail';
@@ -68,6 +76,19 @@ export interface SmartBoardWorkspaceProps {
   onTogglePin: (slideId: string, itemId: string) => void;
   onToggleFavorite?: (slideId: string) => void;
   onExitSmartBoard: () => void;
+  controlsModes?: ControlsModesState;
+  onApplyControlsPreset?: (preset: EditableControlModePresetId) => void;
+  onPatchControlsModes?: (patch: ControlsModesPatch) => void;
+  onResetControlsDefaults?: () => void;
+  onImportControlsModes?: (next: ControlsModesState) => void;
+  quickOverlayStrokes?: QuickInkStroke[];
+  onAddQuickOverlayStroke?: (stroke: QuickInkStroke) => void;
+  onClearQuickOverlay?: () => void;
+  onToggleZoomOverview?: () => void;
+  onResetActivePaneZoom?: () => void;
+  onToggleSplitView?: () => void;
+  onSwapSplitPanes?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
@@ -111,6 +132,19 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onTogglePin,
   onToggleFavorite,
   onExitSmartBoard,
+  controlsModes,
+  onApplyControlsPreset,
+  onPatchControlsModes,
+  onResetControlsDefaults,
+  onImportControlsModes,
+  quickOverlayStrokes,
+  onAddQuickOverlayStroke,
+  onClearQuickOverlay,
+  onToggleZoomOverview,
+  onResetActivePaneZoom,
+  onToggleSplitView,
+  onSwapSplitPanes,
+  onNotify,
 }) => {
   const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
@@ -288,6 +322,32 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
           >
             {isFullscreen ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
           </button>
+          {controlsModes &&
+            onApplyControlsPreset &&
+            onPatchControlsModes &&
+            onResetControlsDefaults &&
+            onImportControlsModes &&
+            onToggleZoomOverview &&
+            onResetActivePaneZoom &&
+            onToggleSplitView &&
+            onSwapSplitPanes &&
+            onClearQuickOverlay &&
+            onNotify && (
+              <ControlsModesPopover
+                state={controlsModes}
+                onApplyPreset={onApplyControlsPreset}
+                onPatchState={onPatchControlsModes}
+                onResetDefaults={onResetControlsDefaults}
+                onImportState={onImportControlsModes}
+                onToggleCollapsePanels={() => setSlidesDrawerOpen((v) => !v)}
+                onToggleSplitView={onToggleSplitView}
+                onSwapSplitPanes={onSwapSplitPanes}
+                onResetActivePaneZoom={onResetActivePaneZoom}
+                onToggleZoomOverview={onToggleZoomOverview}
+                onClearQuickOverlay={onClearQuickOverlay}
+                onNotify={onNotify}
+              />
+            )}
           <button
             type="button"
             className="sf-btn sf-icon-btn"
@@ -410,7 +470,45 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 onPrevSlide={onPrevSlide}
                 onJumpToSlide={onSelectSlide}
                 searchHighlight={searchHighlight}
+                controlsModes={controlsModes}
+                quickOverlayStrokes={quickOverlayStrokes}
+                onAddQuickOverlayStroke={onAddQuickOverlayStroke}
+                canPrevSlide={slideIndex > 0}
+                canNextSlide={slideIndex < doc.slides.length - 1}
               />
+              {controlsModes?.smartBoard.quickDockEnabled && onPatchControlsModes && onToggleZoomOverview && (
+                <QuickSmartBoardDock
+                  position={controlsModes.smartBoard.quickDockPosition}
+                  freePos={controlsModes.smartBoard.quickDockFreePos}
+                  panelsCollapsed={!slidesDrawerOpen && !notesDrawerOpen}
+                  splitViewActive={controlsModes.layout.splitViewActive}
+                  quickOverlayEnabled={controlsModes.smartBoard.quickOverlayEnabled}
+                  quickOverlayMode={controlsModes.smartBoard.quickOverlayMode}
+                  hasQuickInk={(quickOverlayStrokes?.length ?? 0) > 0}
+                  canPrevSlide={slideIndex > 0}
+                  canNextSlide={slideIndex < doc.slides.length - 1}
+                  onPrevSlide={onPrevSlide}
+                  onNextSlide={onNextSlide}
+                  onToggleZoomOverview={onToggleZoomOverview}
+                  onToggleCollapsePanels={() => {
+                    const anyOpen = slidesDrawerOpen || notesDrawerOpen;
+                    setSlidesDrawerOpen(!anyOpen);
+                    setNotesDrawerOpen(!anyOpen);
+                  }}
+                  onToggleSplitView={() => onToggleSplitView?.()}
+                  onCycleQuickOverlayMode={() => {
+                    const order = ['laser', 'pen', 'highlighter'] as const;
+                    const idx = order.indexOf(controlsModes.smartBoard.quickOverlayMode);
+                    onPatchControlsModes({
+                      smartBoard: { quickOverlayMode: order[(idx + 1) % order.length] },
+                    });
+                  }}
+                  onClearQuickOverlay={() => onClearQuickOverlay?.()}
+                  onChangeDockPosition={(pos) => onPatchControlsModes({ smartBoard: { quickDockPosition: pos } })}
+                  onChangeFreePos={(pos) => onPatchControlsModes({ smartBoard: { quickDockFreePos: pos } })}
+                  bottomOffsetPx={toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 92 : 18}
+                />
+              )}
             </div>
           )}
         </div>

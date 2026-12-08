@@ -31,6 +31,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { ControlsModesState, QuickInkStroke } from '@shared/controlsModes';
 import type {
   CameraBookmark,
   LivePresenterState,
@@ -140,6 +141,12 @@ interface PresenterDashboardProps {
   onToggleAudienceWindow: (windowed: boolean) => void;
   onOpenDisplays: () => void;
   onEndPresentation: () => void;
+  controlsModes?: ControlsModesState;
+  quickOverlayStrokes?: QuickInkStroke[];
+  compareQuickOverlayStrokes?: QuickInkStroke[];
+  onAddQuickOverlayStroke?: (slideId: string, stroke: QuickInkStroke) => void;
+  activeSplitPane?: 'primary' | 'compare';
+  onPaneFocus?: (pane: 'primary' | 'compare') => void;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -238,6 +245,11 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onToggleAudienceWindow,
   onOpenDisplays,
   onEndPresentation,
+  controlsModes,
+  quickOverlayStrokes,
+  compareQuickOverlayStrokes,
+  onAddQuickOverlayStroke,
+  onPaneFocus,
 }) => {
   const [notesFontSize, setNotesFontSize] = useState(15);
   const [localLeftOpen, setLocalLeftOpen] = useState(true);
@@ -990,7 +1002,10 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
           )}
 
           <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
-            <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+            <div
+              data-split-pane="primary"
+              style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}
+            >
               <SlideCanvas
                 doc={doc}
                 slide={curSlide}
@@ -1029,6 +1044,16 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                   mirrorMode,
                   outputState: presenterState.outputState,
                 }}
+                controlsModes={controlsModes}
+                onPaneFocus={() => onPaneFocus?.('primary')}
+                quickOverlayStrokes={quickOverlayStrokes}
+                onAddQuickOverlayStroke={
+                  onAddQuickOverlayStroke
+                    ? (stroke) => onAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : curSlide.id, stroke)
+                    : undefined
+                }
+                canPrevSlide={presenterState.currentSlideIndex > 0}
+                canNextSlide={presenterState.currentSlideIndex < doc.slides.length - 1}
               />
             </div>
 
@@ -1036,7 +1061,10 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               const cmpSlide = doc.slides[splitCompare.compareSlideIndex] ?? curSlide;
               const cmpVp = compareViewport ?? viewport;
               return (
-                <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderLeft: '1px solid var(--border-subtle)' }}>
+                <div
+                  data-split-pane="compare"
+                  style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderLeft: '1px solid var(--border-subtle)' }}
+                >
                   <SlideCanvas
                     doc={doc}
                     slide={cmpSlide}
@@ -1064,6 +1092,14 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                       })
                     }
                     smartBoardSettings={smartBoardSettings}
+                    controlsModes={controlsModes}
+                    onPaneFocus={() => onPaneFocus?.('compare')}
+                    quickOverlayStrokes={compareQuickOverlayStrokes}
+                    onAddQuickOverlayStroke={
+                      onAddQuickOverlayStroke ? (stroke) => onAddQuickOverlayStroke(cmpSlide.id, stroke) : undefined
+                    }
+                    canPrevSlide={splitCompare.compareSlideIndex > 0}
+                    canNextSlide={splitCompare.compareSlideIndex < doc.slides.length - 1}
                   />
                 </div>
               );

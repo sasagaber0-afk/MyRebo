@@ -956,6 +956,156 @@ dialog.sf-dialog::backdrop {
   color: inherit;
 }
 
+/* Large Touch UI Mode (Smart Board >= 44-52px targets & tactile feedback) */
+.sf-large-touch-ui .sf-btn,
+.sf-large-touch-ui .sf-segmented-btn {
+  min-height: 44px !important;
+  min-width: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.sf-large-touch-ui .sf-icon-btn {
+  min-height: 44px !important;
+  min-width: 44px !important;
+  padding: 8px;
+}
+
+.sf-large-touch-ui .sf-select,
+.sf-large-touch-ui .sf-input {
+  min-height: 44px !important;
+  font-size: 13px;
+}
+
+.sf-large-touch-ui .sf-btn:active:not(:disabled),
+.sf-quick-dock-btn:active:not(:disabled) {
+  transform: scale(0.95);
+  box-shadow: 0 0 0 3px var(--accent-primary-bg);
+}
+
+.sf-large-touch-ui .sf-panel-resizer,
+.sf-large-touch-ui .sf-split-resizer {
+  width: 24px !important;
+  margin-left: -10px !important;
+  margin-right: -10px !important;
+}
+
+.sf-quick-dock {
+  background: var(--bg-floating);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+  touch-action: none;
+}
+
+.sf-quick-dock-btn {
+  min-width: 48px !important;
+  min-height: 48px !important;
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  touch-action: manipulation;
+  transition: transform 90ms ease, background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.sf-edge-tap-zone {
+  position: absolute;
+  top: 12%;
+  bottom: 12%;
+  width: clamp(54px, 8%, 92px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 14;
+  touch-action: manipulation;
+  padding: 0;
+  color: var(--text-primary);
+  opacity: 0.42;
+  transition: opacity 120ms ease, transform 90ms ease;
+}
+
+@media (hover: hover) {
+  .sf-edge-tap-zone:hover:not(:disabled) {
+    opacity: 0.92;
+  }
+}
+
+.sf-edge-tap-zone:active:not(:disabled) {
+  opacity: 1;
+  transform: scale(0.95);
+}
+
+.sf-edge-tap-zone:disabled {
+  opacity: 0.14;
+  cursor: default;
+}
+
+.sf-edge-tap-pill {
+  width: 42px;
+  height: 76px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-md);
+}
+
+[data-theme='light'] .sf-edge-tap-pill {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
+
+.sf-toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.sf-toggle-switch[aria-checked='true'] {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.sf-toggle-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transform: translateX(0);
+  transition: transform 140ms ease;
+}
+
+.sf-toggle-switch[aria-checked='true'] .sf-toggle-thumb {
+  transform: translateX(16px);
+}
+
+.sf-pane-active-ring {
+  box-shadow: inset 0 0 0 2px var(--accent-primary-border);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type {
   AnnotationItem,
   AnnotationPoint,
@@ -16,6 +17,12 @@ import type {
   EditorGridSettings,
 } from '@shared/settings';
 import { DEFAULT_APP_SETTINGS } from '@shared/settings';
+import {
+  resolveMouseButtonAction,
+  resolveWheelIntent,
+  type ControlsModesState,
+  type QuickInkStroke,
+} from '@shared/controlsModes';
 import { TouchGestureRecognizer } from '@engine/input/gestureEngine';
 import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
@@ -60,6 +67,14 @@ import {
 import { makeId } from '@engine/document/documentFactory';
 
 export type EditCanvasTool = 'select' | 'pan' | 'freeform' | 'crop';
+
+function safeSetPointerCapture(el: Element, pointerId: number): void {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // Ignore NotFoundError / InvalidStateError on cancelled or synthetic pointers
+  }
+}
 
 interface SlideCanvasProps {
   doc: SlideFlowDocument;
@@ -118,6 +133,89 @@ interface SlideCanvasProps {
   onDiagnostics?: (diag: RenderDiagnostics) => void;
   searchHighlight?: { elementIds: string[]; activeElementId?: string | null } | null;
   readOnly?: boolean;
+  controlsModes?: ControlsModesState;
+  onPaneFocus?: () => void;
+  quickOverlayStrokes?: QuickInkStroke[];
+  onAddQuickOverlayStroke?: (stroke: QuickInkStroke) => void;
+  canPrevSlide?: boolean;
+  canNextSlide?: boolean;
+}
+
+function drawQuickOverlayOnContext(
+  octx: CanvasRenderingContext2D,
+  dpr: number,
+  vp: ViewportState,
+  strokes: QuickInkStroke[],
+  liveStroke: QuickInkStroke | null,
+  laserTrail: Array<{ x: number; y: number; t: number }>,
+  laserColor: string,
+  nowMs: number
+): void {
+  const allStrokes = liveStroke ? [...strokes, liveStroke] : strokes;
+  const activeTrail = laserTrail.filter((p) => nowMs - p.t <= 650);
+  if (allStrokes.length === 0 && activeTrail.length === 0) return;
+
+  octx.save();
+  octx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.panX, dpr * vp.panY);
+  octx.lineCap = 'round';
+  octx.lineJoin = 'round';
+
+  for (const stroke of allStrokes) {
+    if (stroke.points.length === 0) continue;
+    octx.save();
+    octx.globalAlpha = stroke.mode === 'highlighter' ? 0.36 : 0.92;
+    octx.strokeStyle = stroke.color;
+    octx.lineWidth = stroke.widthPt;
+    octx.beginPath();
+    if (stroke.points.length === 1) {
+      const p = stroke.points[0];
+      octx.moveTo(p.x, p.y);
+      octx.lineTo(p.x + 0.25, p.y + 0.25);
+    } else {
+      octx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for (let i = 1; i < stroke.points.length; i++) {
+        octx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+    }
+    octx.stroke();
+    octx.restore();
+  }
+
+  if (activeTrail.length > 0) {
+    for (let i = 1; i < activeTrail.length; i++) {
+      const prev = activeTrail[i - 1];
+      const cur = activeTrail[i];
+      const age = nowMs - cur.t;
+      const life = Math.max(0, 1 - age / 650);
+      octx.save();
+      octx.strokeStyle = laserColor;
+      octx.globalAlpha = life * 0.85;
+      octx.lineWidth = (5.5 * life + 1.2) / Math.max(0.5, vp.zoom);
+      octx.beginPath();
+      octx.moveTo(prev.x, prev.y);
+      octx.lineTo(cur.x, cur.y);
+      octx.stroke();
+      octx.restore();
+    }
+    const head = activeTrail[activeTrail.length - 1];
+    const headLife = Math.max(0, 1 - (nowMs - head.t) / 650);
+    if (headLife > 0.04) {
+      const r = 7 / Math.max(0.5, vp.zoom);
+      octx.save();
+      octx.globalAlpha = Math.min(1, headLife * 1.15);
+      octx.fillStyle = laserColor;
+      octx.beginPath();
+      octx.arc(head.x, head.y, r * 1.45, 0, Math.PI * 2);
+      octx.fill();
+      octx.fillStyle = '#FFFFFF';
+      octx.beginPath();
+      octx.arc(head.x, head.y, r * 0.55, 0, Math.PI * 2);
+      octx.fill();
+      octx.restore();
+    }
+  }
+
+  octx.restore();
 }
 
 type DragMode =
@@ -161,7 +259,8 @@ type DragMode =
     }
   | { kind: 'annMarquee'; startX: number; startY: number; curX: number; curY: number }
   | { kind: 'freeformDraw'; points: Array<{ x: number; y: number }> }
-  | { kind: 'touchSwipe'; startX: number; startY: number; pointerId: number };
+  | { kind: 'touchSwipe'; startX: number; startY: number; pointerId: number }
+  | { kind: 'quickInk'; stroke: QuickInkStroke };
 
 export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   doc,
@@ -208,6 +307,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onDiagnostics,
   searchHighlight = null,
   readOnly = false,
+  controlsModes,
+  onPaneFocus,
+  quickOverlayStrokes,
+  onAddQuickOverlayStroke,
+  canPrevSlide,
+  canNextSlide,
 }) => {
   const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -268,6 +373,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onNextSlideRef.current = onNextSlide;
   const onPrevSlideRef = useRef(onPrevSlide);
   onPrevSlideRef.current = onPrevSlide;
+  const onPaneFocusRef = useRef(onPaneFocus);
+  onPaneFocusRef.current = onPaneFocus;
   const onCompleteCalibrationLineRef = useRef(onCompleteCalibrationLine);
   onCompleteCalibrationLineRef.current = onCompleteCalibrationLine;
   const marqueeRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -276,6 +383,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const interactiveFrameRef = useRef(false);
   const settleTimerRef = useRef<number | null>(null);
   const viewportSyncTimerRef = useRef<number | null>(null);
+  const wheelRafRef = useRef<number | null>(null);
+  const pendingWheelRef = useRef({
+    zoomFactor: 1,
+    focalX: 0,
+    focalY: 0,
+    hasZoom: false,
+    panDx: 0,
+    panDy: 0,
+    hasPan: false,
+  });
+  const slideWheelAccRef = useRef({ delta: 0, lastAt: 0 });
+  const laserTrailRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
+  const laserRafRef = useRef<number | null>(null);
+  const liveQuickStrokeRef = useRef<QuickInkStroke | null>(null);
   const lastPdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPdfMetaRef = useRef<{
     docId: string;
@@ -324,6 +445,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     editingTextId,
     onDiagnostics,
     searchHighlight,
+    controlsModes,
+    quickOverlayStrokes,
   });
   renderInputsRef.current = {
     doc,
@@ -355,7 +478,199 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     editingTextId,
     onDiagnostics,
     searchHighlight,
+    controlsModes,
+    quickOverlayStrokes,
   };
+
+  const drawOverlayOnly = useCallback(() => {
+    const overlayCanvas = overlayCanvasRef.current;
+    if (!overlayCanvas) return;
+
+    const inp = renderInputsRef.current;
+    const vp = liveViewportRef.current;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const w = Math.max(1, vp.viewportWidth);
+    const h = Math.max(1, vp.viewportHeight);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+
+    if (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH) {
+      overlayCanvas.width = targetW;
+      overlayCanvas.height = targetH;
+    }
+
+    const octx = overlayCanvas.getContext('2d');
+    if (!octx) return;
+
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, targetW, targetH);
+
+    if (inp.mode === 'presenter' && inp.audienceFrame?.visible) {
+      const af = inp.audienceFrame;
+      const aspect = Math.max(0.4, Math.min(4.0, af.aspectRatio || 16 / 9));
+      const audW = 1000;
+      const audH = Math.max(220, Math.round(1000 / aspect));
+      const audVp = af.mirrorMode
+        ? fromNormalizedViewport(
+            toNormalizedViewport(vp, inp.doc.slideWidth, inp.doc.slideHeight, 32),
+            audW,
+            audH,
+            inp.doc.slideWidth,
+            inp.doc.slideHeight,
+            0
+          )
+        : fitSlide(audW, audH, inp.doc.slideWidth, inp.doc.slideHeight, 0);
+
+      const tlSlide = screenToSlide(audVp, 0, 0);
+      const brSlide = screenToSlide(audVp, audW, audH);
+      const minX = Math.max(0, Math.min(inp.doc.slideWidth, tlSlide.x));
+      const minY = Math.max(0, Math.min(inp.doc.slideHeight, tlSlide.y));
+      const maxX = Math.max(0, Math.min(inp.doc.slideWidth, brSlide.x));
+      const maxY = Math.max(0, Math.min(inp.doc.slideHeight, brSlide.y));
+
+      if (maxX - minX > 2 && maxY - minY > 2) {
+        const tl = slideToScreen(vp, minX, minY);
+        const br = slideToScreen(vp, maxX, maxY);
+        const pad = 2;
+        const bx = Math.max(pad, Math.min(w - pad, tl.x));
+        const by = Math.max(pad, Math.min(h - pad, tl.y));
+        const bx2 = Math.max(pad, Math.min(w - pad, br.x));
+        const by2 = Math.max(pad, Math.min(h - pad, br.y));
+        const bw = Math.max(8, bx2 - bx);
+        const bh = Math.max(8, by2 - by);
+
+        const isHalted = af.outputState === 'black' || af.outputState === 'white' || af.outputState === 'frozen';
+        const accent =
+          af.outputState === 'frozen'
+            ? '#F59E0B'
+            : af.outputState === 'black' || af.outputState === 'white'
+            ? '#EF4444'
+            : af.mirrorMode
+            ? '#38BDF8'
+            : '#10B981';
+        const tagLabel =
+          af.outputState === 'frozen'
+            ? 'AUDIENCE FROZEN'
+            : af.outputState === 'black'
+            ? 'AUDIENCE BLACK'
+            : af.outputState === 'white'
+            ? 'AUDIENCE WHITE'
+            : af.mirrorMode
+            ? 'AUDIENCE VIEW'
+            : 'AUDIENCE FULL SLIDE';
+
+        octx.save();
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        octx.strokeStyle = 'rgba(2, 6, 23, 0.78)';
+        octx.lineWidth = 4;
+        octx.setLineDash([8, 5]);
+        octx.strokeRect(bx, by, bw, bh);
+
+        octx.strokeStyle = accent;
+        octx.lineWidth = 1.8;
+        octx.strokeRect(bx, by, bw, bh);
+
+        octx.setLineDash([]);
+        const cs = Math.min(14, bw * 0.2, bh * 0.2);
+        octx.lineWidth = 2.6;
+        octx.beginPath();
+        octx.moveTo(bx, by + cs);
+        octx.lineTo(bx, by);
+        octx.lineTo(bx + cs, by);
+        octx.moveTo(bx + bw - cs, by);
+        octx.lineTo(bx + bw, by);
+        octx.lineTo(bx + bw, by + cs);
+        octx.moveTo(bx + bw, by + bh - cs);
+        octx.lineTo(bx + bw, by + bh);
+        octx.lineTo(bx + bw - cs, by + bh);
+        octx.moveTo(bx + cs, by + bh);
+        octx.lineTo(bx, by + bh);
+        octx.lineTo(bx, by + bh - cs);
+        octx.stroke();
+
+        octx.font = '700 10px Inter, sans-serif';
+        const tw = octx.measureText(tagLabel).width;
+        const pw = tw + 14;
+        const ph = 18;
+        const px = Math.min(w - pw - 6, Math.max(6, bx + 6));
+        const py = by + 6 + ph < h ? by + 6 : Math.max(6, by - ph - 4);
+        octx.fillStyle = isHalted ? 'rgba(127, 29, 29, 0.9)' : 'rgba(2, 6, 23, 0.86)';
+        octx.strokeStyle = accent;
+        octx.lineWidth = 1;
+        octx.beginPath();
+        octx.roundRect(px, py, pw, ph, 5);
+        octx.fill();
+        octx.stroke();
+        octx.fillStyle = '#F8FAFC';
+        octx.textAlign = 'left';
+        octx.textBaseline = 'middle';
+        octx.fillText(tagLabel, px + 7, py + ph / 2);
+        octx.restore();
+      }
+    }
+
+    if (inp.mode === 'edit' && !inp.readOnly) {
+      drawSelectionOverlay(octx, inp.selectedElements, vp, dpr, inp.guides, inp.marqueeBox);
+
+      if (inp.freeformPts.length > 0) {
+        octx.save();
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        octx.strokeStyle = '#3B82F6';
+        octx.lineWidth = 2;
+        octx.beginPath();
+        inp.freeformPts.forEach((p, idx) => {
+          const sp = slideToScreen(vp, p.x, p.y);
+          if (idx === 0) octx.moveTo(sp.x, sp.y);
+          else octx.lineTo(sp.x, sp.y);
+        });
+        octx.stroke();
+        octx.restore();
+      }
+    } else {
+      const selectedAnns =
+        inp.selectedAnnIds.length > 0
+          ? (inp.annotations ?? []).filter((it) => inp.selectedAnnIds.includes(it.id))
+          : [];
+      if (selectedAnns.length > 0 || inp.annMarqueeBox) {
+        octx.save();
+        octx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.panX, dpr * vp.panY);
+        drawAnnotationSelectionOverlay(octx, selectedAnns, inp.annMarqueeBox, vp.zoom);
+        octx.restore();
+      }
+      if (inp.eraserHoverPt && inp.annotationSettings?.tool === 'eraser') {
+        const sp = slideToScreen(vp, inp.eraserHoverPt.x, inp.eraserHoverPt.y);
+        const radiusSlide = Math.max(4, (inp.annotationSettings.eraserSizePt ?? 16) / Math.max(0.4, vp.zoom));
+        const rPx = Math.max(4, radiusSlide * vp.zoom);
+        octx.save();
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        octx.beginPath();
+        octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+        octx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+        octx.lineWidth = 2.5;
+        octx.stroke();
+        octx.beginPath();
+        octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+        octx.strokeStyle = '#ffffff';
+        octx.lineWidth = 1.2;
+        octx.stroke();
+        octx.restore();
+      }
+    }
+
+    if (inp.mode !== 'edit' && !inp.readOnly && inp.controlsModes?.smartBoard.quickOverlayEnabled) {
+      drawQuickOverlayOnContext(
+        octx,
+        dpr,
+        vp,
+        inp.quickOverlayStrokes ?? [],
+        liveQuickStrokeRef.current,
+        laserTrailRef.current,
+        inp.controlsModes.smartBoard.quickOverlayColor,
+        performance.now()
+      );
+    }
+  }, []);
 
   const drawFrame = useCallback((interactive: boolean) => {
     const canvas = mainCanvasRef.current;
@@ -374,10 +689,6 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
-    }
-    if (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH) {
-      overlayCanvas.width = targetW;
-      overlayCanvas.height = targetH;
     }
 
     const pdfBundle = inp.doc.sourceFormat === 'pdf' ? getPdfBundle(inp.doc.id) : undefined;
@@ -518,168 +829,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
     }
 
-    const octx = overlayCanvas.getContext('2d');
-    if (octx) {
-      octx.setTransform(1, 0, 0, 1, 0, 0);
-      octx.clearRect(0, 0, targetW, targetH);
-      if (inp.mode === 'presenter' && inp.audienceFrame?.visible) {
-        const af = inp.audienceFrame;
-        const aspect = Math.max(0.4, Math.min(4.0, af.aspectRatio || 16 / 9));
-        const audW = 1000;
-        const audH = Math.max(220, Math.round(1000 / aspect));
-        const audVp = af.mirrorMode
-          ? fromNormalizedViewport(
-              toNormalizedViewport(vp, inp.doc.slideWidth, inp.doc.slideHeight, 32),
-              audW,
-              audH,
-              inp.doc.slideWidth,
-              inp.doc.slideHeight,
-              0
-            )
-          : fitSlide(audW, audH, inp.doc.slideWidth, inp.doc.slideHeight, 0);
-
-        const tlSlide = screenToSlide(audVp, 0, 0);
-        const brSlide = screenToSlide(audVp, audW, audH);
-        const minX = Math.max(0, Math.min(inp.doc.slideWidth, tlSlide.x));
-        const minY = Math.max(0, Math.min(inp.doc.slideHeight, tlSlide.y));
-        const maxX = Math.max(0, Math.min(inp.doc.slideWidth, brSlide.x));
-        const maxY = Math.max(0, Math.min(inp.doc.slideHeight, brSlide.y));
-
-        if (maxX - minX > 2 && maxY - minY > 2) {
-          const tl = slideToScreen(vp, minX, minY);
-          const br = slideToScreen(vp, maxX, maxY);
-          const pad = 2;
-          const bx = Math.max(pad, Math.min(w - pad, tl.x));
-          const by = Math.max(pad, Math.min(h - pad, tl.y));
-          const bx2 = Math.max(pad, Math.min(w - pad, br.x));
-          const by2 = Math.max(pad, Math.min(h - pad, br.y));
-          const bw = Math.max(8, bx2 - bx);
-          const bh = Math.max(8, by2 - by);
-
-          const isHalted = af.outputState === 'black' || af.outputState === 'white' || af.outputState === 'frozen';
-          const accent =
-            af.outputState === 'frozen'
-              ? '#F59E0B'
-              : af.outputState === 'black' || af.outputState === 'white'
-              ? '#EF4444'
-              : af.mirrorMode
-              ? '#38BDF8'
-              : '#10B981';
-          const tagLabel =
-            af.outputState === 'frozen'
-              ? 'AUDIENCE FROZEN'
-              : af.outputState === 'black'
-              ? 'AUDIENCE BLACK'
-              : af.outputState === 'white'
-              ? 'AUDIENCE WHITE'
-              : af.mirrorMode
-              ? 'AUDIENCE VIEW'
-              : 'AUDIENCE FULL SLIDE';
-
-          octx.save();
-          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-          // Outer dark contrast halo
-          octx.strokeStyle = 'rgba(2, 6, 23, 0.78)';
-          octx.lineWidth = 4;
-          octx.setLineDash([8, 5]);
-          octx.strokeRect(bx, by, bw, bh);
-
-          // Colored dashed frame
-          octx.strokeStyle = accent;
-          octx.lineWidth = 1.8;
-          octx.strokeRect(bx, by, bw, bh);
-
-          // Crisp corner brackets
-          octx.setLineDash([]);
-          const cs = Math.min(14, bw * 0.2, bh * 0.2);
-          octx.lineWidth = 2.6;
-          octx.beginPath();
-          octx.moveTo(bx, by + cs);
-          octx.lineTo(bx, by);
-          octx.lineTo(bx + cs, by);
-          octx.moveTo(bx + bw - cs, by);
-          octx.lineTo(bx + bw, by);
-          octx.lineTo(bx + bw, by + cs);
-          octx.moveTo(bx + bw, by + bh - cs);
-          octx.lineTo(bx + bw, by + bh);
-          octx.lineTo(bx + bw - cs, by + bh);
-          octx.moveTo(bx + cs, by + bh);
-          octx.lineTo(bx, by + bh);
-          octx.lineTo(bx, by + bh - cs);
-          octx.stroke();
-
-          // Tag pill
-          octx.font = '700 10px Inter, sans-serif';
-          const tw = octx.measureText(tagLabel).width;
-          const pw = tw + 14;
-          const ph = 18;
-          const px = Math.min(w - pw - 6, Math.max(6, bx + 6));
-          const py = by + 6 + ph < h ? by + 6 : Math.max(6, by - ph - 4);
-          octx.fillStyle = isHalted ? 'rgba(127, 29, 29, 0.9)' : 'rgba(2, 6, 23, 0.86)';
-          octx.strokeStyle = accent;
-          octx.lineWidth = 1;
-          octx.beginPath();
-          octx.roundRect(px, py, pw, ph, 5);
-          octx.fill();
-          octx.stroke();
-          octx.fillStyle = '#F8FAFC';
-          octx.textAlign = 'left';
-          octx.textBaseline = 'middle';
-          octx.fillText(tagLabel, px + 7, py + ph / 2);
-          octx.restore();
-        }
-      }
-
-      if (inp.mode === 'edit' && !inp.readOnly) {
-        drawSelectionOverlay(octx, inp.selectedElements, vp, dpr, inp.guides, inp.marqueeBox);
-
-        if (inp.freeformPts.length > 0) {
-          octx.save();
-          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          octx.strokeStyle = '#3B82F6';
-          octx.lineWidth = 2;
-          octx.beginPath();
-          inp.freeformPts.forEach((p, idx) => {
-            const sp = slideToScreen(vp, p.x, p.y);
-            if (idx === 0) octx.moveTo(sp.x, sp.y);
-            else octx.lineTo(sp.x, sp.y);
-          });
-          octx.stroke();
-          octx.restore();
-        }
-      } else {
-        const selectedAnns =
-          inp.selectedAnnIds.length > 0
-            ? (inp.annotations ?? []).filter((it) => inp.selectedAnnIds.includes(it.id))
-            : [];
-        if (selectedAnns.length > 0 || inp.annMarqueeBox) {
-          octx.save();
-          octx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.panX, dpr * vp.panY);
-          drawAnnotationSelectionOverlay(octx, selectedAnns, inp.annMarqueeBox, vp.zoom);
-          octx.restore();
-        }
-        if (inp.eraserHoverPt && inp.annotationSettings?.tool === 'eraser') {
-          const sp = slideToScreen(vp, inp.eraserHoverPt.x, inp.eraserHoverPt.y);
-          const radiusSlide = Math.max(4, (inp.annotationSettings.eraserSizePt ?? 16) / Math.max(0.4, vp.zoom));
-          const rPx = Math.max(4, radiusSlide * vp.zoom);
-          octx.save();
-          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          octx.beginPath();
-          octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
-          octx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
-          octx.lineWidth = 2.5;
-          octx.stroke();
-          octx.beginPath();
-          octx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
-          octx.strokeStyle = '#ffffff';
-          octx.lineWidth = 1.2;
-          octx.stroke();
-          octx.restore();
-        }
-      }
-    }
-  }, []);
+    drawOverlayOnly();
+  }, [drawOverlayOnly]);
 
   const scheduleFrame = useCallback(
     (interactive: boolean) => {
@@ -697,6 +848,38 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     },
     [drawFrame]
   );
+
+  const kickLaserLoop = useCallback(() => {
+    if (laserRafRef.current !== null) return;
+    const step = () => {
+      const now = performance.now();
+      laserTrailRef.current = laserTrailRef.current.filter((p) => now - p.t <= 650);
+      drawOverlayOnly();
+      if (laserTrailRef.current.length > 0 && renderInputsRef.current.controlsModes?.smartBoard.quickOverlayEnabled) {
+        laserRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        laserRafRef.current = null;
+      }
+    };
+    laserRafRef.current = window.requestAnimationFrame(step);
+  }, [drawOverlayOnly]);
+
+  useEffect(() => {
+    if (!controlsModes?.smartBoard.quickOverlayEnabled) {
+      laserTrailRef.current = [];
+      liveQuickStrokeRef.current = null;
+      if (laserRafRef.current !== null) {
+        window.cancelAnimationFrame(laserRafRef.current);
+        laserRafRef.current = null;
+      }
+    }
+    drawOverlayOnly();
+  }, [
+    controlsModes?.smartBoard.quickOverlayEnabled,
+    controlsModes?.smartBoard.quickOverlayColor,
+    quickOverlayStrokes,
+    drawOverlayOnly,
+  ]);
 
   const pushInteractiveViewport = useCallback(
     (next: ViewportState) => {
@@ -732,6 +915,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   useEffect(() => {
     return () => {
       if (rafHandleRef.current !== null) window.cancelAnimationFrame(rafHandleRef.current);
+      if (wheelRafRef.current !== null) window.cancelAnimationFrame(wheelRafRef.current);
+      if (laserRafRef.current !== null) window.cancelAnimationFrame(laserRafRef.current);
       if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
       if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
     };
@@ -758,16 +943,21 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             return;
           }
           const norm = toNormalizedViewport(vp, doc.slideWidth, doc.slideHeight, 32);
-          const next = fromNormalizedViewport(norm, w, h, doc.slideWidth, doc.slideHeight, 32);
+          const next = clampPanToSlide(
+            fromNormalizedViewport(norm, w, h, doc.slideWidth, doc.slideHeight, 32),
+            doc.slideWidth,
+            doc.slideHeight
+          );
           liveViewportRef.current = next;
           lastEmittedViewportRef.current = next;
           onViewportChangeRef.current(next);
+          scheduleFrame(false);
         }
       }
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [doc.slideWidth, doc.slideHeight, mode, readOnly]);
+  }, [doc.slideWidth, doc.slideHeight, mode, readOnly, scheduleFrame]);
 
   // Spacebar panning support
   useEffect(() => {
@@ -880,8 +1070,32 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const el = containerRef.current;
     if (!el || (mode === 'audience' && readOnly)) return;
 
+    const flushWheelRaf = () => {
+      if (wheelRafRef.current !== null) return;
+      wheelRafRef.current = window.requestAnimationFrame(() => {
+        wheelRafRef.current = null;
+        const acc = pendingWheelRef.current;
+        if (!acc.hasZoom && !acc.hasPan) return;
+
+        let next = liveViewportRef.current;
+        if (acc.hasZoom) {
+          next = zoomByFactor(next, acc.zoomFactor, acc.focalX, acc.focalY);
+        }
+        if (acc.hasPan) {
+          next = panBy(next, acc.panDx, acc.panDy);
+        }
+        acc.zoomFactor = 1;
+        acc.panDx = 0;
+        acc.panDy = 0;
+        acc.hasZoom = false;
+        acc.hasPan = false;
+        pushInteractiveViewport(clampPanToSlide(next, doc.slideWidth, doc.slideHeight));
+      });
+    };
+
     const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
+      onPaneFocusRef.current?.();
       const inp = renderInputsRef.current;
       const activeTool = inp.annotationSettings?.tool ?? 'none';
 
@@ -908,6 +1122,49 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       const pt = getLocalScreenCoords(e.clientX, e.clientY);
       const cur = liveViewportRef.current;
+
+      if (inp.controlsModes) {
+        const fitZoom = fitSlide(cur.viewportWidth, cur.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
+        const isZoomedIn = cur.zoom > fitZoom * 1.05;
+        const intent = resolveWheelIntent({
+          deltaX: e.deltaX,
+          deltaY: e.deltaY,
+          deltaMode: e.deltaMode,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+          isZoomedIn,
+          mouse: inp.controlsModes.mouse,
+        });
+
+        if (intent.kind === 'zoom') {
+          pendingWheelRef.current.zoomFactor *= intent.factor;
+          pendingWheelRef.current.focalX = pt.x;
+          pendingWheelRef.current.focalY = pt.y;
+          pendingWheelRef.current.hasZoom = true;
+          flushWheelRaf();
+        } else if (intent.kind === 'pan') {
+          pendingWheelRef.current.panDx += intent.dx;
+          pendingWheelRef.current.panDy += intent.dy;
+          pendingWheelRef.current.hasPan = true;
+          flushWheelRaf();
+        } else if (intent.kind === 'slide') {
+          const now = performance.now();
+          const acc = slideWheelAccRef.current;
+          if (Math.sign(acc.delta) !== 0 && Math.sign(acc.delta) !== intent.delta) {
+            acc.delta = 0;
+          }
+          acc.delta += intent.delta * Math.max(1, intent.magnitude);
+          if (now - acc.lastAt >= 180 && Math.abs(acc.delta) >= 20) {
+            acc.lastAt = now;
+            acc.delta = 0;
+            if (intent.delta > 0) onNextSlideRef.current?.();
+            else onPrevSlideRef.current?.();
+          }
+        }
+        return;
+      }
+
       const speed = Math.max(0.4, Math.min(2.2, inp.smartBoardSettings?.wheelZoomSpeed ?? 1.0));
       const invDir = inp.smartBoardSettings?.invertWheelZoom ? -1 : 1;
 
@@ -920,14 +1177,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           speed,
           invertWheelZoom: Boolean(inp.smartBoardSettings?.invertWheelZoom),
         });
-        const zoomed = zoomByFactor(cur, factor, pt.x, pt.y);
-        pushInteractiveViewport(clampPanToSlide(zoomed, doc.slideWidth, doc.slideHeight));
+        pendingWheelRef.current.zoomFactor *= factor;
+        pendingWheelRef.current.focalX = pt.x;
+        pendingWheelRef.current.focalY = pt.y;
+        pendingWheelRef.current.hasZoom = true;
+        flushWheelRaf();
         return;
       }
 
       if (e.shiftKey) {
-        const panned = panBy(cur, -e.deltaX - e.deltaY, 0);
-        pushInteractiveViewport(clampPanToSlide(panned, doc.slideWidth, doc.slideHeight));
+        pendingWheelRef.current.panDx += -e.deltaX - e.deltaY;
+        pendingWheelRef.current.hasPan = true;
+        flushWheelRaf();
         return;
       }
 
@@ -935,11 +1196,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const clampedDy = Math.max(-55, Math.min(55, e.deltaY));
         const baseIntensity = e.deltaMode !== 0 ? 0.065 : 0.0042;
         const factor = Math.exp(-clampedDy * baseIntensity * speed * invDir);
-        const zoomed = zoomByFactor(cur, factor, pt.x, pt.y);
-        pushInteractiveViewport(clampPanToSlide(zoomed, doc.slideWidth, doc.slideHeight));
+        pendingWheelRef.current.zoomFactor *= factor;
+        pendingWheelRef.current.focalX = pt.x;
+        pendingWheelRef.current.focalY = pt.y;
+        pendingWheelRef.current.hasZoom = true;
+        flushWheelRaf();
       } else {
-        const panned = panBy(cur, -e.deltaX, 0);
-        pushInteractiveViewport(clampPanToSlide(panned, doc.slideWidth, doc.slideHeight));
+        pendingWheelRef.current.panDx += -e.deltaX;
+        pendingWheelRef.current.hasPan = true;
+        flushWheelRaf();
       }
     };
 
@@ -1007,6 +1272,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (mode === 'audience' && readOnly) return;
+      if (mode !== 'edit' && controlsModes?.smartBoard.quickOverlayEnabled) return;
       const curVp = liveViewportRef.current;
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
@@ -1037,23 +1303,43 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onLiveViewportChangeRef.current?.(nextVp);
       scheduleFrame(false);
     },
-    [mode, readOnly, getLocalScreenCoords, renderer, slide, onSelectElements, onViewportChange, doc.slideWidth, doc.slideHeight, scheduleFrame]
+    [mode, readOnly, controlsModes?.smartBoard.quickOverlayEnabled, getLocalScreenCoords, renderer, slide, onSelectElements, onViewportChange, doc.slideWidth, doc.slideHeight, scheduleFrame]
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (mode === 'audience' && readOnly) return;
+      onPaneFocusRef.current?.();
+
+      const cm = controlsModes;
+      if (cm) {
+        const mappedBtn = resolveMouseButtonAction(e.button, cm.mouse);
+        if (e.button === 3 || e.button === 4) {
+          e.preventDefault();
+          return;
+        }
+        if (e.button === 1 && mappedBtn !== 'none') {
+          e.preventDefault();
+          return;
+        }
+      }
+
       const curVp = liveViewportRef.current;
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
 
-      const effGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
+      const baseGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
+      const touchGesturesEnabled = cm ? cm.smartBoard.touchGesturesEnabled : baseGestureSettings.enabled;
+      const effGestureSettings = cm
+        ? { ...baseGestureSettings, enabled: touchGesturesEnabled, pinchZoomEnabled: touchGesturesEnabled }
+        : baseGestureSettings;
+
       if (e.pointerType === 'pen') {
         gestureRecognizerRef.current.notifyStylusEvent(true, e.timeStamp || Date.now());
       }
 
       // Track multi-touch pinch, 3-finger pan & customizable 2-finger swipes + palm rejection
-      if (e.pointerType === 'touch') {
+      if (e.pointerType === 'touch' && touchGesturesEnabled) {
         if (smartBoardSettings?.touchLock && (annotationSettings?.tool === 'none' || annotationSettings?.tool === 'pan')) {
           return;
         }
@@ -1079,6 +1365,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         activeTouchesRef.current.set(e.pointerId, screen);
         if (gestureRecognizerRef.current.getActiveTouchCount() >= 2) {
           dragRef.current = { kind: 'none' };
+          liveQuickStrokeRef.current = null;
           setLiveAnnotation(null);
           setIsPanningUi(gestureRecognizerRef.current.getActiveTouchCount() >= 3);
           return;
@@ -1089,10 +1376,38 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         commitInlineTextEdit();
       }
 
+      // Optional Quick Laser / Pen / Highlighter Overlay (default OFF)
+      if (mode !== 'edit' && !readOnly && cm?.smartBoard.quickOverlayEnabled && e.button === 0) {
+        const shouldQuickOverlay =
+          e.pointerType === 'pen' ||
+          e.pointerType === 'mouse' ||
+          (e.pointerType === 'touch' && !cm.smartBoard.stylusDrawsWhileFingerPans);
+
+        if (shouldQuickOverlay) {
+          if (cm.smartBoard.quickOverlayMode === 'laser') {
+            laserTrailRef.current.push({ x: slidePt.x, y: slidePt.y, t: performance.now() });
+            kickLaserLoop();
+            return;
+          }
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
+          const stroke: QuickInkStroke = {
+            id: makeId('qink'),
+            mode: cm.smartBoard.quickOverlayMode,
+            color: cm.smartBoard.quickOverlayColor,
+            widthPt: cm.smartBoard.quickOverlayMode === 'highlighter' ? 16 : 3.2,
+            points: [{ x: slidePt.x, y: slidePt.y }],
+          };
+          liveQuickStrokeRef.current = stroke;
+          dragRef.current = { kind: 'quickInk', stroke };
+          drawOverlayOnly();
+          return;
+        }
+      }
+
       // Right-click drag for CT/MRI Window/Level (Brightness & Contrast) in Reading / Presenter modes
       if (e.button === 2 && mode !== 'edit') {
         e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
         dragRef.current = {
           kind: 'windowLevel',
@@ -1107,7 +1422,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       // Middle click or Space+Left click or explicit Pan tool
       if (e.button === 1 || (e.button === 0 && (spacePressed || (mode === 'edit' && editTool === 'pan')))) {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
         setIsPanningUi(true);
         return;
@@ -1147,7 +1462,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       // Active Annotation / Pointer / Focus-Shape / Select Tools
       if (mode !== 'edit' && effectiveTool !== 'none' && effectiveTool !== 'pan') {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         if (effectiveTool === 'select' && e.button === 0) {
           const curSelected = annotations.filter((it) => selectedAnnIds.includes(it.id));
           const curUnion = computeMultiAnnotationBounds(curSelected);
@@ -1259,8 +1574,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
 
       // Integrated single-finger touch gestures when no drawing/selection tool is active (or stylus-only ink pan override)
-      if (mode !== 'edit' && e.pointerType === 'touch' && (effectiveTool === 'none' || effectiveTool === 'pan')) {
-        e.currentTarget.setPointerCapture(e.pointerId);
+      if (
+        mode !== 'edit' &&
+        e.pointerType === 'touch' &&
+        touchGesturesEnabled &&
+        (effectiveTool === 'none' || effectiveTool === 'pan')
+      ) {
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         const fitZoom = fitSlide(curVp.viewportWidth, curVp.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
         if (curVp.zoom > fitZoom * 1.05) {
           dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
@@ -1284,17 +1604,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }
           return;
         }
-        // Left-click drag pans effortlessly when viewing zoomed CT/MRI slides
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
-        setIsPanningUi(true);
+        // Only start left-drag pan for touch if Touch Gestures are enabled
+        if (e.pointerType !== 'touch' || touchGesturesEnabled) {
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
+          dragRef.current = { kind: 'pan', lastX: screen.x, lastY: screen.y };
+          setIsPanningUi(true);
+        }
         return;
       }
 
       // Edit Mode Interactions
       if (mode === 'edit' && !readOnly && e.button === 0) {
         if (editTool === 'freeform') {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           dragRef.current = { kind: 'freeformDraw', points: [{ x: slidePt.x, y: slidePt.y }] };
           setFreeformPts([{ x: slidePt.x, y: slidePt.y }]);
           return;
@@ -1304,7 +1626,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
         const hitHandle = hitTestSelectionHandles(selectedElements, slidePt.x, slidePt.y, curVp, isTouch);
         if (hitHandle && selectionBounds && !selectedElements.some((el) => el.locked)) {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           const cx = selectionBounds.x + selectionBounds.width / 2;
           const cy = selectionBounds.y + selectionBounds.height / 2;
           const startAngleDeg = (Math.atan2(slidePt.y - cy, slidePt.x - cx) * 180) / Math.PI;
@@ -1324,7 +1646,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         // 2. Check element hit
         const hitEl = renderer.hitTestElementAtPoint(slide, slidePt.x, slidePt.y);
         if (hitEl) {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
           let nextSel = selectedElementIds;
           if (e.shiftKey) {
             nextSel = selectedElementIds.includes(hitEl.id)
@@ -1349,7 +1671,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
 
         // 3. Empty canvas click -> Marquee box selection
-        e.currentTarget.setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         if (!e.shiftKey) onSelectElements?.([]);
         dragRef.current = {
           kind: 'marquee',
@@ -1393,6 +1715,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       selectionBounds,
       selectedElementIds,
       onSelectElements,
+      controlsModes,
+      gestureSettings,
+      kickLaserLoop,
+      drawOverlayOnly,
     ]
   );
 
@@ -1404,8 +1730,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
 
       // Multi-touch gesture recognizer (pinch-to-zoom, 3-finger pan, configurable 2-finger swipes)
-      const effGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
-      if (e.pointerType === 'touch' && gestureRecognizerRef.current.getActiveTouchCount() > 0) {
+      const cm = controlsModes;
+      const baseGestureSettings = gestureSettings ?? DEFAULT_APP_SETTINGS.gestures;
+      const touchGesturesEnabled = cm ? cm.smartBoard.touchGesturesEnabled : baseGestureSettings.enabled;
+      const effGestureSettings = cm
+        ? { ...baseGestureSettings, enabled: touchGesturesEnabled, pinchZoomEnabled: touchGesturesEnabled }
+        : baseGestureSettings;
+
+      if (e.pointerType === 'touch' && touchGesturesEnabled && gestureRecognizerRef.current.getActiveTouchCount() > 0) {
         activeTouchesRef.current.set(e.pointerId, screen);
         const gestRes = gestureRecognizerRef.current.onPointerMove(
           {
@@ -1473,8 +1805,36 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
+      if (
+        mode !== 'edit' &&
+        !readOnly &&
+        cm?.smartBoard.quickOverlayEnabled &&
+        cm.smartBoard.quickOverlayMode === 'laser'
+      ) {
+        const allowLaser =
+          e.pointerType === 'mouse' ||
+          e.pointerType === 'pen' ||
+          (e.pointerType === 'touch' && !cm.smartBoard.stylusDrawsWhileFingerPans && e.buttons > 0);
+        if (allowLaser) {
+          laserTrailRef.current.push({ x: slidePt.x, y: slidePt.y, t: performance.now() });
+          kickLaserLoop();
+          if (dragRef.current.kind === 'none') return;
+        }
+      }
+
       const d = dragRef.current;
       if (d.kind === 'none') return;
+
+      if (d.kind === 'quickInk') {
+        const lastPt = d.stroke.points[d.stroke.points.length - 1];
+        const minStep = 1.2 / Math.max(0.5, curVp.zoom);
+        if (!lastPt || Math.hypot(slidePt.x - lastPt.x, slidePt.y - lastPt.y) >= minStep) {
+          d.stroke.points.push({ x: slidePt.x, y: slidePt.y });
+          liveQuickStrokeRef.current = d.stroke;
+          drawOverlayOnly();
+        }
+        return;
+      }
 
       if (d.kind === 'pan') {
         const dx = screen.x - d.lastX;
@@ -1678,6 +2038,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPreviewElementsChange,
       onAnnotationErased,
       readOnly,
+      controlsModes,
+      gestureSettings,
+      kickLaserLoop,
+      drawOverlayOnly,
     ]
   );
 
@@ -1712,6 +2076,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         if (annotationStore?.commitTransaction()) {
           onAnnotationsChanged?.();
         }
+        return;
+      }
+
+      if (d.kind === 'quickInk') {
+        liveQuickStrokeRef.current = null;
+        if (e.type !== 'pointercancel') {
+          const pts =
+            d.stroke.points.length === 1
+              ? [d.stroke.points[0], { x: d.stroke.points[0].x + 0.5, y: d.stroke.points[0].y + 0.5 }]
+              : d.stroke.points;
+          onAddQuickOverlayStroke?.({ ...d.stroke, points: pts });
+        }
+        drawOverlayOnly();
         return;
       }
 
@@ -1778,10 +2155,16 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const dy = screen.y - d.startY;
         const sens = smartBoardSettings?.touchSensitivity ?? 1.0;
         const threshold = 52 / sens;
-        if (smartBoardSettings?.swipeNavigation && Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const allowSwipe = controlsModes
+          ? controlsModes.smartBoard.touchGesturesEnabled && controlsModes.smartBoard.swipeToSwitchAt1x
+          : Boolean(smartBoardSettings?.swipeNavigation);
+        const allowTapAdvance = controlsModes
+          ? mode === 'smartboard' && !controlsModes.smartBoard.edgeTapZones && Boolean(smartBoardSettings?.tapToAdvance)
+          : Boolean(smartBoardSettings?.tapToAdvance);
+        if (allowSwipe && Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.4) {
           if (dx < 0) onNextSlide?.();
           else onPrevSlide?.();
-        } else if (smartBoardSettings?.tapToAdvance && Math.hypot(dx, dy) < 14) {
+        } else if (allowTapAdvance && Math.hypot(dx, dy) < 14) {
           onNextSlide?.();
         }
         return;
@@ -1853,6 +2236,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onCommitElementsChange,
       onAnnotationAdded,
       calibratingRuler,
+      controlsModes,
+      onAddQuickOverlayStroke,
+      drawOverlayOnly,
     ]
   );
 
@@ -1886,10 +2272,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   }, [radiologyFilter]);
 
   const activeTool = annotationSettings?.tool ?? 'none';
+  const fitVpEdge = fitSlide(viewport.viewportWidth, viewport.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
+  const showEdgeTapZones = Boolean(
+    controlsModes?.smartBoard.edgeTapZones &&
+      mode !== 'edit' &&
+      !readOnly &&
+      viewport.zoom <= fitVpEdge.zoom * 1.08
+  );
   const cursorStyle = wlHud
     ? 'move'
     : isPanningUi
     ? 'grabbing'
+    : mode !== 'edit' && !readOnly && controlsModes?.smartBoard.quickOverlayEnabled
+    ? 'crosshair'
     : spacePressed ||
       (mode === 'edit' && editTool === 'pan') ||
       (mode !== 'edit' && (!readOnly || mode !== 'audience') && (activeTool === 'none' || activeTool === 'pan'))
@@ -1914,6 +2309,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onContextMenu={(e) => {
         if (mode !== 'edit') e.preventDefault();
       }}
+      onPointerEnter={() => onPaneFocus?.()}
       onDoubleClick={handleDoubleClick}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -1976,6 +2372,48 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           pointerEvents: 'none',
         }}
       />
+
+      {/* Edge Tap Zones (Smart Board 1x Navigation) */}
+      {showEdgeTapZones && (
+        <>
+          <button
+            type="button"
+            className="sf-edge-tap-zone"
+            style={{ left: 0 }}
+            disabled={canPrevSlide === false}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPrevSlide?.();
+            }}
+            aria-label="Previous slide edge tap"
+            title="Tap left edge for previous slide"
+          >
+            <span className="sf-edge-tap-pill">
+              <ChevronLeft size={24} aria-hidden="true" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="sf-edge-tap-zone"
+            style={{ right: 0 }}
+            disabled={canNextSlide === false}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNextSlide?.();
+            }}
+            aria-label="Next slide edge tap"
+            title="Tap right edge for next slide"
+          >
+            <span className="sf-edge-tap-pill">
+              <ChevronRight size={24} aria-hidden="true" />
+            </span>
+          </button>
+        </>
+      )}
 
       {/* Inline Selected Annotations Style & Delete Pill */}
       {mode !== 'edit' && activeTool === 'select' && selectedAnnIds.length > 0 && (

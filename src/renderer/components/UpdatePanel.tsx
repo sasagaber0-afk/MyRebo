@@ -116,7 +116,7 @@ export const UpdatePanel: React.FC<UpdatePanelProps> = ({
   const [showEndPresentationPrompt, setShowEndPresentationPrompt] = useState(false);
 
   const effectiveState: UpdateStateSnapshot = updateState ?? {
-    currentVersion: '2.0.0',
+    currentVersion: '2.1.0',
     status: 'idle',
     deliveryMode: 'auto-nsis',
     canAutoInstall: false,

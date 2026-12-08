@@ -835,7 +835,7 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
     expect(pkg.name).toBe('slideflow-studio');
-    expect(pkg.version).toBe('2.0.0');
+    expect(pkg.version).toBe('2.1.0');
     expect(pkg.main).toBe('dist-electron/main/index.js');
 
     // Scripts & updater dependency

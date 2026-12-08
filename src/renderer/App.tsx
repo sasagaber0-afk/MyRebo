@@ -1,5 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderOpen, Presentation, Sparkles } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  FolderOpen,
+  Link2,
+  Presentation,
+  RotateCcw,
+  ScanSearch,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type {
   AppMode,
   ImageElement,
@@ -10,6 +22,23 @@ import type {
   SlideLayoutKind,
   SlideModel,
 } from '@shared/documentModel';
+import {
+  applyPresetToState,
+  computeZoomOverviewToggle,
+  CONTROL_MODE_PRESET_LABELS,
+  createDefaultControlsModesState,
+  loadControlsModesFromStorage,
+  patchControlsModes,
+  resolveMouseButtonAction,
+  saveControlsModesToStorage,
+  type ControlsModesPatch,
+  type ControlsModesState,
+  type EditableControlModePresetId,
+  type MouseButtonAction,
+  type QuickInkStroke,
+  type QuickOverlayMode,
+  type SavedZoomBookmark,
+} from '@shared/controlsModes';
 import {
   DEFAULT_RADIOLOGY_FILTER,
   resolvePresentationLaunchStrategy,
@@ -95,6 +124,7 @@ import {
 import { LeftSidebar } from './components/LeftSidebar';
 import { PanelResizer } from './components/PanelResizer';
 import { PresenterDashboard } from './components/PresenterDashboard';
+import { QuickSmartBoardDock } from './components/QuickSmartBoardDock';
 import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
 import { SmartBoardWorkspace } from './components/SmartBoardWorkspace';
@@ -258,9 +288,10 @@ export const App: React.FC = () => {
   const [slideBrowserOpen, setSlideBrowserOpen] = useState(false);
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
   const [sampleFiles, setSampleFiles] = useState<Array<{ name: string; path: string }>>([]);
+  const [controlsModes, setControlsModes] = useState<ControlsModesState>(() => loadControlsModesFromStorage());
   const [statusToast, setStatusToast] = useState<string | null>(null);
-  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(() => !controlsModes.layout.panelsCollapsed);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => !controlsModes.layout.panelsCollapsed);
   const [presenterLeftOpen, setPresenterLeftOpen] = useState(true);
   const [presenterRightOpen, setPresenterRightOpen] = useState(true);
   const [audienceAspectRatio, setAudienceAspectRatio] = useState(16 / 9);
@@ -271,12 +302,14 @@ export const App: React.FC = () => {
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
   const [favoritesOnlyNav, setFavoritesOnlyNav] = useState(false);
   const [whiteboard, setWhiteboard] = useState<WhiteboardState>({ active: false, theme: 'dark', showGrid: true });
-  const [splitCompare, setSplitCompare] = useState<SplitCompareState>({
-    active: false,
+  const [splitCompare, setSplitCompare] = useState<SplitCompareState>(() => ({
+    active: controlsModes.layout.splitViewActive,
     compareSlideIndex: 0,
-    linkZoomPan: true,
-  });
+    linkZoomPan: controlsModes.layout.splitSyncZoomPan,
+  }));
   const [compareViewport, setCompareViewport] = useState<ViewportState>(() => fitSlide(640, 540, 960, 540, 32));
+  const [activeSplitPane, setActiveSplitPane] = useState<'primary' | 'compare'>('primary');
+  const [quickInkBySlide, setQuickInkBySlide] = useState<Record<string, QuickInkStroke[]>>({});
   const [cinePlaying, setCinePlaying] = useState(false);
   const [cineFps, setCineFps] = useState(4);
   const [cineLockZoom, setCineLockZoom] = useState(true);
@@ -287,6 +320,23 @@ export const App: React.FC = () => {
   const spaceHeldRef = useRef(false);
   const spaceUsedForPanRef = useRef(false);
   const cameraAnimRef = useRef<number | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeSplitPaneRef = useRef<'primary' | 'compare'>('primary');
+  const savedZoomByPaneRef = useRef<{ primary: SavedZoomBookmark | null; compare: SavedZoomBookmark | null }>({
+    primary: null,
+    compare: null,
+  });
+  const controlsModesRef = useRef(controlsModes);
+  controlsModesRef.current = controlsModes;
+
+  const updateActiveSplitPane = useCallback((pane: 'primary' | 'compare') => {
+    activeSplitPaneRef.current = pane;
+    setActiveSplitPane((prev) => (prev === pane ? prev : pane));
+  }, []);
+
+  useEffect(() => {
+    saveControlsModesToStorage(controlsModes);
+  }, [controlsModes]);
 
   const keymap = useMemo(() => resolveShortcuts(settings.customShortcuts), [settings.customShortcuts]);
 
@@ -584,6 +634,7 @@ export const App: React.FC = () => {
     const nextOpen = !(leftPanelOpen || rightPanelOpen);
     setLeftPanelOpen(nextOpen);
     setRightPanelOpen(nextOpen);
+    setControlsModes((prev) => patchControlsModes(prev, { layout: { panelsCollapsed: !nextOpen } }));
   }, [mode, leftPanelOpen, rightPanelOpen, presenterLeftOpen, presenterRightOpen]);
 
   const setToolAndClearPointers = useCallback((tool: AnnotationToolSettings['tool']) => {
@@ -1277,20 +1328,31 @@ export const App: React.FC = () => {
 
   const updateSplitCompare = useCallback(
     (patch: Partial<SplitCompareState>) => {
-      setSplitCompare((prev) => {
-        const next: SplitCompareState = { ...prev, ...patch };
-        if (
-          patch.active &&
-          !prev.active &&
-          activeDoc.slides.length > 1 &&
-          prev.compareSlideIndex === activeSession.activeSlideIndex
-        ) {
-          next.compareSlideIndex = Math.min(activeDoc.slides.length - 1, activeSession.activeSlideIndex + 1);
-        }
-        return next;
+      const prev = splitCompareRef.current;
+      const next: SplitCompareState = { ...prev, ...patch };
+      if (
+        patch.active &&
+        !prev.active &&
+        activeDoc.slides.length > 1 &&
+        prev.compareSlideIndex === activeSession.activeSlideIndex
+      ) {
+        next.compareSlideIndex = Math.min(activeDoc.slides.length - 1, activeSession.activeSlideIndex + 1);
+      }
+      splitCompareRef.current = next;
+      setSplitCompare(next);
+      if (!next.active) {
+        updateActiveSplitPane('primary');
+      }
+      const nextCm = patchControlsModes(controlsModesRef.current, {
+        layout: {
+          splitViewActive: next.active,
+          splitSyncZoomPan: next.linkZoomPan,
+        },
       });
+      controlsModesRef.current = nextCm;
+      setControlsModes(nextCm);
     },
-    [activeDoc.slides.length, activeSession.activeSlideIndex]
+    [activeDoc.slides.length, activeSession.activeSlideIndex, updateActiveSplitPane]
   );
 
   const handlePrimaryViewportChange = useCallback(
@@ -1327,6 +1389,227 @@ export const App: React.FC = () => {
     },
     [sendLiveViewportToAudience]
   );
+
+  const animateViewportForPane = useCallback(
+    (pane: 'primary' | 'compare', targetVp: ViewportState, durationMs = 175) => {
+      if (cameraAnimRef.current !== null) {
+        cancelAnimationFrame(cameraAnimRef.current);
+        cameraAnimRef.current = null;
+      }
+      const applyTarget = (vp: ViewportState) => {
+        if (pane === 'compare') handleCompareViewportChange(vp);
+        else {
+          handlePrimaryViewportChange(vp);
+          sendLiveViewportToAudience(vp);
+        }
+      };
+      const prefersReduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReduced || durationMs <= 0) {
+        applyTarget(targetVp);
+        return;
+      }
+      const startVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
+      const startAt = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - startAt) / durationMs);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const interp: ViewportState = {
+          ...targetVp,
+          zoom: startVp.zoom + (targetVp.zoom - startVp.zoom) * ease,
+          panX: startVp.panX + (targetVp.panX - startVp.panX) * ease,
+          panY: startVp.panY + (targetVp.panY - startVp.panY) * ease,
+        };
+        applyTarget(interp);
+        if (t < 1) {
+          cameraAnimRef.current = requestAnimationFrame(tick);
+        } else {
+          cameraAnimRef.current = null;
+        }
+      };
+      cameraAnimRef.current = requestAnimationFrame(tick);
+    },
+    [handleCompareViewportChange, handlePrimaryViewportChange, sendLiveViewportToAudience]
+  );
+
+  const handleToggleZoomOverview = useCallback(() => {
+    const pane: 'primary' | 'compare' =
+      splitCompareRef.current.active && activeSplitPaneRef.current === 'compare' ? 'compare' : 'primary';
+    const curVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
+    const res = computeZoomOverviewToggle(
+      curVp,
+      activeDocRef.current.slideWidth,
+      activeDocRef.current.slideHeight,
+      savedZoomByPaneRef.current[pane]
+    );
+    savedZoomByPaneRef.current[pane] = res.nextSaved;
+    animateViewportForPane(pane, res.nextViewport);
+    showToast(res.zoomedOutToOverview ? 'Zoom Overview (1x Fit)' : 'Zoomed to Detail View');
+  }, [animateViewportForPane, showToast]);
+
+  const handleResetActivePaneZoom = useCallback(() => {
+    const pane: 'primary' | 'compare' =
+      splitCompareRef.current.active && activeSplitPaneRef.current === 'compare' ? 'compare' : 'primary';
+    savedZoomByPaneRef.current[pane] = null;
+    const curVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
+    const resetVp = fitSlide(
+      curVp.viewportWidth,
+      curVp.viewportHeight,
+      activeDocRef.current.slideWidth,
+      activeDocRef.current.slideHeight,
+      32
+    );
+    if (pane === 'compare') {
+      handleCompareViewportChange(resetVp);
+    } else {
+      handlePrimaryViewportChange(resetVp);
+      sendLiveViewportToAudience(resetVp);
+    }
+    showToast(
+      splitCompareRef.current.active
+        ? `Reset ${pane === 'compare' ? 'Right' : 'Left'} Pane Zoom`
+        : 'Reset Zoom (1x Fit)'
+    );
+  }, [handleCompareViewportChange, handlePrimaryViewportChange, sendLiveViewportToAudience, showToast]);
+
+  const handleSwapSplitPanes = useCallback(() => {
+    if (!splitCompareRef.current.active) return;
+    const prevActive = activeSlideIndexRef.current;
+    const prevCompare = splitCompareRef.current.compareSlideIndex;
+    const curPrimaryVp = liveViewportLatestRef.current;
+    const curCmpVp = compareViewportRef.current;
+    const primaryNorm = toNormalizedViewport(curPrimaryVp, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
+    const cmpNorm = toNormalizedViewport(curCmpVp, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
+    const tmpBookmark = savedZoomByPaneRef.current.primary;
+    savedZoomByPaneRef.current.primary = savedZoomByPaneRef.current.compare;
+    savedZoomByPaneRef.current.compare = tmpBookmark;
+
+    updateActiveSession((s) => ({
+      ...s,
+      activeSlideIndex: Math.max(0, Math.min(activeDocRef.current.slides.length - 1, prevCompare)),
+    }));
+    updateSplitCompare({ compareSlideIndex: prevActive });
+    const nextPrimary = fromNormalizedViewport(cmpNorm, curPrimaryVp.viewportWidth, curPrimaryVp.viewportHeight, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
+    const nextCmp = fromNormalizedViewport(primaryNorm, curCmpVp.viewportWidth, curCmpVp.viewportHeight, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
+    liveViewportLatestRef.current = nextPrimary;
+    compareViewportRef.current = nextCmp;
+    setViewport(nextPrimary);
+    setCompareViewport(nextCmp);
+    sendLiveViewportToAudience(nextPrimary);
+    showToast('Swapped Left & Right Split Panes');
+  }, [sendLiveViewportToAudience, showToast, updateActiveSession, updateSplitCompare]);
+
+  const handleAddQuickOverlayStroke = useCallback((slideId: string, stroke: QuickInkStroke) => {
+    setQuickInkBySlide((prev) => ({
+      ...prev,
+      [slideId]: [...(prev[slideId] ?? []), stroke],
+    }));
+  }, []);
+
+  const handleClearQuickOverlay = useCallback(() => {
+    const primaryId = whiteboardRef.current.active ? '__whiteboard__' : activeSlide.id;
+    const cmpIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompareRef.current.compareSlideIndex));
+    const cmpId = activeDoc.slides[cmpIdx]?.id;
+    setQuickInkBySlide((prev) => {
+      const next = { ...prev };
+      delete next[primaryId];
+      if (splitCompareRef.current.active && cmpId) {
+        delete next[cmpId];
+      }
+      return next;
+    });
+    showToast('Cleared quick overlay ink');
+  }, [activeDoc.slides, activeSlide.id, showToast]);
+
+  const handleApplyControlsPreset = useCallback(
+    (preset: EditableControlModePresetId) => {
+      const next = applyPresetToState(controlsModesRef.current, preset);
+      controlsModesRef.current = next;
+      setControlsModes(next);
+      if (next.smartBoard.autoCollapsePanels) {
+        setLeftPanelOpen(false);
+        setRightPanelOpen(false);
+      }
+      showToast(`Preset active: ${CONTROL_MODE_PRESET_LABELS[preset]}`);
+    },
+    [showToast]
+  );
+
+  const handlePatchControlsModes = useCallback(
+    (patch: ControlsModesPatch) => {
+      let next = patchControlsModes(controlsModesRef.current, patch);
+      if (patch.smartBoard?.autoCollapsePanels === true && !next.layout.panelsCollapsed) {
+        next = patchControlsModes(next, { layout: { panelsCollapsed: true } });
+        setLeftPanelOpen(false);
+        setRightPanelOpen(false);
+      }
+      controlsModesRef.current = next;
+      setControlsModes(next);
+      if (patch.layout?.panelsCollapsed !== undefined) {
+        setLeftPanelOpen(!patch.layout.panelsCollapsed);
+        setRightPanelOpen(!patch.layout.panelsCollapsed);
+      }
+      if (patch.layout?.splitViewActive !== undefined || patch.layout?.splitSyncZoomPan !== undefined) {
+        const nextSc: SplitCompareState = {
+          ...splitCompareRef.current,
+          active: patch.layout?.splitViewActive ?? splitCompareRef.current.active,
+          linkZoomPan: patch.layout?.splitSyncZoomPan ?? splitCompareRef.current.linkZoomPan,
+        };
+        splitCompareRef.current = nextSc;
+        setSplitCompare(nextSc);
+        if (!nextSc.active) {
+          updateActiveSplitPane('primary');
+        }
+      }
+    },
+    [updateActiveSplitPane]
+  );
+
+  const handleResetControlsDefaults = useCallback(() => {
+    const def = createDefaultControlsModesState();
+    controlsModesRef.current = def;
+    setControlsModes(def);
+    setLeftPanelOpen(true);
+    setRightPanelOpen(true);
+    const nextSc: SplitCompareState = { ...splitCompareRef.current, active: false, linkZoomPan: true };
+    splitCompareRef.current = nextSc;
+    setSplitCompare(nextSc);
+    updateActiveSplitPane('primary');
+    savedZoomByPaneRef.current = { primary: null, compare: null };
+    showToast('Controls & Modes reset to Laptop defaults');
+  }, [showToast, updateActiveSplitPane]);
+
+  const handleImportControlsModes = useCallback(
+    (next: ControlsModesState) => {
+      controlsModesRef.current = next;
+      setControlsModes(next);
+      setLeftPanelOpen(!next.layout.panelsCollapsed);
+      setRightPanelOpen(!next.layout.panelsCollapsed);
+      const nextSc: SplitCompareState = {
+        ...splitCompareRef.current,
+        active: next.layout.splitViewActive,
+        linkZoomPan: next.layout.splitSyncZoomPan,
+      };
+      splitCompareRef.current = nextSc;
+      setSplitCompare(nextSc);
+      if (!nextSc.active) {
+        updateActiveSplitPane('primary');
+      }
+    },
+    [updateActiveSplitPane]
+  );
+
+  // Sync panelsCollapsed when left/right sidebars are closed/opened individually
+  useEffect(() => {
+    if (mode === 'presenter' || mode === 'smartboard') return;
+    const collapsed = !leftPanelOpen && !rightPanelOpen;
+    if (collapsed !== controlsModesRef.current.layout.panelsCollapsed) {
+      const next = patchControlsModes(controlsModesRef.current, { layout: { panelsCollapsed: collapsed } });
+      controlsModesRef.current = next;
+      setControlsModes(next);
+    }
+  }, [leftPanelOpen, rightPanelOpen, mode]);
 
   const saveCameraBookmark = useCallback(
     (slot: 1 | 2 | 3 | 4) => {
@@ -1443,6 +1726,105 @@ export const App: React.FC = () => {
       }
     };
   }, []);
+
+  const handleToggleZoomOverviewRef = useRef(handleToggleZoomOverview);
+  handleToggleZoomOverviewRef.current = handleToggleZoomOverview;
+  const handleResetActivePaneZoomRef = useRef(handleResetActivePaneZoom);
+  handleResetActivePaneZoomRef.current = handleResetActivePaneZoom;
+  const toggleAllPanelsRef = useRef(toggleAllPanels);
+  toggleAllPanelsRef.current = toggleAllPanels;
+
+  // Global Mouse4 / Mouse5 / Middle Click prevention & customizable execution
+  useEffect(() => {
+    const executeAction = (action: MouseButtonAction) => {
+      const splitActive = splitCompareRef.current.active;
+      const pane = activeSplitPaneRef.current;
+      switch (action) {
+        case 'nextSlide':
+          if (splitActive && pane === 'compare') {
+            updateSplitCompare({
+              compareSlideIndex: Math.min(
+                activeDocRef.current.slides.length - 1,
+                splitCompareRef.current.compareSlideIndex + 1
+              ),
+            });
+          } else {
+            stepSlideRelativeRef.current(1);
+          }
+          break;
+        case 'prevSlide':
+          if (splitActive && pane === 'compare') {
+            updateSplitCompare({
+              compareSlideIndex: Math.max(0, splitCompareRef.current.compareSlideIndex - 1),
+            });
+          } else {
+            stepSlideRelativeRef.current(-1);
+          }
+          break;
+        case 'toggleZoomOverview':
+          handleToggleZoomOverviewRef.current();
+          break;
+        case 'resetZoom':
+          handleResetActivePaneZoomRef.current();
+          break;
+        case 'togglePanels':
+          toggleAllPanelsRef.current();
+          break;
+        case 'toggleSplitView':
+          updateSplitCompare({ active: !splitCompareRef.current.active });
+          break;
+        case 'toggleQuickOverlay': {
+          const nextEnabled = !controlsModesRef.current.smartBoard.quickOverlayEnabled;
+          const nextCm = patchControlsModes(controlsModesRef.current, {
+            smartBoard: { quickOverlayEnabled: nextEnabled },
+          });
+          controlsModesRef.current = nextCm;
+          setControlsModes(nextCm);
+          showToast(nextEnabled ? 'Quick Laser / Pen Overlay: ON' : 'Quick Laser / Pen Overlay: OFF');
+          break;
+        }
+        default:
+          break;
+      }
+    };
+
+    const guardExtraButtons = (e: MouseEvent) => {
+      const action = resolveMouseButtonAction(e.button, controlsModesRef.current.mouse);
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+      } else if (e.button === 1 && action !== 'none') {
+        e.preventDefault();
+      } else {
+        return;
+      }
+
+      if (e.type !== 'mousedown') return;
+      const target = e.target instanceof Element ? e.target : null;
+      const paneAttr = target?.closest('[data-split-pane]')?.getAttribute('data-split-pane');
+      if (paneAttr === 'primary' || paneAttr === 'compare') {
+        updateActiveSplitPane(paneAttr);
+      }
+      if (
+        document.querySelector('dialog[open]') ||
+        target?.closest('input, textarea, select, [contenteditable="true"], .sf-popover')
+      ) {
+        return;
+      }
+      if (action !== 'none') {
+        e.stopPropagation();
+        executeAction(action);
+      }
+    };
+
+    window.addEventListener('mousedown', guardExtraButtons, true);
+    window.addEventListener('mouseup', guardExtraButtons, true);
+    window.addEventListener('auxclick', guardExtraButtons, true);
+    return () => {
+      window.removeEventListener('mousedown', guardExtraButtons, true);
+      window.removeEventListener('mouseup', guardExtraButtons, true);
+      window.removeEventListener('auxclick', guardExtraButtons, true);
+    };
+  }, [showToast, updateActiveSplitPane, updateSplitCompare]);
 
   // Cine stack playback loop (CT/MRI slice stepping)
   useEffect(() => {
@@ -2460,6 +2842,7 @@ export const App: React.FC = () => {
 
   return (
     <div
+      className={controlsModes.smartBoard.largeTouchUi ? 'sf-large-touch-ui' : undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDropOnApp}
       style={{
@@ -2763,6 +3146,18 @@ export const App: React.FC = () => {
           setSearchBarOpen(true);
           setSearchFocusTrigger((v) => v + 1);
         }}
+        controlsModes={controlsModes}
+        onApplyControlsPreset={handleApplyControlsPreset}
+        onPatchControlsModes={handlePatchControlsModes}
+        onResetControlsDefaults={handleResetControlsDefaults}
+        onImportControlsModes={handleImportControlsModes}
+        splitViewActive={splitCompare.active}
+        onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
+        onSwapSplitPanes={handleSwapSplitPanes}
+        onResetActivePaneZoom={handleResetActivePaneZoom}
+        onToggleZoomOverview={handleToggleZoomOverview}
+        onClearQuickOverlay={handleClearQuickOverlay}
+        onNotify={showToast}
       />
 
       {/* PRESENTER MODE FULL WORKSPACE */}
@@ -2865,6 +3260,17 @@ export const App: React.FC = () => {
             onOpenDisplays={() => setDisplaysOpen(true)}
             onEndPresentation={() => void handleEndPresentation()}
             onPointerActivity={handlePointerActivity}
+            controlsModes={controlsModes}
+            quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
+            compareQuickOverlayStrokes={
+              quickInkBySlide[
+                (activeDoc.slides[Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex))] ??
+                  activeSlide).id
+              ]
+            }
+            onAddQuickOverlayStroke={handleAddQuickOverlayStroke}
+            activeSplitPane={activeSplitPane}
+            onPaneFocus={updateActiveSplitPane}
           />
         </div>
       ) : mode === 'smartboard' ? (
@@ -2921,6 +3327,21 @@ export const App: React.FC = () => {
           onExitSmartBoard={() => {
             setMode('reading');
           }}
+          controlsModes={controlsModes}
+          onApplyControlsPreset={handleApplyControlsPreset}
+          onPatchControlsModes={handlePatchControlsModes}
+          onResetControlsDefaults={handleResetControlsDefaults}
+          onImportControlsModes={handleImportControlsModes}
+          quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
+          onAddQuickOverlayStroke={(stroke) =>
+            handleAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : activeSlide.id, stroke)
+          }
+          onClearQuickOverlay={handleClearQuickOverlay}
+          onToggleZoomOverview={handleToggleZoomOverview}
+          onResetActivePaneZoom={handleResetActivePaneZoom}
+          onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
+          onSwapSplitPanes={handleSwapSplitPanes}
+          onNotify={showToast}
         />
       ) : (
         /* READING OR EDIT MODE WORKSPACE */
@@ -3042,6 +3463,7 @@ export const App: React.FC = () => {
             />
               <PanelResizer
                 ariaLabel="Resize left slides panel"
+                touchExpanded={controlsModes.smartBoard.largeTouchUi}
                 onResize={(dx) => setLeftPanelWidth((w) => Math.max(150, Math.min(460, Math.round(w + dx))))}
                 onReset={() => setLeftPanelWidth(236)}
               />
@@ -3143,8 +3565,11 @@ export const App: React.FC = () => {
                 )}
 
                 {splitCompare.active && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-                    <span className="sf-badge sf-badge-emerald">1×2 Compare</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                    <span className="sf-badge sf-badge-emerald">1x2 Split View</span>
+                    <span className="sf-badge sf-badge-primary">
+                      Active: {activeSplitPane === 'compare' ? 'Right Pane' : 'Left Pane'}
+                    </span>
                     <select
                       className="sf-select"
                       aria-label="Compare slide"
@@ -3161,24 +3586,43 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className={`sf-btn ${splitCompare.linkZoomPan ? 'sf-btn-primary' : ''}`}
+                      aria-pressed={splitCompare.linkZoomPan}
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                       onClick={() => updateSplitCompare({ linkZoomPan: !splitCompare.linkZoomPan })}
-                      title="Link Zoom & Pan between both comparison panes"
+                      title="Sync Zoom & Pan across both Split View panes"
                     >
-                      Link Zoom
+                      <Link2 size={11} aria-hidden="true" />
+                      <span>Sync Zoom/Pan</span>
                     </button>
                     <button
                       type="button"
                       className="sf-btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                      onClick={() => {
-                        const prevActive = activeSession.activeSlideIndex;
-                        const prevCompare = splitCompare.compareSlideIndex;
-                        handleSelectSlide(prevCompare, 'single');
-                        updateSplitCompare({ compareSlideIndex: prevActive });
-                      }}
+                      onClick={handleSwapSplitPanes}
+                      title="Swap Left & Right Split Panes"
                     >
-                      Swap
+                      <ArrowLeftRight size={11} aria-hidden="true" />
+                      <span>Swap Panes</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sf-btn"
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={handleResetActivePaneZoom}
+                      title="Reset active Split Pane zoom to 1x fit"
+                    >
+                      <RotateCcw size={11} aria-hidden="true" />
+                      <span>Reset Pane Zoom</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sf-btn"
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={handleToggleZoomOverview}
+                      title="Toggle Zoom-out Overview / Zoom-in"
+                    >
+                      <ScanSearch size={11} aria-hidden="true" />
+                      <span>Zoom Overview</span>
                     </button>
                     <button
                       type="button"
@@ -3186,14 +3630,29 @@ export const App: React.FC = () => {
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                       onClick={() => updateSplitCompare({ active: false })}
                     >
-                      Close 1×2
+                      <X size={11} aria-hidden="true" />
+                      <span>Close Split</span>
                     </button>
                   </div>
                 )}
               </div>
             )}
-            <div style={{ display: 'flex', flex: 1, minHeight: 0, gap: splitCompare.active && mode !== 'edit' ? 2 : 0 }}>
-              <div style={{ flex: 1, minWidth: 0, position: 'relative', display: 'flex' }}>
+            <div
+              ref={splitContainerRef}
+              style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}
+            >
+              <div
+                data-split-pane="primary"
+                onPointerDownCapture={() => updateActiveSplitPane('primary')}
+                className={splitCompare.active && mode !== 'edit' && activeSplitPane === 'primary' ? 'sf-pane-active-ring' : undefined}
+                style={{
+                  flex: splitCompare.active && mode !== 'edit' ? '0 0 auto' : 1,
+                  width: splitCompare.active && mode !== 'edit' ? `${controlsModes.layout.splitRatio * 100}%` : undefined,
+                  minWidth: 0,
+                  position: 'relative',
+                  display: 'flex',
+                }}
+              >
                 <SlideCanvas
                   doc={activeDoc}
                   slide={activeSlide}
@@ -3255,6 +3714,16 @@ export const App: React.FC = () => {
                   onAdjustPointerSize={adjustPointerSize}
                   onDiagnostics={settings.grid.showDiagnostics ? setDiagnostics : undefined}
                   searchHighlight={searchHighlightForActiveSlide}
+                  controlsModes={controlsModes}
+                  onPaneFocus={() => updateActiveSplitPane('primary')}
+                  quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
+                  onAddQuickOverlayStroke={(stroke) =>
+                    handleAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : activeSlide.id, stroke)
+                  }
+                  canPrevSlide={activeSession.activeSlideIndex > 0 || settings.navigation.wrapAround}
+                  canNextSlide={
+                    activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
+                  }
                 />
               </div>
 
@@ -3262,60 +3731,225 @@ export const App: React.FC = () => {
                 const compareIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
                 const compareSlide = activeDoc.slides[compareIdx] ?? activeSlide;
                 return (
-                  <div
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      position: 'relative',
-                      display: 'flex',
-                      borderLeft: '1px solid var(--border-strong)',
-                    }}
-                  >
+                  <>
+                    <PanelResizer
+                      className="sf-split-resizer"
+                      touchExpanded={controlsModes.smartBoard.largeTouchUi}
+                      showGrip
+                      ariaLabel="Resize Split View panes"
+                      onResize={(dx) => {
+                        const rect = splitContainerRef.current?.getBoundingClientRect();
+                        const totalW = rect?.width || 1000;
+                        const deltaRatio = dx / Math.max(240, totalW);
+                        setControlsModes((prev) =>
+                          patchControlsModes(prev, {
+                            layout: {
+                              splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
+                            },
+                          })
+                        );
+                      }}
+                      onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
+                    />
                     <div
-                      className="sf-hud-pill sf-tabular"
+                      data-split-pane="compare"
+                      onPointerDownCapture={() => updateActiveSplitPane('compare')}
+                      className={activeSplitPane === 'compare' ? 'sf-pane-active-ring' : undefined}
                       style={{
-                        position: 'absolute',
-                        left: 10,
-                        top: 10,
-                        zIndex: 15,
-                        pointerEvents: 'none',
+                        flex: 1,
+                        minWidth: 0,
+                        position: 'relative',
+                        display: 'flex',
+                        borderLeft: '1px solid var(--border-strong)',
                       }}
                     >
-                      Compare: Slide {compareIdx + 1}
+                      <div
+                        className="sf-hud-pill sf-tabular"
+                        style={{
+                          position: 'absolute',
+                          left: 10,
+                          top: 10,
+                          zIndex: 15,
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        Compare: Slide {compareIdx + 1}
+                      </div>
+                      <SlideCanvas
+                        doc={activeDoc}
+                        slide={compareSlide}
+                        mode="reading"
+                        renderer={renderer}
+                        viewport={compareViewport}
+                        onViewportChange={handleCompareViewportChange}
+                        annotations={annotationStore.getForSlide(compareSlide.id)}
+                        annotationStore={annotationStore}
+                        annotationSettings={annotationSettings}
+                        onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+                        radiologyFilter={radiologyFilter}
+                        hideAnnotations={!annotationsVisible}
+                        cineScrollMode={cineScrollMode}
+                        onTogglePin={handleTogglePin}
+                        onNextSlide={() =>
+                          updateSplitCompare({
+                            compareSlideIndex: Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
+                          })
+                        }
+                        onPrevSlide={() =>
+                          updateSplitCompare({
+                            compareSlideIndex: Math.max(0, splitCompare.compareSlideIndex - 1),
+                          })
+                        }
+                        smartBoardSettings={settings.smartBoard}
+                        gestureSettings={settings.gestures}
+                        onGestureAction={handleGestureAction}
+                        controlsModes={controlsModes}
+                        onPaneFocus={() => updateActiveSplitPane('compare')}
+                        quickOverlayStrokes={quickInkBySlide[compareSlide.id]}
+                        onAddQuickOverlayStroke={(stroke) => handleAddQuickOverlayStroke(compareSlide.id, stroke)}
+                        canPrevSlide={compareIdx > 0}
+                        canNextSlide={compareIdx < activeDoc.slides.length - 1}
+                      />
                     </div>
-                    <SlideCanvas
-                      doc={activeDoc}
-                      slide={compareSlide}
-                      mode="reading"
-                      renderer={renderer}
-                      viewport={compareViewport}
-                      onViewportChange={handleCompareViewportChange}
-                      annotations={annotationStore.getForSlide(compareSlide.id)}
-                      annotationStore={annotationStore}
-                      annotationSettings={annotationSettings}
-                      onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
-                      radiologyFilter={radiologyFilter}
-                      hideAnnotations={!annotationsVisible}
-                      cineScrollMode={cineScrollMode}
-                      onTogglePin={handleTogglePin}
-                      onNextSlide={() =>
-                        updateSplitCompare({
-                          compareSlideIndex: Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
-                        })
-                      }
-                      onPrevSlide={() =>
-                        updateSplitCompare({
-                          compareSlideIndex: Math.max(0, splitCompare.compareSlideIndex - 1),
-                        })
-                      }
-                      smartBoardSettings={settings.smartBoard}
-                      gestureSettings={settings.gestures}
-                      onGestureAction={handleGestureAction}
-                    />
-                  </div>
+                  </>
                 );
               })()}
             </div>
+
+            {/* Optional Quick Laser / Annotation Overlay Bar (default OFF) */}
+            {mode !== 'edit' && controlsModes.smartBoard.quickOverlayEnabled && (
+              <div
+                className="sf-dock"
+                role="toolbar"
+                aria-label="Quick Laser and Pen Overlay"
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  top: splitCompare.active || whiteboard.active ? 44 : 12,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '4px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  zIndex: 52,
+                }}
+              >
+                <div className="sf-segmented">
+                  {(['laser', 'pen', 'highlighter'] as QuickOverlayMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className="sf-segmented-btn"
+                      aria-pressed={controlsModes.smartBoard.quickOverlayMode === m}
+                      onClick={() => handlePatchControlsModes({ smartBoard: { quickOverlayMode: m } })}
+                      style={{ textTransform: 'capitalize' }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                {['#EF4444', '#3B82F6', '#10B981', '#F59E0B'].map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Quick overlay color ${hex}`}
+                    onClick={() => handlePatchControlsModes({ smartBoard: { quickOverlayColor: hex } })}
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: '50%',
+                      background: hex,
+                      border:
+                        controlsModes.smartBoard.quickOverlayColor === hex
+                          ? '2px solid var(--text-primary)'
+                          : '1px solid var(--border-strong)',
+                      cursor: 'pointer',
+                    }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-outline"
+                  onClick={handleClearQuickOverlay}
+                  title="Clear Quick Overlay Ink"
+                >
+                  <Eraser size={13} aria-hidden="true" />
+                  <span>Clear</span>
+                </button>
+                <button
+                  type="button"
+                  className="sf-btn"
+                  onClick={() => handlePatchControlsModes({ smartBoard: { quickOverlayEnabled: false } })}
+                  title="Turn off Quick Overlay"
+                >
+                  <X size={13} aria-hidden="true" />
+                  <span>Off</span>
+                </button>
+              </div>
+            )}
+
+            {/* Optional Ergonomic Dockable Quick Dock (default OFF) */}
+            {mode !== 'edit' && controlsModes.smartBoard.quickDockEnabled && (() => {
+              const cmpIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
+              const isCmpActive = splitCompare.active && activeSplitPane === 'compare';
+              const targetInkSlideId = isCmpActive
+                ? activeDoc.slides[cmpIdx]?.id ?? activeSlide.id
+                : whiteboard.active
+                ? '__whiteboard__'
+                : activeSlide.id;
+              return (
+                <QuickSmartBoardDock
+                  position={controlsModes.smartBoard.quickDockPosition}
+                  freePos={controlsModes.smartBoard.quickDockFreePos}
+                  panelsCollapsed={panelsHidden}
+                  splitViewActive={splitCompare.active}
+                  quickOverlayEnabled={controlsModes.smartBoard.quickOverlayEnabled}
+                  quickOverlayMode={controlsModes.smartBoard.quickOverlayMode}
+                  hasQuickInk={(quickInkBySlide[targetInkSlideId]?.length ?? 0) > 0}
+                  canPrevSlide={
+                    isCmpActive
+                      ? cmpIdx > 0
+                      : activeSession.activeSlideIndex > 0 || settings.navigation.wrapAround
+                  }
+                  canNextSlide={
+                    isCmpActive
+                      ? cmpIdx < activeDoc.slides.length - 1
+                      : activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
+                  }
+                  onPrevSlide={() => {
+                    if (isCmpActive) {
+                      updateSplitCompare({ compareSlideIndex: Math.max(0, cmpIdx - 1) });
+                    } else {
+                      stepSlideRelative(-1);
+                    }
+                  }}
+                  onNextSlide={() => {
+                    if (isCmpActive) {
+                      updateSplitCompare({
+                        compareSlideIndex: Math.min(activeDoc.slides.length - 1, cmpIdx + 1),
+                      });
+                    } else {
+                      stepSlideRelative(1);
+                    }
+                  }}
+                  onToggleZoomOverview={handleToggleZoomOverview}
+                  onToggleCollapsePanels={toggleAllPanels}
+                  onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
+                  onCycleQuickOverlayMode={() => {
+                    const order: QuickOverlayMode[] = ['laser', 'pen', 'highlighter'];
+                    const idx = order.indexOf(controlsModes.smartBoard.quickOverlayMode);
+                    handlePatchControlsModes({
+                      smartBoard: { quickOverlayMode: order[(idx + 1) % order.length] },
+                    });
+                  }}
+                  onClearQuickOverlay={handleClearQuickOverlay}
+                  onChangeDockPosition={(pos) => handlePatchControlsModes({ smartBoard: { quickDockPosition: pos } })}
+                  onChangeFreePos={(pos) => handlePatchControlsModes({ smartBoard: { quickDockFreePos: pos } })}
+                  bottomOffsetPx={toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 86 : 18}
+                />
+              );
+            })()}
 
             {/* Movable, Resizable, Toggleable Floating Dock (Integrated Smart Board & CT/MRI Tools) */}
             {mode === 'reading' && (
@@ -3386,6 +4020,7 @@ export const App: React.FC = () => {
             <>
               <PanelResizer
                 ariaLabel="Resize right inspector panel"
+                touchExpanded={controlsModes.smartBoard.largeTouchUi}
                 onResize={(dx) => setRightPanelWidth((w) => Math.max(190, Math.min(480, Math.round(w - dx))))}
                 onReset={() => setRightPanelWidth(290)}
               />

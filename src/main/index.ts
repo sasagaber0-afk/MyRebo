@@ -156,6 +156,12 @@ function createStudioWindow(): void {
 
   studioWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  studioWindow.on('app-command', (event, cmd) => {
+    if (cmd === 'browser-backward' || cmd === 'browser-forward') {
+      event.preventDefault();
+    }
+  });
+
   studioWindow.on('closed', () => {
     studioWindow = null;
     closeAllAudienceWindows(true);

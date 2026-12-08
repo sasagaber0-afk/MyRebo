@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowRight,
   Circle,
+  Columns2,
   Download,
   FilePlus,
   FolderOpen,
@@ -34,6 +35,12 @@ import { formatMenuShortcut, isMacPlatform } from '@shared/platform';
 import type { EditorGridSettings, RecentFileEntry } from '@shared/settings';
 import type { AlignMode } from '@engine/editor/selectionEngine';
 import { ZOOM_PRESETS_PERCENT } from '@engine/zoom/zoomEngine';
+import type {
+  ControlsModesPatch,
+  ControlsModesState,
+  EditableControlModePresetId,
+} from '@shared/controlsModes';
+import { ControlsModesPopover } from './ControlsModesPopover';
 import { DropdownMenu, type MenuEntry } from './DropdownMenu';
 import type { EditCanvasTool } from './SlideCanvas';
 
@@ -99,6 +106,18 @@ interface TopBarProps {
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
   onOpenSlideBrowser?: () => void;
+  controlsModes?: ControlsModesState;
+  onApplyControlsPreset?: (preset: EditableControlModePresetId) => void;
+  onPatchControlsModes?: (patch: ControlsModesPatch) => void;
+  onResetControlsDefaults?: () => void;
+  onImportControlsModes?: (next: ControlsModesState) => void;
+  splitViewActive?: boolean;
+  onToggleSplitView?: () => void;
+  onSwapSplitPanes?: () => void;
+  onResetActivePaneZoom?: () => void;
+  onToggleZoomOverview?: () => void;
+  onClearQuickOverlay?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -163,6 +182,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenShortcuts,
   onOpenSearch,
   onOpenSlideBrowser,
+  controlsModes,
+  onApplyControlsPreset,
+  onPatchControlsModes,
+  onResetControlsDefaults,
+  onImportControlsModes,
+  splitViewActive = false,
+  onToggleSplitView,
+  onSwapSplitPanes,
+  onResetActivePaneZoom,
+  onToggleZoomOverview,
+  onClearQuickOverlay,
+  onNotify,
 }) => {
   const isMac = isMacPlatform();
 
@@ -544,6 +575,45 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>{panelsHidden ? 'Show Panels' : 'Full Canvas'}</span>
           </button>
         )}
+        {mode !== 'edit' && onToggleSplitView && (
+          <button
+            type="button"
+            className="sf-btn"
+            aria-pressed={splitViewActive}
+            onClick={onToggleSplitView}
+            title="Toggle 1x2 Split View"
+          >
+            <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>Split View</span>
+          </button>
+        )}
+        {controlsModes &&
+          onApplyControlsPreset &&
+          onPatchControlsModes &&
+          onResetControlsDefaults &&
+          onImportControlsModes &&
+          onTogglePanelsHidden &&
+          onToggleSplitView &&
+          onSwapSplitPanes &&
+          onResetActivePaneZoom &&
+          onToggleZoomOverview &&
+          onClearQuickOverlay &&
+          onNotify && (
+            <ControlsModesPopover
+              state={controlsModes}
+              onApplyPreset={onApplyControlsPreset}
+              onPatchState={onPatchControlsModes}
+              onResetDefaults={onResetControlsDefaults}
+              onImportState={onImportControlsModes}
+              onToggleCollapsePanels={onTogglePanelsHidden}
+              onToggleSplitView={onToggleSplitView}
+              onSwapSplitPanes={onSwapSplitPanes}
+              onResetActivePaneZoom={onResetActivePaneZoom}
+              onToggleZoomOverview={onToggleZoomOverview}
+              onClearQuickOverlay={onClearQuickOverlay}
+              onNotify={onNotify}
+            />
+          )}
         {mode !== 'edit' && (
           <>
             <span role="separator" aria-orientation="vertical" className="sf-divider-v" />
