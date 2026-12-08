@@ -403,6 +403,7 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
     sourceFormatRaw === 'ppt' ||
     sourceFormatRaw === 'pdf' ||
     sourceFormatRaw === 'media' ||
+    sourceFormatRaw === 'dicom' ||
     sourceFormatRaw === 'new'
       ? sourceFormatRaw
       : 'pptx';

@@ -48,6 +48,8 @@ import { formatShortcut, type ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import type { ViewportState } from '@engine/zoom/zoomEngine';
+import type { DicomWindowLevel } from '@shared/dicomModel';
+import { DicomToolbarStrip } from './DicomToolbarStrip';
 import { FloatingAnnotationDock } from './AnnotationToolbar';
 import { DropdownMenu, type MenuEntry } from './DropdownMenu';
 import { PanelResizer } from './PanelResizer';
@@ -75,6 +77,11 @@ interface PresenterDashboardProps {
   onChangeToolboxPlacement?: (next: ToolboxPlacementState) => void;
   radiologyFilter?: RadiologyFilter;
   onRadiologyFilterChange?: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
+  onToggleDicomPrivacyMask?: () => void;
+  onExportAnonymizedDicom?: () => void;
   toolbarVisible?: boolean;
   onToggleToolbarVisible?: () => void;
   mirrorMode?: boolean;
@@ -192,6 +199,11 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onChangeToolboxPlacement,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask = true,
+  onToggleDicomPrivacyMask,
+  onExportAnonymizedDicom,
   toolbarVisible = true,
   onToggleToolbarVisible,
   mirrorMode = true,
@@ -1041,6 +1053,19 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
             </div>
           )}
 
+          {doc.sourceFormat === 'dicom' && !whiteboard.active && onDicomWindowLevelChange && onToggleDicomPrivacyMask && (
+            <DicomToolbarStrip
+              doc={doc}
+              slideIndex={presenterState.currentSlideIndex}
+              windowLevel={dicomWindowLevel ?? null}
+              onChangeWindowLevel={onDicomWindowLevelChange}
+              privacyMask={dicomPrivacyMask}
+              onTogglePrivacyMask={onToggleDicomPrivacyMask}
+              onJumpToSlide={onJumpToSlide}
+              onExportAnonymized={onExportAnonymizedDicom}
+            />
+          )}
+
           <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
             <div
               data-split-pane="primary"
@@ -1060,6 +1085,9 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onAnnotationsChanged={onAnnotationsChanged}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={onRadiologyFilterChange}
+                dicomWindowLevel={dicomWindowLevel}
+                onDicomWindowLevelChange={onDicomWindowLevelChange}
+                dicomPrivacyMask={dicomPrivacyMask}
                 laserPoint={presenterState.showPointer ? presenterState.laserPoint : null}
                 spotlightPoint={presenterState.showPointer ? presenterState.spotlightPoint : null}
                 magnifierPoint={presenterState.showPointer ? presenterState.magnifierPoint : null}
@@ -1121,6 +1149,9 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     onAnnotationsChanged={onAnnotationsChanged}
                     radiologyFilter={radiologyFilter}
                     onRadiologyFilterChange={onRadiologyFilterChange}
+                    dicomWindowLevel={dicomWindowLevel}
+                    onDicomWindowLevelChange={onDicomWindowLevelChange}
+                    dicomPrivacyMask={dicomPrivacyMask}
                     hideAnnotations={!annotationsVisible}
                     onBlockedLockedLayer={onBlockedLockedLayer}
                     cineScrollMode={cineScrollMode}

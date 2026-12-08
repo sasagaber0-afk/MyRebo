@@ -3,6 +3,7 @@ import type {
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
+  DicomFolderOpenResult,
   DisplayDescriptor,
   DisplayPreferences,
   FileOpenResult,
@@ -20,6 +21,7 @@ export interface SlideFlowBridge {
   openPresentationDialog: () => Promise<FileOpenResult | null>;
   openImageDialog: () => Promise<FileOpenResult | null>;
   openMediaDialog: () => Promise<FileOpenResult | null>;
+  openDicomFolderDialog: () => Promise<DicomFolderOpenResult | null>;
   openSessionDialog: () => Promise<SessionFileOpenResult | null>;
   readAuthorizedFile: (fileToken: string) => Promise<FileOpenResult>;
   saveFileDialog: (options: SaveFileOptions) => Promise<SaveFileResult | null>;
@@ -72,6 +74,7 @@ const api: SlideFlowBridge = {
   openPresentationDialog: () => ipcRenderer.invoke('dialog:open-presentation'),
   openImageDialog: () => ipcRenderer.invoke('dialog:open-image'),
   openMediaDialog: () => ipcRenderer.invoke('dialog:open-media'),
+  openDicomFolderDialog: () => ipcRenderer.invoke('dialog:open-dicom-folder'),
   openSessionDialog: () => ipcRenderer.invoke('file:open-session-dialog'),
   readAuthorizedFile: (fileToken) => ipcRenderer.invoke('file:read-authorized', fileToken),
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),

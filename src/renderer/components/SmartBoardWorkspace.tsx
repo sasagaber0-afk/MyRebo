@@ -22,7 +22,9 @@ import type {
   QuickInkStroke,
 } from '@shared/controlsModes';
 import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
+import type { DicomWindowLevel } from '@shared/dicomModel';
 import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import { DicomToolbarStrip } from './DicomToolbarStrip';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
 import {
   computeReachDockPlacement,
@@ -60,6 +62,11 @@ export interface SmartBoardWorkspaceProps {
   onGestureAction: (actionId: GestureActionId, direction: 'up' | 'down' | 'left' | 'right') => void;
   radiologyFilter: RadiologyFilter;
   onRadiologyFilterChange: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
+  onToggleDicomPrivacyMask?: () => void;
+  onExportAnonymizedDicom?: () => void;
   whiteboard: WhiteboardState;
   onToggleWhiteboard: () => void;
   onChangeWhiteboardTheme: (theme: 'dark' | 'light') => void;
@@ -124,6 +131,11 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onGestureAction,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask = true,
+  onToggleDicomPrivacyMask,
+  onExportAnonymizedDicom,
   whiteboard,
   onToggleWhiteboard,
   onChangeWhiteboardTheme,
@@ -420,6 +432,18 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
         )}
 
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          {doc.sourceFormat === 'dicom' && !whiteboard.active && screenCover === 'none' && onDicomWindowLevelChange && onToggleDicomPrivacyMask && (
+            <DicomToolbarStrip
+              doc={doc}
+              slideIndex={slideIndex}
+              windowLevel={dicomWindowLevel ?? null}
+              onChangeWindowLevel={onDicomWindowLevelChange}
+              privacyMask={dicomPrivacyMask}
+              onTogglePrivacyMask={onToggleDicomPrivacyMask}
+              onJumpToSlide={onSelectSlide}
+              onExportAnonymized={onExportAnonymizedDicom}
+            />
+          )}
           {whiteboard.active && screenCover === 'none' && (
             <div
               style={{
@@ -483,6 +507,9 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 onAnnotationsChanged={onAnnotationsChanged}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={onRadiologyFilterChange}
+                dicomWindowLevel={dicomWindowLevel}
+                onDicomWindowLevelChange={onDicomWindowLevelChange}
+                dicomPrivacyMask={dicomPrivacyMask}
                 smartBoardSettings={smartBoardSettings}
                 gestureSettings={gestureSettings}
                 onGestureAction={onGestureAction}

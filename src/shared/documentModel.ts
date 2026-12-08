@@ -1,4 +1,6 @@
-export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'media' | 'new';
+import type { DicomSeriesSummary, DicomSliceMeta } from './dicomModel';
+
+export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'media' | 'dicom' | 'new';
 
 export type SlideLayoutKind =
   | 'title'
@@ -311,6 +313,7 @@ export interface SlideModel {
   pptxRelEntries?: PptxRelEntry[];
   pdfPageIndex?: number;
   pdfHasSelectableText?: boolean;
+  dicomMeta?: DicomSliceMeta;
   dirty?: boolean;
 }
 
@@ -372,6 +375,7 @@ export interface SlideFlowDocument {
   favorites: string[];
   recentSlides: number[];
   warnings: CompatibilityWarning[];
+  dicomSeries?: DicomSeriesSummary[];
   originalPptxBase64?: string;
   dirty: boolean;
   lastModified: number;

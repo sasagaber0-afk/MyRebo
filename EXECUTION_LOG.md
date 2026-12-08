@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), and 6 (Embedded Media & Medical Video) Complete → Planning Phase 7 (Native 2D DICOM Foundation)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), and 7 (Native 2D DICOM Foundation) Complete → Planning Phase 8 (Clinical Measurements, Compare & Cases)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,13 +12,30 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–6) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–6 completely. Future DICOM library ADR will be recorded before Phase 7. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–7) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–7 completely. |
+| **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 6 — Embedded Media & Medical Video — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 7 — Native 2D DICOM Foundation — Completed, Reviewed & Checkpointed
+- **DICOM Library ADR & Architecture:**
+  - Chose a zero-dependency, strict-TypeScript DICOM Part 10 engine (`src/engine/dicom/`, `src/shared/dicomModel.ts`, `src/shared/dicomDir.ts`) keeping `package.json`/`package-lock.json` unchanged and maintaining 100% Electron `sandbox: true` + strict CSP compatibility without WASM/COOP/WebGL multi-window issues.
+- **Completed Work:**
+  - Created `src/shared/dicomModel.ts` (`DicomWindowLevel`, `DICOM_WINDOW_PRESETS`, `DicomSliceMeta`, `DicomSeriesSummary`, `getEffectivePixelSpacing`, `resolveDicomBurnInWarning`, `formatDicomOverlayText`) and `src/shared/dicomDir.ts` (`isDicomMagic`, `parseDicomDir` rejecting traversal/absolute/drive paths).
+  - Created `src/engine/dicom/dicomParser.ts` (Implicit VR LE, Explicit VR LE/BE, RLE Lossless PackBits PS3.5 Annex G, JPEG Baseline encapsulated fragments, 12/16-bit signed sign-extension, clean unsupported warnings for JPEG 2000 / JPEG-LS, offset-preserving `scrubDicomMetadataBytes`), `src/engine/dicom/dicomPixelPipeline.ts` (`computeAutoWindowLevel`, linear VOI/Modality LUT `renderDicomSliceToRgba` with `MONOCHROME1` & `YBR_FULL`, `samplePixelValueAt`, bounded LRU `DicomSliceStore` / `dicomRuntimeStore`), and `src/engine/dicom/dicomSeries.ts` (`sortDicomSlicesInPatientSpace`, `loadDicomFilesIntoDocument`), wired into `src/engine/parser/documentLoader.ts`.
+  - Hardened Main & Sync security in `src/main/security/fileCapabilities.ts` (`DICOM_EXTENSIONS`, `collectDicomFilesInDirectory` enforcing `realpathSync` containment + `DICOMDIR` + depth-4 walk + extensionless `DICM` detection + caps), `src/main/security/ipcAuthorization.ts` (`dialog:open-dicom-folder`, `dicom-window-level`, `dicom-privacy`), `src/main/syncCoordinator.ts`, `src/main/index.ts`, `src/main/preload.ts`.
+  - Built `src/renderer/components/DicomToolbarStrip.tsx` and upgraded `SlideCanvas.tsx`, `TopBar.tsx`, `PresenterDashboard.tsx`, `SmartBoardWorkspace.tsx`, `AudienceView.tsx` (passive projector clean), and `App.tsx` with true 16-bit W/L rendering & drag, auto `PixelSpacing` -> `mmPerPt` calibration, default corner PHI masking + US/SC burned-in warning badge, anonymized `.dcm` export, and document close/switch cleanup.
+  - Added 6 tests in `tests/dicomFoundation.test.ts` and security test #26 in `tests/ipcSecurity.test.ts`.
+- **Independent Review & Verification Results:**
+  - `git diff --check` clean; `package.json` & `package-lock.json` unchanged.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`22 / 22` test files passed · `172 / 172` tests passed** (2.52s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 385`).
+
+### [2026-12-08] Phase 6 — Embedded Media & Medical Video — Completed, Reviewed & Checkpointed (`06d3153`)
 - **Completed Work:**
   - Extended `src/shared/documentModel.ts` (`'media'` source format + `MediaElement.mediaAssetId`/`mimeType`/`loop`/`muted`/`autoplay`) and `src/shared/teachingSession.ts`.
   - Created pure `src/shared/mediaPlayback.ts` (`inferMediaMimeType`, `clampMediaTime`, `clampPlaybackRate`, `stepMediaFrameTime`, `computeSyncedMediaTime`, `shouldResyncMediaClock`, `applyMediaCommand`).
@@ -116,7 +133,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 21 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 22 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -124,4 +141,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 7 (Native 2D DICOM Foundation — write and record the DICOM library ADR comparing candidate JS/WASM codecs, then implement `.dcm`/DICOMDIR/folder Series import, patient-space slice sorting, 16-bit/HU LUT Window/Level presets, bounded memory cache, and clinical privacy controls).
+1. Plan and execute Phase 8 (Clinical Measurements, Compare & Cases — per-image calibration persistence + `PixelSpacing`, Distance/Angle/4-pt Cobb angle, Ellipse & Polygon ROI + area & HU pixel stats, cross-document & 2x2 Compare with patient-space lock, and structured Teaching Case workflow).

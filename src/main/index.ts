@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SlideFlowDocument } from '../shared/documentModel';
 import type {
+  DicomFolderFilePayload,
+  DicomFolderOpenResult,
   DisplayDescriptor,
   FileOpenResult,
   SampleFileDescriptor,
@@ -24,6 +26,7 @@ import {
   MEDIA_EXTENSIONS,
   PRESENTATION_EXTENSIONS,
   WRITABLE_PRESENTATION_EXTENSIONS,
+  collectDicomFilesInDirectory,
   isPathInsideRoot,
   validateRawFilePath,
 } from './security/fileCapabilities';
@@ -568,9 +571,10 @@ async function openPresentationFileDialog(ownerWindowId: number): Promise<FileOp
     properties: ['openFile'],
     filters: [
       {
-        name: 'Presentations, PDF & Video',
-        extensions: ['pptx', 'ppsx', 'pptm', 'ppt', 'pdf', 'mp4', 'm4v', 'webm', 'mov'],
+        name: 'Presentations, PDF, DICOM & Video',
+        extensions: ['pptx', 'ppsx', 'pptm', 'ppt', 'pdf', 'dcm', 'dicom', 'ima', 'mp4', 'm4v', 'webm', 'mov'],
       },
+      { name: 'DICOM Medical Images', extensions: ['dcm', 'dicom', 'ima'] },
       { name: 'PowerPoint Files', extensions: ['pptx', 'ppsx', 'pptm', 'ppt'] },
       { name: 'PDF Documents', extensions: ['pdf'] },
       { name: 'Medical Video & Cine Clips', extensions: ['mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg'] },
@@ -694,6 +698,46 @@ function registerIpcHandlers(): void {
     } satisfies FileOpenResult;
   });
 
+  handleAuthorized('dialog:open-dicom-folder', async (): Promise<DicomFolderOpenResult | null> => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Open DICOM Series / Folder',
+      properties: ['openDirectory'],
+    };
+    const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) return null;
+
+    const MAX_IPC_SERIES_BYTES = 180 * 1024 * 1024;
+    const scan = collectDicomFilesInDirectory(result.filePaths[0], {
+      maxFiles: 400,
+      maxTotalBytes: MAX_IPC_SERIES_BYTES,
+    });
+    const files: DicomFolderFilePayload[] = [];
+    let totalBytes = 0;
+    let truncated = scan.truncated;
+    for (const entry of scan.files) {
+      const buf = await fs.promises.readFile(entry.canonicalPath);
+      if (totalBytes + buf.byteLength > MAX_IPC_SERIES_BYTES) {
+        truncated = true;
+        break;
+      }
+      totalBytes += buf.byteLength;
+      files.push({
+        fileName: entry.relativePath,
+        base64: buf.toString('base64'),
+        sizeBytes: buf.byteLength,
+      });
+    }
+
+    return {
+      folderName: path.basename(scan.realRoot) || 'DICOM Series',
+      files,
+      truncated,
+      totalBytes,
+      rejectedCount: scan.rejectedOutsideRoot.length,
+      usedDicomDir: scan.usedDicomDir,
+    };
+  });
+
   handleAuthorized('file:read-authorized', async (auth, _e, fileToken: unknown) => {
     const cap = fileCapabilities.authorizeRead(fileToken, auth.webContentsId);
     const buf = await fs.promises.readFile(cap.canonicalPath);
@@ -727,6 +771,7 @@ function registerIpcHandlers(): void {
       'jpg',
       'jpeg',
       'sfsession',
+      'dcm',
     ]);
     if (!allowedExportExts.has(ext)) {
       throw new Error(`Unsupported save extension: .${ext}`);

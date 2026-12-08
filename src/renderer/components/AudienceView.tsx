@@ -27,6 +27,7 @@ import {
   type AnnotationToolSettings,
 } from '@engine/annotations/annotationEngine';
 import { AudiencePdfLifecycleController } from '@engine/parser/audiencePdfController';
+import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import {
@@ -233,6 +234,17 @@ export const AudienceView: React.FC = () => {
 
       prevOutputRef.current = nextOut;
       if (nextPayload.document !== undefined) {
+        const prevDoc = docRef.current;
+        if (prevDoc && prevDoc.id !== nextPayload.document?.id && prevDoc.sourceFormat === 'dicom') {
+          dicomRuntimeStore.releaseDocument(prevDoc.id);
+        }
+        if (
+          nextPayload.document?.sourceFormat === 'dicom' &&
+          nextPayload.dicomSliceBuffers &&
+          Object.keys(nextPayload.dicomSliceBuffers).length > 0
+        ) {
+          dicomRuntimeStore.hydrateDocumentRawBuffers(nextPayload.document.id, nextPayload.dicomSliceBuffers);
+        }
         docRef.current = nextPayload.document;
         setDoc(nextPayload.document);
       }
@@ -285,12 +297,18 @@ export const AudienceView: React.FC = () => {
     window.slideflow?.notifyAudienceReady();
 
     const onBeforeUnload = () => {
+      if (docRef.current?.sourceFormat === 'dicom') {
+        dicomRuntimeStore.releaseDocument(docRef.current.id);
+      }
       pdfController.handleRendererShutdown();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       unsub?.();
+      if (docRef.current?.sourceFormat === 'dicom') {
+        dicomRuntimeStore.releaseDocument(docRef.current.id);
+      }
       pdfController.releaseOwnedResources();
     };
   }, [mirrorStore, pdfController]);
@@ -601,6 +619,14 @@ export const AudienceView: React.FC = () => {
                     window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
                 : undefined
             }
+            dicomWindowLevel={effPState.dicomWindowLevel}
+            onDicomWindowLevelChange={
+              caps.canInteract
+                ? (windowLevel) =>
+                    window.slideflow?.sendAudienceInput({ type: 'dicom-window-level', windowLevel })
+                : undefined
+            }
+            dicomPrivacyMask={effPState.dicomPrivacyMask}
             hideAnnotations={effPState.annotationsVisible === false}
             whiteboard={effPState.whiteboard ?? null}
             laserPoint={effPState.showPointer ? effPState.laserPoint : null}
@@ -643,6 +669,8 @@ export const AudienceView: React.FC = () => {
               onViewportChange={() => {}}
               annotations={cmpAnnotations}
               radiologyFilter={effPState.radiologyFilter}
+              dicomWindowLevel={effPState.dicomWindowLevel}
+              dicomPrivacyMask={effPState.dicomPrivacyMask}
               hideAnnotations={effPState.annotationsVisible === false}
               mediaStates={effPState.mediaStates}
               readOnly

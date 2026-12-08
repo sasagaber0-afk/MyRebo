@@ -1,3 +1,4 @@
+import type { DicomWindowLevel } from '../shared/dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from '../shared/documentModel';
 import type { MediaPlaybackState } from '../shared/mediaPlayback';
 import {
@@ -64,6 +65,9 @@ export class MultiDisplaySyncCoordinator {
   private cachedAnnotations: Record<string, AnnotationItem[]> | undefined = undefined;
   private cachedPdfBytesBase64: string | null | undefined = undefined;
   private cachedMediaStates: Record<string, MediaPlaybackState> | undefined = undefined;
+  private cachedDicomSliceBuffers: Record<string, string> | undefined = undefined;
+  private cachedDicomWindowLevel: DicomWindowLevel | null | undefined = undefined;
+  private cachedDicomPrivacyMask: boolean | undefined = undefined;
   private cachedPresenterState: LivePresenterState | null = null;
 
   constructor(initialAuthority: ControlAuthorityMode = 'shared') {
@@ -100,6 +104,9 @@ export class MultiDisplaySyncCoordinator {
     this.cachedAnnotations = undefined;
     this.cachedPdfBytesBase64 = undefined;
     this.cachedMediaStates = undefined;
+    this.cachedDicomSliceBuffers = undefined;
+    this.cachedDicomWindowLevel = undefined;
+    this.cachedDicomPrivacyMask = undefined;
     this.cachedPresenterState = null;
     this.viewportOwner = null;
     this.viewportOwnerDisplayId = null;
@@ -127,9 +134,25 @@ export class MultiDisplaySyncCoordinator {
 
     if (payload.document !== undefined) {
       this.cachedDoc = payload.document ?? null;
+      if (payload.document?.sourceFormat !== 'dicom') {
+        this.cachedDicomSliceBuffers = undefined;
+        this.cachedDicomWindowLevel = undefined;
+        this.cachedDicomPrivacyMask = undefined;
+      }
     }
     if (payload.pdfBytesBase64 !== undefined) {
       this.cachedPdfBytesBase64 = payload.pdfBytesBase64;
+    }
+    if (payload.dicomSliceBuffers !== undefined) {
+      this.cachedDicomSliceBuffers = payload.dicomSliceBuffers;
+    }
+    if (payload.presenterState.dicomWindowLevel !== undefined) {
+      this.cachedDicomWindowLevel = payload.presenterState.dicomWindowLevel
+        ? { ...payload.presenterState.dicomWindowLevel }
+        : null;
+    }
+    if (payload.presenterState.dicomPrivacyMask !== undefined) {
+      this.cachedDicomPrivacyMask = payload.presenterState.dicomPrivacyMask;
     }
     if (payload.presenterState.mediaStates !== undefined) {
       this.cachedMediaStates = structuredClone(payload.presenterState.mediaStates);
@@ -175,6 +198,12 @@ export class MultiDisplaySyncCoordinator {
       ...(this.cachedMediaStates !== undefined && payload.presenterState.mediaStates === undefined
         ? { mediaStates: structuredClone(this.cachedMediaStates) }
         : {}),
+      ...(this.cachedDicomWindowLevel !== undefined && payload.presenterState.dicomWindowLevel === undefined
+        ? { dicomWindowLevel: this.cachedDicomWindowLevel ? { ...this.cachedDicomWindowLevel } : null }
+        : {}),
+      ...(this.cachedDicomPrivacyMask !== undefined && payload.presenterState.dicomPrivacyMask === undefined
+        ? { dicomPrivacyMask: this.cachedDicomPrivacyMask }
+        : {}),
       controlAuthority: this.controlAuthority,
     };
     this.cachedPresenterState = outboundPresenterState;
@@ -206,7 +235,9 @@ export class MultiDisplaySyncCoordinator {
         ev.type === 'pointer' ||
         ev.type === 'whiteboard-toggle' ||
         ev.type === 'split-toggle' ||
-        ev.type === 'media-command')
+        ev.type === 'media-command' ||
+        ev.type === 'dicom-window-level' ||
+        ev.type === 'dicom-privacy')
     ) {
       return { accepted: false, reason: 'operator-priority' };
     }
@@ -249,6 +280,10 @@ export class MultiDisplaySyncCoordinator {
         ? { normalizedViewport: { ...this.lastNormalizedViewport } }
         : {}),
       ...(this.cachedMediaStates !== undefined ? { mediaStates: structuredClone(this.cachedMediaStates) } : {}),
+      ...(this.cachedDicomWindowLevel !== undefined
+        ? { dicomWindowLevel: this.cachedDicomWindowLevel ? { ...this.cachedDicomWindowLevel } : null }
+        : {}),
+      ...(this.cachedDicomPrivacyMask !== undefined ? { dicomPrivacyMask: this.cachedDicomPrivacyMask } : {}),
       controlAuthority: this.controlAuthority,
     };
     return {
@@ -256,6 +291,7 @@ export class MultiDisplaySyncCoordinator {
       document: this.cachedDoc,
       annotations: this.cachedAnnotations,
       pdfBytesBase64: this.cachedPdfBytesBase64,
+      ...(this.cachedDicomSliceBuffers !== undefined ? { dicomSliceBuffers: this.cachedDicomSliceBuffers } : {}),
       syncSeq: this.syncSeq,
       ...(this.viewportOwner ? { viewportOwner: this.viewportOwner } : {}),
     };

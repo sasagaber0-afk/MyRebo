@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDicomMagic, parseDicomDir } from '../../shared/dicomDir';
 import type { RecentFileEntry } from '../../shared/settings';
 
 export type FileCapabilityPermission = 'read' | 'write';
@@ -35,6 +36,7 @@ export class FileCapabilityError extends Error {
 }
 
 export const MEDIA_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg']);
+export const DICOM_EXTENSIONS = new Set(['dcm', 'dicom', 'ima']);
 export const PRESENTATION_EXTENSIONS = new Set([
   'pptx',
   'ppsx',
@@ -42,6 +44,7 @@ export const PRESENTATION_EXTENSIONS = new Set([
   'ppt',
   'pdf',
   ...MEDIA_EXTENSIONS,
+  ...DICOM_EXTENSIONS,
 ]);
 export const WRITABLE_PRESENTATION_EXTENSIONS = new Set(['pptx']);
 export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif']);
@@ -61,7 +64,7 @@ export interface CapabilityFsOps {
   existsSync(p: string): boolean;
   realpathSync(p: string): string;
   lstatSync(p: string): { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean };
-  statSync(p: string): { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean };
+  statSync(p: string): { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean; size?: number };
   readdirSync(p: string): string[];
 }
 
@@ -646,4 +649,194 @@ export class FileCapabilityManager {
       extension,
     };
   }
+}
+
+export interface CollectedDicomFile {
+  canonicalPath: string;
+  relativePath: string;
+  sizeBytes: number;
+}
+
+export interface CollectedDicomDirectoryResult {
+  realRoot: string;
+  files: CollectedDicomFile[];
+  rejectedOutsideRoot: string[];
+  truncated: boolean;
+  usedDicomDir: boolean;
+  totalBytes: number;
+}
+
+function defaultReadHeadBytes(filePath: string): Uint8Array {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(132);
+    const bytesRead = fs.readSync(fd, buf, 0, 132, 0);
+    return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Enumerates DICOM files inside a user-selected folder (supporting DICOMDIR index or
+ * recursive directory walk up to depth 4, plus extensionless DICM magic detection).
+ * Enforces realpath root containment on every directory and file to prevent symlink escapes.
+ */
+export function collectDicomFilesInDirectory(
+  rootDir: string,
+  opts?: {
+    maxFiles?: number;
+    maxTotalBytes?: number;
+    fsOps?: CapabilityFsOps;
+    readHeadBytes?: (p: string) => Uint8Array;
+    readFileBytes?: (p: string) => Uint8Array;
+    platform?: NodeJS.Platform;
+  }
+): CollectedDicomDirectoryResult {
+  const validatedRoot = validateRawFilePath(rootDir);
+  const fsOps = opts?.fsOps ?? DEFAULT_FS_OPS;
+  const platform = opts?.platform ?? process.platform;
+  const maxFiles = Math.max(1, opts?.maxFiles ?? 400);
+  const maxTotalBytes = Math.max(1024, opts?.maxTotalBytes ?? 250 * 1024 * 1024);
+  const readHeadBytes = opts?.readHeadBytes ?? defaultReadHeadBytes;
+  const readFileBytes = opts?.readFileBytes ?? ((p: string) => fs.readFileSync(p));
+
+  if (!fsOps.existsSync(validatedRoot)) {
+    throw new FileCapabilityError('NOT_FOUND', 'Selected DICOM folder does not exist.');
+  }
+  const realRoot = fsOps.realpathSync(validatedRoot);
+  if (!fsOps.statSync(realRoot).isDirectory()) {
+    throw new FileCapabilityError('INVALID_PATH', 'Selected DICOM target is not a directory.');
+  }
+
+  const pathApi = getPathApi(realRoot, platform);
+  const files: CollectedDicomFile[] = [];
+  const rejectedOutsideRoot: string[] = [];
+  const seenCanonical = new Set<string>();
+  let totalBytes = 0;
+  let truncated = false;
+  let usedDicomDir = false;
+
+  const tryAcceptFile = (candidatePath: string, relativePath: string): boolean => {
+    if (files.length >= maxFiles || totalBytes >= maxTotalBytes) {
+      truncated = true;
+      return false;
+    }
+    if (!fsOps.existsSync(candidatePath)) return true;
+    let realCandidate: string;
+    try {
+      realCandidate = fsOps.realpathSync(candidatePath);
+    } catch {
+      return true;
+    }
+    if (!isPathInsideRoot(realRoot, realCandidate, platform)) {
+      rejectedOutsideRoot.push(candidatePath);
+      return true;
+    }
+    const stat = fsOps.statSync(realCandidate);
+    if (!stat.isFile()) return true;
+    if (seenCanonical.has(realCandidate)) return true;
+
+    const baseName = pathApi.basename(realCandidate);
+    if (baseName.toUpperCase() === 'DICOMDIR') return true;
+    const ext = pathApi.extname(baseName).replace('.', '').toLowerCase();
+    let isDicom = DICOM_EXTENSIONS.has(ext);
+    if (!isDicom && (ext === '' || ext.length > 5)) {
+      try {
+        isDicom = isDicomMagic(readHeadBytes(realCandidate));
+      } catch {
+        isDicom = false;
+      }
+    }
+    if (!isDicom) return true;
+
+    const sizeBytes =
+      typeof stat.size === 'number' && Number.isFinite(stat.size) ? stat.size : 0;
+    if (files.length >= maxFiles || totalBytes + sizeBytes > maxTotalBytes) {
+      truncated = true;
+      return false;
+    }
+
+    seenCanonical.add(realCandidate);
+    totalBytes += sizeBytes;
+    files.push({
+      canonicalPath: realCandidate,
+      relativePath,
+      sizeBytes,
+    });
+    return true;
+  };
+
+  // Prefer DICOMDIR index when present directly inside realRoot
+  for (const name of ['DICOMDIR', 'dicomdir']) {
+    const dcmDirCandidate = pathApi.join(realRoot, name);
+    if (!fsOps.existsSync(dcmDirCandidate)) continue;
+    try {
+      const realDcmDir = fsOps.realpathSync(dcmDirCandidate);
+      if (!isPathInsideRoot(realRoot, realDcmDir, platform)) {
+        rejectedOutsideRoot.push(dcmDirCandidate);
+        continue;
+      }
+      if (!fsOps.statSync(realDcmDir).isFile()) continue;
+      const refRelPaths = parseDicomDir(readFileBytes(realDcmDir));
+      if (refRelPaths.length > 0) {
+        usedDicomDir = true;
+        for (const relPath of refRelPaths) {
+          const joined = pathApi.join(realRoot, ...relPath.split('/'));
+          if (!tryAcceptFile(joined, relPath)) break;
+        }
+        return {
+          realRoot,
+          files,
+          rejectedOutsideRoot,
+          truncated,
+          usedDicomDir,
+          totalBytes,
+        };
+      }
+    } catch {
+      // Fall back to directory walk if DICOMDIR is unreadable
+    }
+  }
+
+  const visitedDirs = new Set<string>([normalizeForComparison(realRoot, platform)]);
+  const walkDir = (dirPath: string, relPrefix: string, depth: number): boolean => {
+    if (depth > 4) return true;
+    const entries = [...fsOps.readdirSync(dirPath)].sort((a, b) => a.localeCompare(b));
+    for (const entryName of entries) {
+      if (entryName.startsWith('.')) continue;
+      const childPath = pathApi.join(dirPath, entryName);
+      const childRel = relPrefix ? `${relPrefix}/${entryName}` : entryName;
+      let realChild: string;
+      try {
+        realChild = fsOps.realpathSync(childPath);
+      } catch {
+        continue;
+      }
+      if (!isPathInsideRoot(realRoot, realChild, platform)) {
+        rejectedOutsideRoot.push(childPath);
+        continue;
+      }
+      const stat = fsOps.statSync(realChild);
+      if (stat.isDirectory()) {
+        const normDir = normalizeForComparison(realChild, platform);
+        if (visitedDirs.has(normDir)) continue;
+        visitedDirs.add(normDir);
+        if (!walkDir(realChild, childRel, depth + 1)) return false;
+      } else if (stat.isFile()) {
+        if (!tryAcceptFile(childPath, childRel)) return false;
+      }
+    }
+    return true;
+  };
+
+  walkDir(realRoot, '', 0);
+  return {
+    realRoot,
+    files,
+    rejectedOutsideRoot,
+    truncated,
+    usedDicomDir,
+    totalBytes,
+  };
 }

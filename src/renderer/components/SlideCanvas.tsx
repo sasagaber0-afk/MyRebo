@@ -14,6 +14,16 @@ import {
   type TextElement,
 } from '@shared/documentModel';
 import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import {
+  formatDicomOverlayText,
+  resolveDicomBurnInWarning,
+  type DicomWindowLevel,
+} from '@shared/dicomModel';
+import {
+  computeAutoWindowLevel,
+  dicomRuntimeStore,
+  renderDicomSliceToRgba,
+} from '@engine/dicom/dicomPixelPipeline';
 import { MediaOverlayPlayerSurface, MediaOverlayTransport } from './MediaOverlayPlayer';
 import type {
   GestureActionId,
@@ -103,6 +113,9 @@ interface SlideCanvasProps {
   // CT/MRI Radiology adjustments
   radiologyFilter?: RadiologyFilter;
   onRadiologyFilterChange?: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
   // Presenter pointer overlays
   laserPoint?: { x: number; y: number; active: boolean } | null;
   spotlightPoint?: { x: number; y: number; radius?: number; dimOpacity?: number; active: boolean } | null;
@@ -236,7 +249,16 @@ function drawQuickOverlayOnContext(
 type DragMode =
   | { kind: 'none' }
   | { kind: 'pan'; lastX: number; lastY: number }
-  | { kind: 'windowLevel'; startX: number; startY: number; initBrightness: number; initContrast: number }
+  | {
+      kind: 'windowLevel';
+      startX: number;
+      startY: number;
+      initBrightness: number;
+      initContrast: number;
+      isDicom?: boolean;
+      initDicomWw?: number;
+      initDicomWc?: number;
+    }
   | { kind: 'sliceScrub'; lastY: number; accDy: number }
   | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
   | {
@@ -292,6 +314,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAnnotationsChanged,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask,
   laserPoint,
   spotlightPoint,
   magnifierPoint,
@@ -342,6 +367,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanningUi, setIsPanningUi] = useState(false);
   const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
+  const [dicomWlHud, setDicomWlHud] = useState<{ windowWidth: number; windowCenter: number } | null>(null);
   const [sliceScrubHud, setSliceScrubHud] = useState(false);
   const [mediaDurations, setMediaDurations] = useState<Record<string, number>>({});
   const [mediaLocalTimes, setMediaLocalTimes] = useState<Record<string, number>>({});
@@ -429,6 +455,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     dpr: number;
   } | null>(null);
   const pdfRenderSerialRef = useRef(0);
+  const dicomOffscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const dicomBitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
+  const dicomBitmapPendingRef = useRef<Set<string>>(new Set());
+  const [dicomBitmapTick, setDicomBitmapTick] = useState(0);
 
   const activeElements = livePreviewElements ?? slide.elements;
   const selectedElements = useMemo(
@@ -469,6 +499,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     searchHighlight,
     controlsModes,
     quickOverlayStrokes,
+    dicomWindowLevel,
   });
   renderInputsRef.current = {
     doc,
@@ -502,6 +533,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     searchHighlight,
     controlsModes,
     quickOverlayStrokes,
+    dicomWindowLevel,
   };
 
   const drawOverlayOnly = useCallback(() => {
@@ -715,6 +747,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     const pdfBundle = inp.doc.sourceFormat === 'pdf' ? getPdfBundle(inp.doc.id) : undefined;
     const hasPdfBackdrop = Boolean(pdfBundle && inp.slide.pdfPageIndex && !inp.whiteboard?.active);
+    const hasDicomBackdrop = Boolean(
+      inp.doc.sourceFormat === 'dicom' && inp.slide.dicomMeta && !inp.whiteboard?.active
+    );
 
     if (pdfCanvas) {
       if (pdfCanvas.width !== targetW || pdfCanvas.height !== targetH) {
@@ -723,7 +758,75 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
       const pctx = pdfCanvas.getContext('2d');
       if (pctx) {
-        if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
+        if (hasDicomBackdrop && inp.slide.dicomMeta) {
+          pctx.setTransform(1, 0, 0, 1, 0, 0);
+          pctx.clearRect(0, 0, targetW, targetH);
+          const tl = slideToScreen(vp, 0, 0);
+          const dx = tl.x * dpr;
+          const dy = tl.y * dpr;
+          const dw = Math.max(1, inp.doc.slideWidth * vp.zoom * dpr);
+          const dh = Math.max(1, inp.doc.slideHeight * vp.zoom * dpr);
+          pctx.fillStyle = '#020617';
+          pctx.fillRect(dx, dy, dw, dh);
+
+          const sliceEntry = dicomRuntimeStore.getSlice(inp.doc.id, inp.slide.dicomMeta.sliceKey);
+          if (sliceEntry?.pixels) {
+            const cols = Math.max(1, sliceEntry.meta.columns);
+            const rows = Math.max(1, sliceEntry.meta.rows);
+            const effWl =
+              !inp.dicomWindowLevel || inp.dicomWindowLevel.windowWidth <= 0
+                ? {
+                    ...computeAutoWindowLevel(sliceEntry.pixels, sliceEntry.meta),
+                    invert: Boolean(inp.dicomWindowLevel?.invert),
+                  }
+                : inp.dicomWindowLevel;
+            const rgba = renderDicomSliceToRgba(sliceEntry, effWl);
+            const off = dicomOffscreenRef.current ?? document.createElement('canvas');
+            dicomOffscreenRef.current = off;
+            if (off.width !== cols || off.height !== rows) {
+              off.width = cols;
+              off.height = rows;
+            }
+            const octx = off.getContext('2d');
+            if (octx) {
+              const imgData = new ImageData(new Uint8ClampedArray(rgba), cols, rows);
+              octx.putImageData(imgData, 0, 0);
+              pctx.imageSmoothingEnabled = true;
+              pctx.imageSmoothingQuality = interactive ? 'low' : 'high';
+              pctx.drawImage(off, dx, dy, dw, dh);
+            }
+          } else if (sliceEntry?.encodedFrameBytes && sliceEntry.encodedFrameBytes.byteLength > 0) {
+            const bKey = `${inp.doc.id}::${sliceEntry.sliceKey}`;
+            const cachedBmp = dicomBitmapCacheRef.current.get(bKey);
+            if (cachedBmp) {
+              pctx.imageSmoothingEnabled = true;
+              pctx.drawImage(cachedBmp, dx, dy, dw, dh);
+            } else if (!dicomBitmapPendingRef.current.has(bKey) && typeof createImageBitmap === 'function') {
+              dicomBitmapPendingRef.current.add(bKey);
+              const blob = new Blob([sliceEntry.encodedFrameBytes as unknown as BlobPart], {
+                type: sliceEntry.encodedMimeType || 'image/jpeg',
+              });
+              void createImageBitmap(blob)
+                .then((bmp) => {
+                  dicomBitmapCacheRef.current.set(bKey, bmp);
+                  dicomBitmapPendingRef.current.delete(bKey);
+                  setDicomBitmapTick((t) => t + 1);
+                })
+                .catch(() => {
+                  dicomBitmapPendingRef.current.delete(bKey);
+                });
+            }
+          } else {
+            pctx.fillStyle = '#94A3B8';
+            pctx.font = `600 ${Math.max(12, Math.round(14 * dpr))}px Inter, sans-serif`;
+            pctx.textAlign = 'center';
+            pctx.textBaseline = 'middle';
+            const msg =
+              inp.slide.dicomMeta.unsupportedCodecReason ||
+              'DICOM pixel buffer unloaded or awaiting sync hydration.';
+            pctx.fillText(msg, dx + dw / 2, dy + dh / 2, Math.max(120, dw - 48));
+          }
+        } else if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
           pctx.setTransform(1, 0, 0, 1, 0, 0);
           pctx.clearRect(0, 0, targetW, targetH);
           pdfRenderSerialRef.current += 1;
@@ -844,8 +947,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           showGrid: inp.mode === 'edit' && inp.gridSettings?.showGrid,
           gridSizePt: inp.gridSettings?.gridSizePt ?? 12,
           editingElementId: inp.editingTextId,
-          skipBaseBackdrop: hasPdfBackdrop,
-          pdfBackdropCanvas: hasPdfBackdrop ? pdfCanvas : null,
+          skipBaseBackdrop: hasPdfBackdrop || hasDicomBackdrop,
+          pdfBackdropCanvas: hasPdfBackdrop || hasDicomBackdrop ? pdfCanvas : null,
           hideAnnotations: inp.hideAnnotations,
           whiteboard: inp.whiteboard,
           interactive,
@@ -1020,6 +1123,16 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         lastPdfCanvasRef.current.height = 0;
         lastPdfCanvasRef.current = null;
       }
+      if (dicomOffscreenRef.current) {
+        dicomOffscreenRef.current.width = 0;
+        dicomOffscreenRef.current.height = 0;
+        dicomOffscreenRef.current = null;
+      }
+      for (const bmp of dicomBitmapCacheRef.current.values()) {
+        bmp.close?.();
+      }
+      dicomBitmapCacheRef.current.clear();
+      dicomBitmapPendingRef.current.clear();
     };
   }, []);
 
@@ -1097,6 +1210,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     audienceFrame,
     editingTextId,
     assetTick,
+    dicomBitmapTick,
+    dicomWindowLevel,
     onDiagnostics,
     searchHighlight,
     scheduleFrame,
@@ -1469,10 +1584,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
       }
 
-      // Right-click drag for CT/MRI Window/Level (Brightness & Contrast) in Reading / Presenter modes
+      // Right-click drag for CT/MRI Window/Level (16-bit LUT on DICOM, CSS filter on PPTX/PDF)
       if (e.button === 2 && mode !== 'edit') {
         e.preventDefault();
         safeSetPointerCapture(e.currentTarget, e.pointerId);
+        if (slide.dicomMeta && onDicomWindowLevelChange) {
+          const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+          const baseWl =
+            dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+              ? dicomWindowLevel
+              : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+          dragRef.current = {
+            kind: 'windowLevel',
+            startX: screen.x,
+            startY: screen.y,
+            initBrightness: 1,
+            initContrast: 1,
+            isDicom: true,
+            initDicomWw: baseWl.windowWidth,
+            initDicomWc: baseWl.windowCenter,
+          };
+          setDicomWlHud({ windowWidth: baseWl.windowWidth, windowCenter: baseWl.windowCenter });
+          return;
+        }
         const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
         dragRef.current = {
           kind: 'windowLevel',
@@ -1496,6 +1630,25 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       // Touch Window/Level Drag & Slice Scrub modes
       if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'windowLevel') {
         safeSetPointerCapture(e.currentTarget, e.pointerId);
+        if (slide.dicomMeta && onDicomWindowLevelChange) {
+          const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+          const baseWl =
+            dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+              ? dicomWindowLevel
+              : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+          dragRef.current = {
+            kind: 'windowLevel',
+            startX: screen.x,
+            startY: screen.y,
+            initBrightness: 1,
+            initContrast: 1,
+            isDicom: true,
+            initDicomWw: baseWl.windowWidth,
+            initDicomWc: baseWl.windowCenter,
+          };
+          setDicomWlHud({ windowWidth: baseWl.windowWidth, windowCenter: baseWl.windowCenter });
+          return;
+        }
         const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
         dragRef.current = {
           kind: 'windowLevel',
@@ -1951,6 +2104,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (d.kind === 'windowLevel') {
         const dx = screen.x - d.startX;
         const dy = screen.y - d.startY;
+        if (d.isDicom && d.initDicomWw !== undefined && d.initDicomWc !== undefined) {
+          const stepScale = Math.max(0.5, d.initDicomWw / 240);
+          const windowWidth = Math.max(1, Math.round(d.initDicomWw + dx * stepScale * 2));
+          const windowCenter = Math.round(d.initDicomWc - dy * stepScale * 2);
+          setDicomWlHud({ windowWidth, windowCenter });
+          onDicomWindowLevelChange?.({
+            windowWidth,
+            windowCenter,
+            invert: Boolean(dicomWindowLevel?.invert),
+            presetId: 'custom',
+          });
+          return;
+        }
         const contrast = Math.round(Math.min(3.0, Math.max(0.3, d.initContrast + dx * 0.006)) * 100) / 100;
         const brightness = Math.round(Math.min(2.5, Math.max(0.3, d.initBrightness - dy * 0.005)) * 100) / 100;
         const base = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
@@ -2144,6 +2310,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerActivity,
       radiologyFilter,
       onRadiologyFilterChange,
+      dicomWindowLevel,
+      onDicomWindowLevelChange,
       annotationStore,
       effectiveSlideId,
       onAnnotationsChanged,
@@ -2178,6 +2346,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       setIsPanningUi(false);
       if (d.kind === 'windowLevel') {
         setWlHud(null);
+        setDicomWlHud(null);
         return;
       }
       if (d.kind === 'sliceScrub') {
@@ -2388,7 +2557,30 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       ? (selectedElements[0] as ImageElement)
       : null;
 
-  const cssFilter = useMemo(() => buildRadiologyCssFilter(radiologyFilter), [radiologyFilter]);
+  const cssFilter = useMemo(
+    () =>
+      slide.dicomMeta && !whiteboard?.active
+        ? undefined
+        : buildRadiologyCssFilter(radiologyFilter),
+    [radiologyFilter, slide.dicomMeta, whiteboard?.active]
+  );
+
+  const dicomCornerOverlay = useMemo(() => {
+    if (mode === 'edit' || whiteboard?.active || !slide.dicomMeta) return null;
+    const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+    const effWl =
+      dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+        ? dicomWindowLevel
+        : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+    const idx = Math.max(0, doc.slides.findIndex((s) => s.id === slide.id));
+    return {
+      text: formatDicomOverlayText(slide.dicomMeta, effWl, dicomPrivacyMask !== false, {
+        index: idx,
+        total: doc.slides.length,
+      }),
+      burnInWarning: resolveDicomBurnInWarning(slide.dicomMeta),
+    };
+  }, [doc.id, doc.slides, slide.id, slide.dicomMeta, mode, whiteboard?.active, dicomWindowLevel, dicomPrivacyMask]);
 
   const activeTool = annotationSettings?.tool ?? 'none';
   const fitVpEdge = fitSlide(viewport.viewportWidth, viewport.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
@@ -2398,7 +2590,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       !readOnly &&
       viewport.zoom <= fitVpEdge.zoom * 1.08
   );
-  const cursorStyle = wlHud
+  const cursorStyle = wlHud || dicomWlHud
     ? 'move'
     : isPanningUi
     ? 'grabbing'
@@ -2663,6 +2855,22 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       )}
 
       {/* CT/MRI Window/Level Live HUD */}
+      {dicomWlHud && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+            pointerEvents: 'none',
+            zIndex: 35,
+          }}
+        >
+          16-bit W/L · W: {dicomWlHud.windowWidth} · L: {dicomWlHud.windowCenter}
+        </div>
+      )}
       {wlHud && (
         <div
           className="sf-hud-pill sf-tabular"
@@ -2678,6 +2886,101 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         >
           W/L · Brightness {Math.round(wlHud.brightness * 100)}% · Contrast {Math.round(wlHud.contrast * 100)}%
         </div>
+      )}
+
+      {dicomCornerOverlay && (
+        <>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 12,
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#E2E8F0',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.topLeft.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+            {dicomCornerOverlay.burnInWarning && (
+              <div
+                style={{
+                  marginTop: 4,
+                  display: 'inline-block',
+                  padding: '1px 6px',
+                  borderRadius: 4,
+                  background: 'rgba(180, 83, 9, 0.88)',
+                  color: '#FEF3C7',
+                  fontWeight: 600,
+                  fontSize: 10,
+                }}
+              >
+                Burned-in PHI Warning
+              </div>
+            )}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              top: 10,
+              right: 12,
+              textAlign: 'right',
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#E2E8F0',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.topRight.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              bottom: 10,
+              left: 12,
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#CBD5E1',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.bottomLeft.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              bottom: 10,
+              right: 12,
+              textAlign: 'right',
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#CBD5E1',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.bottomRight.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        </>
       )}
 
       {sliceScrubHud && (

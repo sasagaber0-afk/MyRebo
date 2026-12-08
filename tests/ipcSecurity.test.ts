@@ -11,6 +11,7 @@ import {
   PRESENTATION_EXTENSIONS,
   WRITABLE_PRESENTATION_EXTENSIONS,
   type CapabilityFsOps,
+  collectDicomFilesInDirectory,
   sanitizeSuggestedFileName,
   validateRawFilePath,
 } from '../src/main/security/fileCapabilities';
@@ -509,6 +510,7 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
         'shell:open-external-safe',
         'file:open-session-dialog',
         'dialog:open-media',
+        'dialog:open-dicom-folder',
         'app:print',
       ];
       for (const ch of studioAdminChannels) {
@@ -516,6 +518,7 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
       }
       expect(guard.authorizeEvent('file:open-session-dialog', studio.event).role).toBe('studio');
       expect(guard.authorizeEvent('dialog:open-media', studio.event).role).toBe('studio');
+      expect(guard.authorizeEvent('dialog:open-dicom-folder', studio.event).role).toBe('studio');
     });
 
     it('16. allows Audience on Audience/shared channels and enforces role isolation for Audience-only channels', () => {
@@ -872,6 +875,50 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
       expectCapErrorCode(() => mgr.authorizeWrite(cap1.token, 77), 'REVOKED_TOKEN');
       expectCapErrorCode(() => mgr.authorizeRead(cap2.token, 77), 'REVOKED_TOKEN');
       expect(mgr.authorizeRead(otherWinCap.token, 88).fileName).toBe('One.pptx');
+    });
+
+    it('26. collectDicomFilesInDirectory rejects symlink escapes, detects extensionless DICM files, and enforces maxFiles', () => {
+      const scanDir = path.join(tmpRoot, 'dicom-scan-root');
+      const outsideDir = path.join(tmpRoot, 'dicom-outside-secret');
+      fs.mkdirSync(path.join(scanDir, 'seriesA'), { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+
+      const dicmHeader = Buffer.alloc(136, 0);
+      dicmHeader.write('DICM', 128, 'ascii');
+
+      const f1 = path.join(scanDir, 'seriesA', 'IM0001'); // extensionless with DICM magic
+      const f2 = path.join(scanDir, 'seriesA', 'slice2.dcm');
+      const f3 = path.join(scanDir, 'seriesA', 'slice3.dcm');
+      const fText = path.join(scanDir, 'readme.txt');
+      const outsideSecret = path.join(outsideDir, 'secret.dcm');
+
+      fs.writeFileSync(f1, dicmHeader);
+      fs.writeFileSync(f2, dicmHeader);
+      fs.writeFileSync(f3, dicmHeader);
+      fs.writeFileSync(fText, 'not a dicom');
+      fs.writeFileSync(outsideSecret, dicmHeader);
+
+      const escapeLink = path.join(scanDir, 'escape.dcm');
+      try {
+        fs.symlinkSync(outsideSecret, escapeLink);
+      } catch {
+        // Ignore on platforms restricting symlinks
+      }
+
+      const fullScan = collectDicomFilesInDirectory(scanDir);
+      const relPaths = fullScan.files.map((f) => f.relativePath);
+      expect(relPaths).toContain('seriesA/IM0001');
+      expect(relPaths).toContain('seriesA/slice2.dcm');
+      expect(relPaths).toContain('seriesA/slice3.dcm');
+      expect(relPaths).not.toContain('readme.txt');
+      expect(relPaths).not.toContain('escape.dcm');
+      if (fs.existsSync(escapeLink)) {
+        expect(fullScan.rejectedOutsideRoot.some((p) => p.endsWith('escape.dcm'))).toBe(true);
+      }
+
+      const cappedScan = collectDicomFilesInDirectory(scanDir, { maxFiles: 2 });
+      expect(cappedScan.files).toHaveLength(2);
+      expect(cappedScan.truncated).toBe(true);
     });
   });
 });

@@ -61,6 +61,7 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'dialog:open-presentation': 'studio',
   'dialog:open-image': 'studio',
   'dialog:open-media': 'studio',
+  'dialog:open-dicom-folder': 'studio',
   'file:open-session-dialog': 'studio',
   'dialog:save-file': 'studio',
   'dialog:confirm-overwrite': 'studio',
@@ -448,6 +449,8 @@ const AUDIENCE_INPUT_TYPES = new Set([
   'split-toggle',
   'pins-reveal-all',
   'media-command',
+  'dicom-window-level',
+  'dicom-privacy',
 ]);
 
 export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {

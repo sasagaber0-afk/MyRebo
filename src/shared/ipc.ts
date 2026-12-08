@@ -1,3 +1,4 @@
+import type { DicomWindowLevel } from './dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
 import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
 
@@ -132,6 +133,8 @@ export interface LivePresenterState {
   normalizedViewport?: NormalizedAudienceViewport | null;
   compareNormalizedViewport?: NormalizedAudienceViewport | null;
   radiologyFilter?: RadiologyFilter;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  dicomPrivacyMask?: boolean;
   mediaStates?: Record<string, MediaPlaybackState>;
   elapsedSeconds: number;
   countdownSeconds: number;
@@ -162,7 +165,9 @@ export type AudienceInputPayload =
   | { type: 'whiteboard-toggle'; active?: boolean }
   | { type: 'split-toggle'; active?: boolean }
   | { type: 'pins-reveal-all'; revealed: boolean }
-  | { type: 'media-command'; command: MediaControlCommand };
+  | { type: 'media-command'; command: MediaControlCommand }
+  | { type: 'dicom-window-level'; windowLevel: DicomWindowLevel }
+  | { type: 'dicom-privacy'; maskPatientOverlay: boolean };
 
 export type AudienceInputEvent = AudienceInputPayload & {
   source?: ControlSourceRole;
@@ -176,6 +181,7 @@ export interface AudienceSyncPayload {
   syncSeq?: number;
   viewportOwner?: ControlSourceRole;
   pdfBytesBase64?: string | null;
+  dicomSliceBuffers?: Record<string, string>;
   presenterState: LivePresenterState;
 }
 
@@ -208,6 +214,21 @@ export interface SessionFileOpenResult {
   fileName: string;
   json: string;
   sizeBytes: number;
+}
+
+export interface DicomFolderFilePayload {
+  fileName: string;
+  base64: string;
+  sizeBytes: number;
+}
+
+export interface DicomFolderOpenResult {
+  folderName: string;
+  files: DicomFolderFilePayload[];
+  truncated: boolean;
+  totalBytes: number;
+  rejectedCount: number;
+  usedDicomDir: boolean;
 }
 
 export interface SampleFileDescriptor {

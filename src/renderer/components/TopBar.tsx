@@ -68,6 +68,7 @@ interface TopBarProps {
   onCloseDocTab: (docId: string) => void;
   onNewDeck: () => void;
   onOpenFile: () => void;
+  onOpenDicomFolder?: () => void;
   onOpenRecent: (recentId: string) => void;
   onOpenSample: (sampleName: string) => void;
   onImportSlides: () => void;
@@ -148,6 +149,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloseDocTab,
   onNewDeck,
   onOpenFile,
+  onOpenDicomFolder,
   onOpenRecent,
   onOpenSample,
   onImportSlides,
@@ -209,6 +211,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const fileMenuItems: MenuEntry[] = [
     { id: 'new', label: 'New Presentation', shortcut: formatMenuShortcut({ mod: true, key: 'N' }), onSelect: onNewDeck },
     { id: 'open', label: 'Open File…', shortcut: formatMenuShortcut({ mod: true, key: 'O' }), onSelect: onOpenFile },
+    ...(onOpenDicomFolder
+      ? [{ id: 'open-dicom-folder', label: 'Open DICOM Series / Folder…', onSelect: onOpenDicomFolder }]
+      : []),
     { id: 'import', label: 'Import Slides from PPTX…', onSelect: onImportSlides },
     { id: 'd1', label: '', divider: true },
     { id: 'save', label: 'Save', shortcut: formatMenuShortcut({ mod: true, key: 'S' }), onSelect: onSave },

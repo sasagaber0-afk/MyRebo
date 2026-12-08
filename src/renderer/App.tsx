@@ -61,6 +61,10 @@ import {
   type UpdateStateSnapshot,
   type WhiteboardState,
 } from '@shared/ipc';
+import {
+  getEffectivePixelSpacing,
+  type DicomWindowLevel,
+} from '@shared/dicomModel';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   applyMediaCommand,
@@ -112,7 +116,10 @@ import {
   setSlideHidden,
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
-import { loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
+import { scrubDicomMetadataBytes } from '@engine/dicom/dicomParser';
+import { computeAutoWindowLevel, dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
+import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
 import { acquirePdfLease, getPdfBase64, releaseAllPdfBundles, releasePdfBundle } from '@engine/parser/pdfParser';
 import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
 import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
@@ -131,6 +138,7 @@ import {
 } from '@engine/zoom/zoomEngine';
 import { FloatingAnnotationDock } from './components/AnnotationToolbar';
 import { BottomBar } from './components/BottomBar';
+import { DicomToolbarStrip } from './components/DicomToolbarStrip';
 import { FullScreenSlideBrowser } from './components/FullScreenSlideBrowser';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
 import {
@@ -329,6 +337,10 @@ export const App: React.FC = () => {
   const [rightPanelWidth, setRightPanelWidth] = useState(290);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const [radiologyFilter, setRadiologyFilter] = useState<RadiologyFilter>(DEFAULT_RADIOLOGY_FILTER);
+  const [dicomWindowLevel, setDicomWindowLevel] = useState<DicomWindowLevel | null>(null);
+  const [dicomPrivacyMask, setDicomPrivacyMask] = useState(true);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
   const [favoritesOnlyNav, setFavoritesOnlyNav] = useState(false);
   const [whiteboard, setWhiteboard] = useState<WhiteboardState>({ active: false, theme: 'dark', showGrid: true });
@@ -566,6 +578,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onBeforeUnload = () => {
       sharedThumbnailService.clear();
+      for (const s of sessionsRef.current) {
+        if (s.doc.sourceFormat === 'dicom') {
+          dicomRuntimeStore.releaseDocument(s.doc.id);
+        }
+      }
       void releaseAllPdfBundles({ force: true });
     };
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -687,6 +704,10 @@ export const App: React.FC = () => {
   displayPrefsRef.current = displayPrefs;
   const radiologyFilterRef = useRef(radiologyFilter);
   radiologyFilterRef.current = radiologyFilter;
+  const dicomWindowLevelRef = useRef(dicomWindowLevel);
+  dicomWindowLevelRef.current = dicomWindowLevel;
+  const dicomPrivacyMaskRef = useRef(dicomPrivacyMask);
+  dicomPrivacyMaskRef.current = dicomPrivacyMask;
   const mediaStatesRef = useRef(mediaStates);
   mediaStatesRef.current = mediaStates;
   const annotationsVisibleRef = useRef(annotationsVisible);
@@ -723,6 +744,8 @@ export const App: React.FC = () => {
         normalizedViewport: norm,
         compareNormalizedViewport: cmpNorm,
         radiologyFilter: radiologyFilterRef.current,
+        dicomWindowLevel: dicomWindowLevelRef.current,
+        dicomPrivacyMask: dicomPrivacyMaskRef.current,
         mediaStates: mediaStatesRef.current,
         audienceViewport: { zoom: vp.zoom, panX: vp.panX, panY: vp.panY },
       },
@@ -994,6 +1017,8 @@ export const App: React.FC = () => {
           32
         ),
         radiologyFilter,
+        dicomWindowLevel,
+        dicomPrivacyMask,
         mediaStates,
       },
     };
@@ -1004,6 +1029,12 @@ export const App: React.FC = () => {
         lightweightAudienceDoc.sourceFormat === 'pdf'
           ? getPdfBase64(lightweightAudienceDoc.id) ?? null
           : null;
+      if (lightweightAudienceDoc.sourceFormat === 'dicom') {
+        const dicomBuffers = dicomRuntimeStore.exportDocumentRawBuffers(lightweightAudienceDoc.id);
+        if (dicomBuffers) {
+          payload.dicomSliceBuffers = dicomBuffers;
+        }
+      }
       lastSentDocRef.current = lightweightAudienceDoc;
     }
     if (justConnected || annChanged) {
@@ -1035,7 +1066,33 @@ export const App: React.FC = () => {
     compareViewport,
     annotationSettings.mmPerPt,
     annotationLayers,
+    dicomWindowLevel,
+    dicomPrivacyMask,
     mediaStates,
+  ]);
+
+  useEffect(() => {
+    const firstSlice = activeDoc.slides[0];
+    if (activeDoc.sourceFormat === 'dicom' && firstSlice?.dicomMeta) {
+      const entry = dicomRuntimeStore.getSlice(activeDoc.id, firstSlice.dicomMeta.sliceKey);
+      setDicomWindowLevel(computeAutoWindowLevel(entry?.pixels, firstSlice.dicomMeta));
+    } else {
+      setDicomWindowLevel(null);
+    }
+  }, [activeDoc.id, activeDoc.sourceFormat, activeDoc.slides]);
+
+  useEffect(() => {
+    const sp = getEffectivePixelSpacing(activeSlide.dicomMeta);
+    if (activeDoc.sourceFormat === 'dicom' && sp && activeSlide.dicomMeta) {
+      const nextMmPerPt = (sp[1] * activeSlide.dicomMeta.columns) / Math.max(1, activeDoc.slideWidth);
+      setAnnotationSettings((prev) => (prev.mmPerPt === nextMmPerPt ? prev : { ...prev, mmPerPt: nextMmPerPt }));
+    }
+  }, [
+    activeDoc.id,
+    activeDoc.sourceFormat,
+    activeDoc.slideWidth,
+    activeSlide.id,
+    activeSlide.dicomMeta,
   ]);
 
   const updateActiveSession = useCallback(
@@ -1107,6 +1164,68 @@ export const App: React.FC = () => {
     const res = await window.slideflow.openPresentationDialog();
     if (res) await openFileResult(res);
   }, [openFileResult]);
+
+  const handleOpenDicomFolder = useCallback(async () => {
+    if (!window.slideflow?.openDicomFolderDialog) return;
+    try {
+      const folder = await window.slideflow.openDicomFolderDialog();
+      if (!folder) return;
+      const decodedFiles = folder.files.map((f) => ({
+        fileName: f.fileName,
+        bytes: base64ToUint8Array(f.base64),
+      }));
+      const parsed = loadDicomFilesIntoDocument(decodedFiles, { title: folder.folderName });
+      setSessions((prev) => [
+        ...prev,
+        {
+          doc: parsed,
+          history: new HistoryManager(),
+          activeSlideIndex: 0,
+          selectedSlideIds: parsed.slides[0] ? [parsed.slides[0].id] : [],
+          selectedElementIds: [],
+        },
+      ]);
+      setActiveDocId(parsed.id);
+      syncSessionSwitch(parsed, 0);
+      setViewport((vp) => {
+        const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
+        liveViewportLatestRef.current = next;
+        return next;
+      });
+      const truncNotice = folder.truncated ? ' (series capped cleanly at safety limit)' : '';
+      const rejectNotice = folder.rejectedCount > 0 ? ` · ${folder.rejectedCount} unsafe symlink(s) skipped` : '';
+      showToast(`Loaded DICOM ${parsed.slides.length} slice(s)${truncNotice}${rejectNotice}`);
+    } catch (err) {
+      showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [showToast, syncSessionSwitch]);
+
+  const handleExportAnonymizedDicom = useCallback(async () => {
+    if (!window.slideflow || activeDoc.sourceFormat !== 'dicom' || !activeSlide.dicomMeta) {
+      return;
+    }
+    const raw = dicomRuntimeStore.getRawFileBytes(activeDoc.id, activeSlide.dicomMeta.fileName);
+    if (!raw) {
+      showToast('Original DICOM bytes unavailable for header scrubbing.');
+      return;
+    }
+    const { bytes, scrubbedTags, burnedInWarning } = scrubDicomMetadataBytes(raw);
+    const baseName = activeSlide.dicomMeta.fileName.split('/').pop() || 'slice.dcm';
+    const outName = baseName.toLowerCase().endsWith('.dcm') ? `anon_${baseName}` : `anon_${baseName}.dcm`;
+    const saved = await window.slideflow.saveFileDialog({
+      defaultPath: outName,
+      base64: uint8ArrayToBase64(bytes),
+      filters: [{ name: 'DICOM Medical Image', extensions: ['dcm'] }],
+    });
+    if (saved) {
+      showToast(
+        burnedInWarning
+          ? `Exported ${saved.fileName} (${scrubbedTags.length} PHI tags scrubbed). Warning: US/SC/Burned-in images may still have text inside pixels!`
+          : `Exported anonymized DICOM "${saved.fileName}" (${scrubbedTags.length} header PHI tag(s) scrubbed).`,
+        burnedInWarning ? 7500 : 4500
+      );
+    }
+  }, [activeDoc.id, activeDoc.sourceFormat, activeSlide.dicomMeta, showToast]);
 
   const handleSaveAs = useCallback(async () => {
     try {
@@ -1549,6 +1668,10 @@ export const App: React.FC = () => {
           ...prev,
           [ev.command.elementId]: applyMediaCommand(prev[ev.command.elementId], ev.command, 'board'),
         }));
+      } else if (ev.type === 'dicom-window-level') {
+        setDicomWindowLevel(ev.windowLevel);
+      } else if (ev.type === 'dicom-privacy') {
+        setDicomPrivacyMask(ev.maskPatientOverlay);
       }
     });
     return () => {
@@ -3327,6 +3450,9 @@ export const App: React.FC = () => {
           if (closingSession?.doc.sourceFormat === 'pdf') {
             void releasePdfBundle(id);
           }
+          if (closingSession?.doc.sourceFormat === 'dicom') {
+            dicomRuntimeStore.releaseDocument(id);
+          }
           if (closingSession?.doc.fileToken) {
             void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
           }
@@ -3343,6 +3469,7 @@ export const App: React.FC = () => {
         }}
         onNewDeck={handleNewBlankDoc}
         onOpenFile={() => void handleOpenFileDialog()}
+        onOpenDicomFolder={() => void handleOpenDicomFolder()}
         onOpenRecent={async (recentId) => {
           if (!window.slideflow) return;
           try {
@@ -3659,6 +3786,11 @@ export const App: React.FC = () => {
             }}
             radiologyFilter={radiologyFilter}
             onRadiologyFilterChange={setRadiologyFilter}
+            dicomWindowLevel={dicomWindowLevel}
+            onDicomWindowLevelChange={setDicomWindowLevel}
+            dicomPrivacyMask={dicomPrivacyMask}
+            onToggleDicomPrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+            onExportAnonymizedDicom={() => void handleExportAnonymizedDicom()}
             toolbarVisible={toolbarVisible}
             onToggleToolbarVisible={() => setToolbarVisible((v) => !v)}
             mirrorMode={displayPrefs.mirrorMode}
@@ -3783,6 +3915,11 @@ export const App: React.FC = () => {
           onGestureAction={handleGestureAction}
           radiologyFilter={radiologyFilter}
           onRadiologyFilterChange={setRadiologyFilter}
+          dicomWindowLevel={dicomWindowLevel}
+          onDicomWindowLevelChange={setDicomWindowLevel}
+          dicomPrivacyMask={dicomPrivacyMask}
+          onToggleDicomPrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+          onExportAnonymizedDicom={() => void handleExportAnonymizedDicom()}
           whiteboard={whiteboard}
           onToggleWhiteboard={toggleWhiteboard}
           onChangeWhiteboardTheme={(theme) => setWhiteboard((w) => ({ ...w, theme }))}
@@ -4131,6 +4268,18 @@ export const App: React.FC = () => {
                 )}
               </div>
             )}
+            {activeDoc.sourceFormat === 'dicom' && !whiteboard.active && (
+              <DicomToolbarStrip
+                doc={activeDoc}
+                slideIndex={activeSession.activeSlideIndex}
+                windowLevel={dicomWindowLevel}
+                onChangeWindowLevel={setDicomWindowLevel}
+                privacyMask={dicomPrivacyMask}
+                onTogglePrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+                onJumpToSlide={(idx) => handleSelectSlide(idx, 'single')}
+                onExportAnonymized={() => void handleExportAnonymizedDicom()}
+              />
+            )}
             <div
               ref={splitContainerRef}
               style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}
@@ -4162,6 +4311,9 @@ export const App: React.FC = () => {
                   onBlockedLockedLayer={handleBlockedLockedLayer}
                   radiologyFilter={radiologyFilter}
                   onRadiologyFilterChange={setRadiologyFilter}
+                  dicomWindowLevel={dicomWindowLevel}
+                  onDicomWindowLevelChange={setDicomWindowLevel}
+                  dicomPrivacyMask={dicomPrivacyMask}
                   laserPoint={presenterState.laserPoint}
                   spotlightPoint={presenterState.spotlightPoint}
                   magnifierPoint={presenterState.magnifierPoint}
@@ -4295,6 +4447,9 @@ export const App: React.FC = () => {
                         onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
                         onBlockedLockedLayer={handleBlockedLockedLayer}
                         radiologyFilter={radiologyFilter}
+                        dicomWindowLevel={dicomWindowLevel}
+                        onDicomWindowLevelChange={setDicomWindowLevel}
+                        dicomPrivacyMask={dicomPrivacyMask}
                         hideAnnotations={!annotationsVisible}
                         cineScrollMode={cineScrollMode}
                         onAnnotationAdded={(item) => {

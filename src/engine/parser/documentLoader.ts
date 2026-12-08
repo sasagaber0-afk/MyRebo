@@ -1,6 +1,8 @@
 import type { MediaElement, SlideFlowDocument } from '@shared/documentModel';
 import { inferMediaMimeType } from '@shared/mediaPlayback';
 import { createBlankDocument, makeId } from '@engine/document/documentFactory';
+import { isDicomMagic } from '@engine/dicom/dicomParser';
+import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
 import { parseLegacyPptBuffer } from './legacyPptParser';
 import { parsePdfBuffer } from './pdfParser';
 import { parsePptxBuffer } from './pptxParser';
@@ -42,6 +44,11 @@ export async function loadDocumentFromBytes(
   }
   if (ext === 'pptx' || ext === 'pptm' || ext === 'ppsx') {
     return parsePptxBuffer(bytes, { ...options, extension: ext });
+  }
+  if (ext === 'dcm' || ext === 'dicom' || ext === 'ima' || isDicomMagic(bytes)) {
+    return loadDicomFilesIntoDocument([{ fileName: options.fileName, bytes }], {
+      filePath: options.filePath,
+    });
   }
   const mediaInfo = inferMediaMimeType(ext);
   if (mediaInfo) {
