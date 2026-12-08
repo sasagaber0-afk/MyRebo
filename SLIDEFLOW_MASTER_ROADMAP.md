@@ -1,0 +1,118 @@
+# SlideFlow Studio — Master Product & Engineering Roadmap
+
+- **Product:** SlideFlow Studio (`v2.1.0`)
+- **Branch:** `feat/windows-migration` (Baseline commit: `1db4662`)
+- **Stack:** Electron `35.7.5`, React `19.0.0`, TypeScript `5.7.3`, Vite `6.1.0` (`vite v6.4.6`), Vitest `3.0.5`, `pdfjs-dist 4.10.38`, `pdf-lib 1.17.1`, `jszip 3.10.1`, `@xmldom/xmldom 0.8.10`, `lucide-react 0.475.0`, `electron-updater 6.8.11`
+- **Governed By:** [.agents/skills/slideflow-autonomous-engineering/SKILL.md](.agents/skills/slideflow-autonomous-engineering/SKILL.md) · **Tracked In:** [EXECUTION_LOG.md](EXECUTION_LOG.md)
+
+---
+
+## 1. Status Classification Key
+
+- **Existing & Working** — Verified in source code and covered by automated tests / smoke checks.
+- **Existing but Incomplete** — Implemented partially or works for baseline paths while lacking fidelity, parity, or edge-case hardening.
+- **UI-only / Disconnected** — Controls or placeholders exist in the UI/model without full end-to-end backend or cross-system wiring.
+- **Missing** — Not present in the current codebase.
+- **Not Yet Verified on Hardware** — Logic/CI exists, but requires physical Windows Smart Board / multi-monitor hardware testing.
+
+---
+
+## 2. Audited Current Product State (Verified Against Source)
+
+### 2.1 Existing & Working
+- **Application Modes & Workspace Layout:** Reading, Presenter (`PresenterDashboard.tsx`), Smart Board (`SmartBoardWorkspace.tsx`), and Edit (`App.tsx`, `TopBar.tsx`, `RightInspector.tsx`, `LeftSidebar.tsx`) modes.
+- **Focal-Point Zoom & Pan (`src/engine/zoom/zoomEngine.ts`, `imagePyramid.ts`):** `10%–3600%` continuous focal zoom, mipmap downsampling (`[256, 512, 1024, 2048]`), viewport culling, HiDPI Canvas2D backing store (`SlideRenderer`).
+- **PDF Vector Parsing & Resource Lifecycle (`src/engine/parser/pdfParser.ts`, `audiencePdfController.ts`, `thumbnailCache.ts`):** Worker-backed `pdfjs-dist` rendering with offline `standard_fonts`, explicit ref-counted `PdfLease` ownership (`owner:default`, `live-audience-doc`, `audience-live`, `audience-frozen`, `export`, `export-batch`, `thumbnail`), React StrictMode lease isolation, pending live vs. frozen load promotion, and full shutdown teardown (finished in Prompt 01 / 01R / 02 Part A).
+- **Electron IPC Security Boundary (`src/main/security/fileCapabilities.ts`, `ipcAuthorization.ts`, `preload.ts`, `index.ts`):** Capability-token file authorization (`sfcap_*`), window/main-frame/origin/role sender enforcement (`studio` vs `audience`), sample/recent confinement, symlink escape checks, `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `will-navigate` + `will-attach-webview` blocking, Content-Security-Policy (implemented in Prompt 02 Part B; final async-read polish & local commit pending in Phase 1 closeout).
+- **Safe File Persistence (`src/main/platform/safeFileWrite.ts`, `recoveryManager.ts`):** Atomic temp-write + `fsync` + rename with Windows lock retry (`EBUSY`/`EPERM`/`EACCES`), per-path queueing, abandoned temp sweeper, and traversal-safe recovery directory.
+- **Controls & Modes, Gestures & Shortcuts (`src/shared/controlsModes.ts`, `shortcuts.ts`, `gestureEngine.ts`):** Laptop / Pro Mouse (thumb wheel & side buttons) / Smart Board presets, custom shortcut remapping, search (`searchEngine.ts` with Arabic normalization), Slide Browser (`SlideBrowser.tsx`, `FullScreenSlideBrowser.tsx`), Auto-Updater (`UpdateManager` + GitHub releases validation).
+
+### 2.2 Existing but Incomplete
+- **PPTX Round-Trip Fidelity (`src/engine/parser/pptxParser.ts`, `src/engine/serializer/pptxWriter.ts`):** Hyperlinks parse on text runs (`hlinkClick`) but `pptxWriter.ts` does not serialize `<a:hlinkClick>` or internal slide jumps; table `gridSpan`/`rowSpan` parse incompletely (missing `hMerge`/`vMerge` & table cell span serialization); chart/SmartArt rel serialization drops non-data diagram rels (`layout`, `quickStyle`, `colors`) and risks `rId` collisions with `slideLayout`; unparseable charts are skipped rather than preserved; embedded video/audio `<p:pic><p:nvPicPr><p:nvPr><a:videoFile|audioFile>` lack raw XML preservation fallback.
+- **Export Fidelity (`src/engine/export/exportEngine.ts`):** Exports slides/PDF/handouts/annotations, but ignores active `radiologyFilter` (brightness/contrast/invert/grayscale) and only preloads top-level images (missing grouped images).
+- **Teaching Session Persistence (`src/renderer/App.tsx`, `recoveryManager.ts`):** Autosave writes raw `SlideFlowDocument` JSON only; persistent `AnnotationStore` layers, camera bookmarks, Split Compare state, calibration (`mmPerPt`), and teaching case notes are lost across reopen/recovery.
+- **Multi-Display Coordination (`src/main/index.ts`, `AudienceView.tsx`, `App.tsx`):** `audience:sync` replaces entire slide annotation arrays and often pushes full document payloads; Studio and interactive `AudienceView` can fight over viewport/slide navigation without authority modes or per-owner undo scoping.
+- **Interactive Smart Board Audience Parity (`AudienceView.tsx`, `QuickSmartBoardDock.tsx`):** Audience interactive dock provides basic ink/eraser/nav/browser, lacking Reach Mode ergonomics, touch W/L & cine scrubbing, camera bookmarks, Split Compare controls, clinical measurements, and quiz/reveal parity.
+
+### 2.3 UI-only / Disconnected
+- **Unified Annotations:** `AnnotationStore` (`src/engine/annotations/annotationEngine.ts`) and fast `quickInkBySlide` (`SlideCanvas.tsx`) operate as two separate pipelines with no named teaching layers or unified export/persistence.
+- **Embedded Media (`MediaElement`):** PPTX/standalone video/audio cards render static placeholders instead of playing decoded media synchronized across displays.
+- **Cineloop (`cinePlaying` / `cineFps`):** Advances PowerPoint/PDF slide indices rather than playing multi-frame DICOM or video cine loops.
+- **CT/MRI Window/Level (`radiologyFilter`):** Implemented as CSS brightness/contrast/invert/grayscale filters over 8-bit rendered frames rather than 16-bit pixel/HU transforms.
+
+### 2.4 Missing
+- Native `.dcm` / `DICOMDIR` / Series parser, patient-space sorting, 16-bit Modality/VOI LUT Window/Level, GPU/Worker pixel pipeline, and multi-frame cine playback.
+- True 4-point Cobb angle, Ellipse/Polygon ROI area & HU pixel statistics, per-image calibration storage, and cross-document / patient-space image comparison.
+- Teaching Case organizer (context, findings, differential diagnosis, quiz/reveal stages, snapshots).
+- Volumetric Axial / Coronal / Sagittal Multi-Planar Reconstruction (MPR) with 3D crosshairs, spatial reference lines, and MIP/MinIP slabs.
+- Windows x64 signed installer & automated Windows Smart Board CI/hardware verification.
+
+### 2.5 Not Yet Verified on Hardware
+- Physical Windows 10/11 laptop + 65–86" Samsung/IR Smart Board touch/palm/stylus behavior, mixed-DPI multi-monitor placement, SMB UNC network shares under Windows Defender/OneDrive locks, NSIS install/uninstall + `.pptx`/`.pdf`/`.dcm` file associations, and GPU WebGL performance under clinical multi-series loads.
+
+---
+
+## 3. Target Product Architecture & Feature Dependency Graph
+
+```text
+Phase 0 (PDF Lifecycle) ──► Phase 1 (Electron IPC Security & Async I/O)
+                                    │
+                                    ▼
+                        Phase 2 (PPTX Round-Trip & Export Fidelity)
+                                    │
+                                    ▼
+                 Phase 3 (Unified Annotations, Layers & Teaching Sessions)
+                                    │
+                                    ▼
+              Phase 4 (Shared Control Authority & Delta Multi-Display Sync)
+                     │                                 │
+                     ▼                                 ▼
+     Phase 5 (Smart Board Reach & Touch UX)   Phase 6 (Embedded Media & Video Sync)
+                     │                                 │
+                     └───────────────┬─────────────────┘
+                                     ▼
+                  Phase 7 (Native 2D DICOM Imaging & True Window/Level)
+                                     │
+                                     ▼
+               Phase 8 (Clinical Measurements, Multi-Doc Compare & Cases)
+                                     │
+                                     ▼
+                    Phase 9 (Volumetric Imaging & Spatial MPR)
+                                     │
+                                     ▼
+               Phase 10 (Profiling, Memory & Architecture Optimization)
+                                     │
+                                     ▼
+                  Phase 11 (Windows & macOS Platform Readiness)
+                                     │
+                                     ▼
+               Phase 12 (Final E2E QA, Checklists & Release Artifacts)
+```
+
+---
+
+## 4. Implementation Phases & Acceptance Gates
+
+| Phase | Scope | Key Deliverables & Acceptance Criteria | Status |
+| --- | --- | --- | --- |
+| **Phase 0** | PDF Lifecycle Finalization | Fix A/B/C in `audiencePdfController.ts`, `AudienceView.tsx`, `pdfParser.ts`; 4 new regression tests (`116/116`); smoke clean. | Ready for Closeout Commit |
+| **Phase 1** | Electron IPC Security & Hardening | `FileCapabilityManager`, `IpcAuthorizationGuard`, `sandbox: true`, CSP, removal of arbitrary path IPCs, `25` security tests (`141/141`), async `fs.promises.readFile` in Main handlers. | Async-Read Polish + Commit Next |
+| **Phase 2** | PDF, PPTX, Import/Export & Reliability | Preserve hyperlinks (`url`/`slide`), table `colSpan`/`rowSpan`/`hMerge`/`vMerge`, exact Chart + multi-part SmartArt `rId`s, protected fallback XML, `[Content_Types].xml` diagram overrides, and `radiologyFilter` + grouped image preloading in exports. **Gate:** Complex round-trip & filtered export tests pass. | Planned Next |
+| **Phase 3** | Unified Annotations & Teaching Sessions | Separate persistent layer-backed annotations (`Anatomy`, `Pathology`, `Teaching Notes`, `Quiz Answers`, `Live Ink`) from transient overlays (`laser`/temp spotlight); versioned `.sfsession`/recovery format with migration, bookmarks, calibration, W/L, split state, and matching export. | Pending |
+| **Phase 4** | Shared Control & Multi-Display Sync | Deterministic Main-process coordinator supporting `Shared Control`, `Operator Priority`, `Board Priority`; source-tagged delta ops; per-owner Undo; zero viewport tug-of-war; hot-plug recovery. | Pending |
+| **Phase 5** | Smart Board Teaching Experience | Reach Mode (bottom/side/floating docks), Medical Touch modes (single-finger ink, multi-touch pan/pinch, slice/cine scrub, W/L drag, Touch Lock), configurable palm/stylus handling, full interactive clinical parity in `AudienceView` (passive projector unchanged). | Pending |
+| **Phase 6** | Embedded Media & Medical Video | Real HTML5/Electron video/audio decoder for PPTX embedded media, standalone videos & ultrasound cine clips; scrub/loop/speed/frame-step/freeze; Main-coordinated timestamp sync without IPC byte floods. | Pending |
+| **Phase 7** | Native 2D DICOM Foundation | Library ADR (evaluate `dcmjs` / `@cornerstonejs/core` / codecs), `.dcm`/DICOMDIR/folder Series import, patient-space slice sorting, 16-bit/HU CPU-or-GPU LUT Window/Level presets, bounded memory cache, privacy controls (UI mask vs metadata scrub vs pixel burn-in disclosure). | Pending |
+| **Phase 8** | Clinical Measurements, Compare & Cases | Per-image calibration + `PixelSpacing`, Distance/Angle/4-pt Cobb/Ellipse & Polygon ROI + area/pixel stats, cross-doc & 2x2 Compare with patient-space lock, structured Teaching Case workflow. | Pending |
+| **Phase 9** | Volumetric Imaging & MPR | Compatible series volume builder, Axial/Coronal/Sagittal orthogonal slicing with synchronized crosshairs & reference lines, MIP/MinIP slab thickness, spatial geometry verification tests & WebGL fallback. | Pending |
+| **Phase 10** | Performance & Refactoring | Baseline profiling benchmarks, extracting domain hooks/stores out of `App.tsx`, large PDF/PPTX/DICOM series stress & leak regression tests. | Pending |
+| **Phase 11** | Windows & macOS Readiness | Win10/11 x64 NSIS packaging/associations/Unicode/mixed-DPI/touch/updater verification, CI workflow hardening, macOS regression preservation & SmartScreen/signing status clarity. | Pending |
+| **Phase 12** | Final Product Validation & Release | Full functional/security/perf/platform test matrix, build artifacts where permitted, final feature inventory, known limitations, hardware verification checklist, build instructions. | Pending |
+
+---
+
+## 5. Testing, Windows/macOS & Release Standards
+
+- **Mandatory Local Checks Per Phase:** `npm run typecheck`, `npm test`, `npm run build`, and `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (whenever renderer/Electron/preload/parser pipelines change).
+- **Platform Targets:** Windows 10/11 x64 (`nsis`, UNC/drive/Arabic/mixed-DPI/Touch/Windows Ink + fallback), macOS x64/supported targets (Retina, trackpad, Cmd shortcuts, `.dmg`/`.zip`).
+- **Release Gate:** Zero critical security defects, zero failing tests, clean separation of automated/simulated vs. physical hardware verification, and local commits per phase without unauthorized remote publishing.
