@@ -1,11 +1,11 @@
 # SlideFlow Studio — Engineering Execution Log
 
-- **Current Branch:** `fix/clinical-dicom-reliability` (branched from `feat/windows-migration` @ `fb03dac`)
+- **Current Branch:** `qa/full-product-dicom-performance-qualification` (branched from `fix/clinical-dicom-reliability` @ `4b5d1bc`; `feat/windows-migration` preserved at `fb03dac`)
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **DICOM Hardening Baseline Commit:** `fb03dac` (preserved untouched on `feat/windows-migration`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** **Clinical DICOM & MPR Reliability Hardening Complete** (`f65450b`, `81fe6ad`, `6e21859`, `62c302d` + Phase 7 Reports)
-- **Active Blockers:** None for development; physical Windows Smart Board hardware, Wine/Windows runner (`package:win:dir` is `NOT RUN` on this macOS host), and code-signing credentials are unavailable on this macOS host.
+- **Current Phase:** **Full Product QA, DICOM Differential Validation & Performance Qualification Complete** (`0067c59` + `qa-reports/` Deliverables)
+- **Active Blockers:** Physical Windows Smart Board hardware, Wine/Windows runner (`package:win:dir` is `NOT RUN` on this macOS host), live signed GitHub Releases OTA testing (`BLOCKED` locally), and code-signing credentials are unavailable on this macOS host.
 
 ---
 
@@ -19,6 +19,13 @@
 ---
 
 ## Milestone History
+
+### [2026-12-08] Full Product QA, Differential DICOM Validation & Performance Qualification (`qa/full-product-dicom-performance-qualification`) — Completed
+- **Completed Work:**
+  - Established external controlled DICOM corpus (`544` files across `16` groups, `40` series, `594` frames, `254.18 MB` total) from TCIA CC-BY 3.0 (`LIDC-IDRI` 65 CT, `Soft-tissue-Sarcoma` 267 CT + 48 Axial MR, `PROSTATE-DIAGNOSIS` 24 Coronal MR, `RIDER Phantom MRI` 70 MR), `uavila/dicom-test-files`, `pydicom/pydicom-data`, `malaterre/gdcmData`, and `synthetic_adversarial`, verified independently with `pydicom 3.0.2` + `numpy 2.5.5` + `python-gdcm 3.2.6`.
+  - Audited `32` application features (`26` Fully Implemented, `6` Partially Implemented / hardware-gated, `0` Placeholder), executed `14` Electron CDP UI workflows (`14/14` PASS, `16` screenshots), and benchmarked startup/DICOM/MPR/15-cycle churn on Apple M1 (`8 GB` RAM).
+  - **Phase 8 Fixes (`0067c59`):** Raised `MAX_MPR_VOLUME_BYTES` to `512 MiB` (enabling `267`-slice `512×512` TCIA CT MPR in `145.17 ms`), handled `RescaleType = "US"` as Unspecified per PS3.3 C.11.1.1.2, fixed blank DICOM sidebar thumbnails in `SlideThumbnail.tsx`, added DICOM/media drop batching & cross-doc `QuickSmartBoardDock` clamping in `App.tsx`, preserved fractional W/L drag (`SlideCanvas.tsx`, `MprViewer.tsx`), and capped JPEG `ImageBitmap` cache at `32` entries.
+  - Authored complete qualification package under [qa-reports/](qa-reports/) (`FULL_PRODUCT_QA_REPORT.md`, `DICOM_DATASET_MANIFEST.md`, `DICOM_FEATURE_TEST_MATRIX.md`, `PERFORMANCE_BENCHMARK_REPORT.md`, `STABILITY_AND_MEMORY_REPORT.md`, `KNOWN_ISSUES_AND_LIMITATIONS.md`, `REPRODUCIBILITY_GUIDE.md`, `EXECUTION_LOG.md`, `test-results.json`, `performance-results.json`, `dataset-manifest.json`, screenshots & logs). **Engineering QA only; does not establish clinical/diagnostic readiness.**
 
 ### [2026-12-08] Clinical DICOM & MPR Reliability Hardening (`fix/clinical-dicom-reliability`) — Completed & Verified
 - **Completed Work:**

@@ -1,0 +1,714 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-08T18:46:46.460Z",
+  "commit": "0067c59",
+  "branch": "qa/full-product-dicom-performance-qualification",
+  "hardwareProfile": {
+    "model": "MacBook Air (MacBookAir10,1)",
+    "cpu": "Apple M1 (8 cores: 4 Performance, 4 Efficiency)",
+    "ramGb": 8,
+    "gpu": "Apple M1 Integrated (7 GPU cores, Metal 4)",
+    "displayResolution": "2560 x 1600 Retina",
+    "os": "macOS 27.2.1 (Build 26B131, Darwin 27.2.0 arm64)",
+    "nodeVersion": "v22.23.4",
+    "gcExposed": true
+  },
+  "electronStartupMs": {
+    "coldMs": {
+      "samples": [
+        1743,
+        722,
+        583
+      ],
+      "minMs": 583,
+      "p50Ms": 722,
+      "p95Ms": 722,
+      "maxMs": 1743
+    },
+    "warmMs": {
+      "samples": [
+        589,
+        649,
+        613
+      ],
+      "minMs": 589,
+      "p50Ms": 613,
+      "p95Ms": 613,
+      "maxMs": 649
+    }
+  },
+  "large120PptxElectronLoadMs": 830,
+  "idleMemoryMb": {
+    "rssMb": 92.47,
+    "heapUsedMb": 10.25,
+    "externalMb": 4.21,
+    "arrayBuffersMb": 2.07
+  },
+  "peakRssMb": 753.98,
+  "studyBenchmarks": [
+    {
+      "id": "small_ct_65",
+      "label": "Small CT (LIDC-IDRI 65 slices, 512x512)",
+      "fileCount": 65,
+      "slideCount": 65,
+      "dirScanMs": {
+        "count": 5,
+        "minMs": 2.772,
+        "p50Ms": 3.599,
+        "p95Ms": 3.79,
+        "maxMs": 11.674,
+        "meanMs": 5.027
+      },
+      "parseAndSortMs": 44.246,
+      "parseCpuUserMs": 57.62,
+      "firstRenderMs": 5.546,
+      "scrub200Ms": {
+        "count": 200,
+        "minMs": 2.134,
+        "p50Ms": 3.071,
+        "p95Ms": 4.057,
+        "maxMs": 6.232,
+        "meanMs": 3.133
+      },
+      "wl100Ms": {
+        "count": 100,
+        "minMs": 1.842,
+        "p50Ms": 2.269,
+        "p95Ms": 2.979,
+        "maxMs": 4.542,
+        "meanMs": 2.369
+      },
+      "mpr": {
+        "compatible": true,
+        "dims": [
+          512,
+          512,
+          65
+        ],
+        "voxelBytesMb": 65,
+        "buildMs": 43.077,
+        "buildCpuUserMs": 43.5,
+        "slicePlaneMs": {
+          "count": 60,
+          "minMs": 0.374,
+          "p50Ms": 0.536,
+          "p95Ms": 2.929,
+          "maxMs": 10.601,
+          "meanMs": 1.328
+        },
+        "slab6mmMs": {
+          "count": 60,
+          "minMs": 0.744,
+          "p50Ms": 1.354,
+          "p95Ms": 3.651,
+          "maxMs": 7.468,
+          "meanMs": 1.803
+        },
+        "crosshairSampleMs": {
+          "count": 60,
+          "minMs": 0.003,
+          "p50Ms": 0.01,
+          "p95Ms": 0.054,
+          "maxMs": 0.147,
+          "meanMs": 0.018
+        }
+      },
+      "memoryAfterLoad": {
+        "rssMb": 284.22,
+        "heapUsedMb": 9.92,
+        "externalMb": 150.92,
+        "arrayBuffersMb": 147.74
+      },
+      "storeStatsAfterLoad": {
+        "sliceCount": 65,
+        "rawFileCount": 65,
+        "totalBytes": 34078720,
+        "maxBytes": 268435456
+      }
+    },
+    {
+      "id": "medium_mr_48",
+      "label": "Medium Axial MR (STS 48 slices, 512x512)",
+      "fileCount": 48,
+      "slideCount": 48,
+      "dirScanMs": {
+        "count": 5,
+        "minMs": 1.975,
+        "p50Ms": 2.23,
+        "p95Ms": 2.296,
+        "maxMs": 2.522,
+        "meanMs": 2.214
+      },
+      "parseAndSortMs": 44.71,
+      "parseCpuUserMs": 61.88,
+      "firstRenderMs": 5.649,
+      "scrub200Ms": {
+        "count": 200,
+        "minMs": 1.804,
+        "p50Ms": 2.173,
+        "p95Ms": 2.636,
+        "maxMs": 3.351,
+        "meanMs": 2.214
+      },
+      "wl100Ms": {
+        "count": 100,
+        "minMs": 1.204,
+        "p50Ms": 2.303,
+        "p95Ms": 2.556,
+        "maxMs": 2.716,
+        "meanMs": 2.283
+      },
+      "mpr": {
+        "compatible": true,
+        "dims": [
+          512,
+          512,
+          48
+        ],
+        "voxelBytesMb": 48,
+        "buildMs": 31.822,
+        "buildCpuUserMs": 36.96,
+        "slicePlaneMs": {
+          "count": 60,
+          "minMs": 0.3,
+          "p50Ms": 0.345,
+          "p95Ms": 2.337,
+          "maxMs": 7.694,
+          "meanMs": 1.108
+        },
+        "slab6mmMs": {
+          "count": 60,
+          "minMs": 0.733,
+          "p50Ms": 1.854,
+          "p95Ms": 2.332,
+          "maxMs": 3.467,
+          "meanMs": 1.7
+        },
+        "crosshairSampleMs": {
+          "count": 60,
+          "minMs": 0.002,
+          "p50Ms": 0.004,
+          "p95Ms": 0.024,
+          "maxMs": 0.031,
+          "meanMs": 0.007
+        }
+      },
+      "memoryAfterLoad": {
+        "rssMb": 339.47,
+        "heapUsedMb": 9.76,
+        "externalMb": 115.78,
+        "arrayBuffersMb": 112.61
+      },
+      "storeStatsAfterLoad": {
+        "sliceCount": 48,
+        "rawFileCount": 48,
+        "totalBytes": 25165824,
+        "maxBytes": 268435456
+      }
+    },
+    {
+      "id": "coronal_mr_24",
+      "label": "Coronal MR (Prostate 24 slices, 256x256)",
+      "fileCount": 24,
+      "slideCount": 24,
+      "dirScanMs": {
+        "count": 5,
+        "minMs": 1.066,
+        "p50Ms": 1.137,
+        "p95Ms": 1.299,
+        "maxMs": 1.395,
+        "meanMs": 1.2
+      },
+      "parseAndSortMs": 5.34,
+      "parseCpuUserMs": 6.22,
+      "firstRenderMs": 3.218,
+      "scrub200Ms": {
+        "count": 200,
+        "minMs": 0.818,
+        "p50Ms": 0.898,
+        "p95Ms": 0.993,
+        "maxMs": 1.201,
+        "meanMs": 0.903
+      },
+      "wl100Ms": {
+        "count": 100,
+        "minMs": 0.264,
+        "p50Ms": 0.604,
+        "p95Ms": 0.791,
+        "maxMs": 1.817,
+        "meanMs": 0.602
+      },
+      "mpr": {
+        "compatible": true,
+        "dims": [
+          256,
+          256,
+          24
+        ],
+        "voxelBytesMb": 6,
+        "buildMs": 9.728,
+        "buildCpuUserMs": 14.85,
+        "slicePlaneMs": {
+          "count": 60,
+          "minMs": 0.078,
+          "p50Ms": 0.192,
+          "p95Ms": 0.907,
+          "maxMs": 1.034,
+          "meanMs": 0.387
+        },
+        "slab6mmMs": {
+          "count": 60,
+          "minMs": 0.166,
+          "p50Ms": 0.462,
+          "p95Ms": 1.422,
+          "maxMs": 1.661,
+          "meanMs": 0.686
+        },
+        "crosshairSampleMs": {
+          "count": 60,
+          "minMs": 0.002,
+          "p50Ms": 0.003,
+          "p95Ms": 0.017,
+          "maxMs": 0.025,
+          "meanMs": 0.005
+        }
+      },
+      "memoryAfterLoad": {
+        "rssMb": 344.84,
+        "heapUsedMb": 11.41,
+        "externalMb": 111.7,
+        "arrayBuffersMb": 109.52
+      },
+      "storeStatsAfterLoad": {
+        "sliceCount": 24,
+        "rawFileCount": 24,
+        "totalBytes": 3145728,
+        "maxBytes": 268435456
+      }
+    },
+    {
+      "id": "large_ct_267",
+      "label": "Large CT (STS 267 slices, 512x512)",
+      "fileCount": 267,
+      "slideCount": 267,
+      "dirScanMs": {
+        "count": 5,
+        "minMs": 10.1,
+        "p50Ms": 10.505,
+        "p95Ms": 11.018,
+        "maxMs": 11.191,
+        "meanMs": 10.606
+      },
+      "parseAndSortMs": 162.92,
+      "parseCpuUserMs": 199.69,
+      "firstRenderMs": 4.429,
+      "scrub200Ms": {
+        "count": 200,
+        "minMs": 1.052,
+        "p50Ms": 1.396,
+        "p95Ms": 1.794,
+        "maxMs": 2.951,
+        "meanMs": 1.408
+      },
+      "wl100Ms": {
+        "count": 100,
+        "minMs": 1.198,
+        "p50Ms": 1.386,
+        "p95Ms": 1.556,
+        "maxMs": 1.89,
+        "meanMs": 1.381
+      },
+      "mpr": {
+        "compatible": true,
+        "dims": [
+          512,
+          512,
+          267
+        ],
+        "voxelBytesMb": 267,
+        "buildMs": 145.169,
+        "buildCpuUserMs": 132.2,
+        "slicePlaneMs": {
+          "count": 60,
+          "minMs": 0.889,
+          "p50Ms": 1.47,
+          "p95Ms": 1.826,
+          "maxMs": 16.915,
+          "meanMs": 1.595
+        },
+        "slab6mmMs": {
+          "count": 60,
+          "minMs": 1.419,
+          "p50Ms": 2.574,
+          "p95Ms": 8.82,
+          "maxMs": 9.069,
+          "meanMs": 3.704
+        },
+        "crosshairSampleMs": {
+          "count": 60,
+          "minMs": 0.002,
+          "p50Ms": 0.007,
+          "p95Ms": 0.029,
+          "maxMs": 0.91,
+          "meanMs": 0.026
+        }
+      },
+      "memoryAfterLoad": {
+        "rssMb": 753.7,
+        "heapUsedMb": 10.65,
+        "externalMb": 588.4,
+        "arrayBuffersMb": 586.23
+      },
+      "storeStatsAfterLoad": {
+        "sliceCount": 267,
+        "rawFileCount": 267,
+        "totalBytes": 139984896,
+        "maxBytes": 268435456
+      }
+    },
+    {
+      "id": "phantom_dup_70",
+      "label": "MultiFlip Phantom MR (70 slices, duplicate IPP)",
+      "fileCount": 70,
+      "slideCount": 70,
+      "dirScanMs": {
+        "count": 5,
+        "minMs": 2.529,
+        "p50Ms": 2.654,
+        "p95Ms": 3.252,
+        "maxMs": 3.258,
+        "meanMs": 2.866
+      },
+      "parseAndSortMs": 65.837,
+      "parseCpuUserMs": 86.8,
+      "firstRenderMs": 5.091,
+      "scrub200Ms": {
+        "count": 200,
+        "minMs": 2.559,
+        "p50Ms": 2.703,
+        "p95Ms": 3.342,
+        "maxMs": 4.511,
+        "meanMs": 2.788
+      },
+      "wl100Ms": {
+        "count": 100,
+        "minMs": 1.079,
+        "p50Ms": 2.881,
+        "p95Ms": 3.132,
+        "maxMs": 3.219,
+        "meanMs": 2.799
+      },
+      "mpr": {
+        "compatible": false,
+        "reason": "Duplicate or coincident slice positions detected between slices 1 and 2."
+      },
+      "memoryAfterLoad": {
+        "rssMb": 689.77,
+        "heapUsedMb": 10.02,
+        "externalMb": 498.45,
+        "arrayBuffersMb": 361.78
+      },
+      "storeStatsAfterLoad": {
+        "sliceCount": 70,
+        "rawFileCount": 70,
+        "totalBytes": 36700160,
+        "maxBytes": 268435456
+      }
+    }
+  ],
+  "malformedFolder": {
+    "inputFiles": 3,
+    "resultingSlides": 1,
+    "warningsCount": 3,
+    "elapsedMs": 0.618
+  },
+  "stabilityChurn15Cycles": {
+    "totalElapsedMs": 3939.15,
+    "memBeforeChurn": {
+      "rssMb": 641.33,
+      "heapUsedMb": 9.89,
+      "externalMb": 532.79,
+      "arrayBuffersMb": 530.61
+    },
+    "memAfterChurn": {
+      "rssMb": 631.45,
+      "heapUsedMb": 10.02,
+      "externalMb": 532.79,
+      "arrayBuffersMb": 530.61
+    },
+    "heapGrowthMb": 0.13,
+    "rssGrowthMb": -9.88,
+    "finalStoreStats": {
+      "sliceCount": 0,
+      "rawFileCount": 0,
+      "totalBytes": 0,
+      "maxBytes": 268435456
+    },
+    "finalMprCacheCount": 0,
+    "cycles": [
+      {
+        "cycle": 1,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 153.43,
+        "rssMb": 724.75,
+        "heapUsedMb": 9.94,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 2,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 118.1,
+        "rssMb": 712.31,
+        "heapUsedMb": 9.94,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 3,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 132.64,
+        "rssMb": 675.53,
+        "heapUsedMb": 9.95,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 4,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 144.76,
+        "rssMb": 625.27,
+        "heapUsedMb": 9.95,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 5,
+        "kind": "large_ct_267",
+        "builtMpr": true,
+        "cycleMs": 459.79,
+        "rssMb": 572.83,
+        "heapUsedMb": 9.96,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 6,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 132.2,
+        "rssMb": 498.48,
+        "heapUsedMb": 9.96,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 7,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 137.02,
+        "rssMb": 552.14,
+        "heapUsedMb": 9.96,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 8,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 122.09,
+        "rssMb": 489.66,
+        "heapUsedMb": 9.96,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 9,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 212.8,
+        "rssMb": 383.53,
+        "heapUsedMb": 9.97,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 10,
+        "kind": "large_ct_267",
+        "builtMpr": true,
+        "cycleMs": 867.35,
+        "rssMb": 235.14,
+        "heapUsedMb": 9.96,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 11,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 221.09,
+        "rssMb": 247.45,
+        "heapUsedMb": 10.01,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 12,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 142.81,
+        "rssMb": 294.31,
+        "heapUsedMb": 10.01,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 13,
+        "kind": "small_ct_65",
+        "builtMpr": true,
+        "cycleMs": 128.22,
+        "rssMb": 324.73,
+        "heapUsedMb": 10.05,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 14,
+        "kind": "medium_mr_48",
+        "builtMpr": true,
+        "cycleMs": 127.71,
+        "rssMb": 322.84,
+        "heapUsedMb": 10.02,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      },
+      {
+        "cycle": 15,
+        "kind": "large_ct_267",
+        "builtMpr": true,
+        "cycleMs": 396.22,
+        "rssMb": 631.45,
+        "heapUsedMb": 10.02,
+        "externalMb": 532.79,
+        "arrayBuffersMb": 530.61,
+        "storeAfter": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456
+        },
+        "mprCacheCount": 0
+      }
+    ]
+  },
+  "pptx120NodeBenchmark": {
+    "slideCount": 120,
+    "parseMs": 317.79,
+    "searchIndexMs": 2.27,
+    "queryMs": 2.69,
+    "hitCount": 119,
+    "totalOccurrences": 119
+  }
+}

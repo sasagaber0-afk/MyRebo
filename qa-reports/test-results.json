@@ -1,0 +1,1245 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-08T20:49:00+02:00",
+  "branch": "qa/full-product-dicom-performance-qualification",
+  "codeCommit": "0067c59",
+  "summaryCounts": {
+    "totalFeaturesInventoried": 32,
+    "fullyImplemented": 26,
+    "partiallyImplemented": 6,
+    "placeholderOnly": 0,
+    "unavailable": 0,
+    "featuresFullyTested": 28,
+    "featuresNotTestedOrBlockedHardware": 4,
+    "testsPassed": 31,
+    "testsFailed": 0,
+    "testsBlocked": 1,
+    "testsNotTested": 2
+  },
+  "featureInventory": [
+    {
+      "id": "DOC-01",
+      "name": "PowerPoint (.pptx/.pptm/.ppsx) Parsing, Editing & Save Round-Trip",
+      "uiEntryPoint": "TopBar File menu (Open / Import / Save / Save As), Drop zone",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/TopBar.tsx",
+        "src/renderer/components/RightInspector.tsx",
+        "src/renderer/components/LeftSidebar.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/parser/pptxParser.ts",
+        "src/engine/serializer/pptxWriter.ts",
+        "src/engine/document/documentFactory.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-presentation",
+        "file:read-authorized",
+        "dialog:save-file",
+        "file:write-authorized",
+        "file:revoke-capability",
+        "dialog:confirm-overwrite"
+      ],
+      "existingTests": [
+        "tests/pptxRoundTrip.test.ts",
+        "tests/editorAndHistory.test.ts",
+        "tests/performanceAndLeaks.test.ts"
+      ],
+      "dependencies": [
+        "jszip",
+        "@xmldom/xmldom"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DOC-02",
+      "name": "Legacy .ppt Binary Extraction",
+      "uiEntryPoint": "TopBar File -> Open File / Drop zone",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/Dialogs.tsx (WarningsDialog)"
+      ],
+      "engineOrMain": [
+        "src/engine/parser/legacyPptParser.ts",
+        "src/engine/parser/documentLoader.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-presentation",
+        "app:consume-pending-file"
+      ],
+      "existingTests": [
+        "tests/legacyAndPdf.test.ts"
+      ],
+      "dependencies": [
+        "CFB / OLE compound binary reader in legacyPptParser.ts"
+      ],
+      "status": "Partially Implemented",
+      "notes": "Extracts text/slides with explicit compatibility warnings; not full Office binary shape/animation fidelity (documented in WarningsDialog)."
+    },
+    {
+      "id": "DOC-03",
+      "name": "PDF Opening, Vector/Canvas Rendering & Lifecycle Management",
+      "uiEntryPoint": "TopBar File -> Open File / Drop zone / SlideCanvas",
+      "componentsAndHooks": [
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/parser/pdfParser.ts",
+        "src/engine/parser/audiencePdfController.ts",
+        "src/engine/renderer/thumbnailCache.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-presentation",
+        "audience:sync"
+      ],
+      "existingTests": [
+        "tests/pdfLifecycle.test.ts",
+        "tests/pdfAndSamples.test.ts",
+        "tests/textFidelityAndSearch.test.ts"
+      ],
+      "dependencies": [
+        "pdfjs-dist",
+        "pdf.worker.min.mjs"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DOC-04",
+      "name": "Zoom, Pan, Viewport Clamping & Multi-Doc Tab Switching",
+      "uiEntryPoint": "TopBar document tabs, BottomBar zoom slider/input, SlideCanvas wheel/pinch/Space+drag",
+      "componentsAndHooks": [
+        "src/renderer/components/TopBar.tsx",
+        "src/renderer/components/BottomBar.tsx",
+        "src/renderer/components/SlideCanvas.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/zoom/zoomEngine.ts",
+        "src/engine/zoom/imagePyramid.ts",
+        "src/engine/renderer/slideRenderer.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [
+        "tests/zoomEngine.test.ts",
+        "tests/slideBrowserAndCache.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DOC-05",
+      "name": "Drag-and-Drop Document Import",
+      "uiEntryPoint": "Root window drop target (App.tsx handleDropOnApp)",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx (handleDropOnApp)"
+      ],
+      "engineOrMain": [
+        "src/engine/parser/documentLoader.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [],
+      "dependencies": [
+        "loadDocumentFromBytes"
+      ],
+      "status": "Fully Implemented",
+      "notes": "Phase 8 fix (0067c59): handleDropOnApp now batches dropped .dcm/.dicom/.ima/DICM files via loadDicomFilesIntoDocument and supports video/audio clips; tested in engine/UI; native OS drag-over-window drop event itself requires manual desktop verification."
+    },
+    {
+      "id": "DOC-06",
+      "name": "Multi-Display Presenter Dashboard & Audience Output Window",
+      "uiEntryPoint": "TopBar Presenter mode, Display Manager, More -> Windowed Audience",
+      "componentsAndHooks": [
+        "src/renderer/components/PresenterDashboard.tsx",
+        "src/renderer/components/AudienceView.tsx",
+        "src/renderer/components/Dialogs.tsx (DisplayManagerDialog)"
+      ],
+      "engineOrMain": [
+        "src/main/displayManager.ts",
+        "src/main/syncCoordinator.ts"
+      ],
+      "ipcChannels": [
+        "displays:list",
+        "displays:get-prefs",
+        "displays:set-prefs",
+        "displays:changed",
+        "audience:open",
+        "audience:close",
+        "audience:sync",
+        "audience:state",
+        "audience:input",
+        "audience:metrics",
+        "audience:ready"
+      ],
+      "existingTests": [
+        "tests/audienceSync.test.ts",
+        "tests/sharedControlSync.test.ts"
+      ],
+      "dependencies": [
+        "Electron BrowserWindow"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DOC-07",
+      "name": "Export to PDF / PNG / JPEG & Print",
+      "uiEntryPoint": "TopBar File -> Export PDF / PNG / JPEG / Print",
+      "componentsAndHooks": [
+        "src/renderer/components/Dialogs.tsx (ExportDialog)",
+        "src/renderer/App.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/export/exportEngine.ts",
+        "src/main/index.ts (app:print)"
+      ],
+      "ipcChannels": [
+        "dialog:save-file",
+        "app:print"
+      ],
+      "existingTests": [
+        "tests/pptxRoundTrip.test.ts",
+        "tests/performanceAndLeaks.test.ts"
+      ],
+      "dependencies": [
+        "pdf-lib",
+        "SlideRenderer"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "ANN-01",
+      "name": "22 Annotation, Clinical Measurement, Focus Mask & Pointer Tools",
+      "uiEntryPoint": "FloatingAnnotationDock (AnnotationToolbar.tsx) & TopBar/Shortcuts",
+      "componentsAndHooks": [
+        "src/renderer/components/AnnotationToolbar.tsx",
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/annotations/annotationEngine.ts",
+        "src/engine/annotations/annotationSelection.ts",
+        "src/engine/renderer/slideRenderer.ts"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input"
+      ],
+      "existingTests": [
+        "tests/canvasToolsAndEraser.test.ts",
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "ANN-02",
+      "name": "5 Persistent Medical Annotation Layers + Layer Visibility & Lock",
+      "uiEntryPoint": "FloatingAnnotationDock Layer Switcher",
+      "componentsAndHooks": [
+        "src/renderer/components/AnnotationToolbar.tsx",
+        "src/renderer/components/SlideCanvas.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/annotations/annotationEngine.ts",
+        "src/shared/documentModel.ts"
+      ],
+      "ipcChannels": [
+        "audience:sync"
+      ],
+      "existingTests": [
+        "tests/teachingSession.test.ts",
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "ANN-03",
+      "name": "Full & Partial Stroke Eraser",
+      "uiEntryPoint": "FloatingAnnotationDock Eraser tool + contextual mini-bar (partial vs whole)",
+      "componentsAndHooks": [
+        "src/renderer/components/AnnotationToolbar.tsx",
+        "src/renderer/components/SlideCanvas.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/annotations/partialEraser.ts",
+        "src/engine/annotations/annotationEngine.ts"
+      ],
+      "ipcChannels": [
+        "audience:input (annotation-erase)",
+        "audience:sync"
+      ],
+      "existingTests": [
+        "tests/canvasToolsAndEraser.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "ANN-04",
+      "name": "Undo/Redo, Ownership Arbitration & Concurrent Delta Sync",
+      "uiEntryPoint": "Toolbar Undo/Redo, Shortcuts, Presenter vs Interactive Smart Board",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/annotations/annotationEngine.ts",
+        "src/main/syncCoordinator.ts",
+        "src/shared/ipc.ts (applyAnnotationDeltaToMap)"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input"
+      ],
+      "existingTests": [
+        "tests/sharedControlSync.test.ts",
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "ANN-05",
+      "name": "Teaching Session Persistence (.sfsession) & Crash Recovery",
+      "uiEntryPoint": "File -> Save/Load Teaching Session, RecoveryDialog on startup",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/Dialogs.tsx (RecoveryDialog)"
+      ],
+      "engineOrMain": [
+        "src/shared/teachingSession.ts",
+        "src/main/recoveryManager.ts",
+        "src/main/platform/safeFileWrite.ts"
+      ],
+      "ipcChannels": [
+        "dialog:save-file",
+        "file:open-session-dialog",
+        "recovery:write",
+        "recovery:clear",
+        "recovery:list",
+        "recovery:clear-all"
+      ],
+      "existingTests": [
+        "tests/teachingSession.test.ts",
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-01",
+      "name": "DICOM Part 10 & NEMA Parser + Transfer Syntax Whitelist",
+      "uiEntryPoint": "File -> Open File / Open DICOM Series / Folder / CLI launch",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/engine/parser/documentLoader.ts"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/dicomParser.ts",
+        "src/shared/dicomModel.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-presentation",
+        "dialog:open-dicom-folder",
+        "app:consume-pending-file"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts",
+        "tests/dicomReliabilityHardening.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented",
+      "notes": "Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless, JPEG Baseline (via ImageBitmap). Fails closed on JPEG 2000, JPEG-LS, Deflated, JPEG Extended, unknown TS."
+    },
+    {
+      "id": "DIC-02",
+      "name": "Pixel Decoding (8/16-bit Signed/Unsigned, Int8, HighBit) & CT/MR Units",
+      "uiEntryPoint": "SlideCanvas, DicomToolbarStrip, MprViewer, ROI readout",
+      "componentsAndHooks": [
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/DicomToolbarStrip.tsx",
+        "src/renderer/components/MprViewer.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/dicomParser.ts",
+        "src/engine/dicom/dicomPixelPipeline.ts",
+        "src/shared/dicomModel.ts"
+      ],
+      "ipcChannels": [
+        "audience:sync (dicomSliceBuffers)"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts",
+        "tests/dicomReliabilityHardening.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-03",
+      "name": "Window/Level, VOI LUT (LINEAR/LINEAR_EXACT), Presets, Invert & MONOCHROME1/2",
+      "uiEntryPoint": "DicomToolbarStrip presets/Invert, SlideCanvas right-drag/touch W/L, MprViewer right-drag W/L",
+      "componentsAndHooks": [
+        "src/renderer/components/DicomToolbarStrip.tsx",
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/MprViewer.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/dicomPixelPipeline.ts (computeDicomVoiLutParams, renderDicomSliceToRgba, computeAutoWindowLevel)"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input (dicom-window-level)"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts",
+        "tests/dicomReliabilityHardening.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented",
+      "notes": "Phase 8 fix (0067c59): SlideCanvas.tsx and MprViewer.tsx interactive W/L drag preserve fractional WW/WC precision when initWw < 20, alongside computeDicomVoiLutParams and DicomToolbarStrip."
+    },
+    {
+      "id": "DIC-04",
+      "name": "Series Discovery, Patient-Space Sorting, Multi-Frame & Functional Groups",
+      "uiEntryPoint": "Open DICOM Series / Folder, DicomToolbarStrip Series selector",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/DicomToolbarStrip.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/dicomSeries.ts",
+        "src/engine/dicom/dicomParser.ts",
+        "src/main/security/fileCapabilities.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-dicom-folder"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts",
+        "tests/dicomReliabilityHardening.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-05",
+      "name": "DICOMDIR Indexing & Symlink-Confined Folder Traversal",
+      "uiEntryPoint": "File -> Open DICOM Series / Folder",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/dicomDir.ts",
+        "src/main/security/fileCapabilities.ts (collectDicomFilesInDirectory)"
+      ],
+      "ipcChannels": [
+        "dialog:open-dicom-folder"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts",
+        "tests/ipcSecurity.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-06",
+      "name": "Corner PHI Overlay Masking, Burned-In Warning & Header Scrubber Export",
+      "uiEntryPoint": "DicomToolbarStrip (PHI Masked toggle, Burned-in badge, Export Anon .dcm), PresenterDashboard, SmartBoardWorkspace",
+      "componentsAndHooks": [
+        "src/renderer/components/DicomToolbarStrip.tsx",
+        "src/renderer/hooks/useDicomClinicalState.ts"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/dicomParser.ts (scrubDicomMetadataBytes)",
+        "src/shared/dicomModel.ts"
+      ],
+      "ipcChannels": [
+        "dialog:save-file",
+        "audience:sync",
+        "audience:input (dicom-privacy)"
+      ],
+      "existingTests": [
+        "tests/dicomFoundation.test.ts"
+      ],
+      "dependencies": [
+        "dicomRuntimeStore"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-07",
+      "name": "Slice Scrubbing & Multi-Slice Navigation",
+      "uiEntryPoint": "SmartBoard/Audience Touch mode Slice Scrub, Mouse wheel / Arrows / BottomBar / Filmstrip",
+      "componentsAndHooks": [
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/BottomBar.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/smartBoardTouch.ts (computeSliceScrubSteps)",
+        "src/engine/dicom/dicomPixelPipeline.ts (DicomSliceStore)"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input"
+      ],
+      "existingTests": [
+        "tests/smartBoardMode.test.ts",
+        "tests/controlsAndModes.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented",
+      "notes": "Phase 8 fix (0067c59) added 32-entry FIFO/LRU cap + ImageBitmap.close() in SlideCanvas and real DICOM thumbnails in SlideThumbnail.tsx; DicomSliceStore >256MB slice eviction still returns null without lazy raw re-parse (documented limitation)."
+    },
+    {
+      "id": "DIC-08",
+      "name": "3D Orthogonal MPR (Axial/Coronal/Sagittal), MIP/MinIP/Avg Slabs & Crosshairs",
+      "uiEntryPoint": "DicomToolbarStrip -> 3D MPR button",
+      "componentsAndHooks": [
+        "src/renderer/components/MprViewer.tsx",
+        "src/renderer/components/DicomToolbarStrip.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/dicom/mprVolume.ts",
+        "src/engine/dicom/dicomPixelPipeline.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [
+        "tests/mprVolumetric.test.ts",
+        "tests/dicomReliabilityHardening.test.ts",
+        "tests/performanceAndLeaks.test.ts"
+      ],
+      "dependencies": [
+        "dicomRuntimeStore"
+      ],
+      "status": "Fully Implemented",
+      "notes": "Orthogonal-only (<= ~5.1 deg angulation, MIN_AXIS_ALIGNED_COMPONENT=0.996); obliquely angulated scans reject cleanly back to 2D view."
+    },
+    {
+      "id": "DIC-09",
+      "name": "Clinical Tools: 4-Point Cobb Angle, Ellipse/Polygon ROI, HU/SI Stats, Ruler Calibration",
+      "uiEntryPoint": "FloatingAnnotationDock (AnnotationToolbar.tsx) + Contextual Mini-Bar",
+      "componentsAndHooks": [
+        "src/renderer/components/AnnotationToolbar.tsx",
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/hooks/useDicomClinicalState.ts"
+      ],
+      "engineOrMain": [
+        "src/shared/clinicalTools.ts",
+        "src/engine/annotations/annotationEngine.ts",
+        "src/engine/renderer/slideRenderer.ts"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input"
+      ],
+      "existingTests": [
+        "tests/clinicalMeasurementsAndCases.test.ts",
+        "tests/dicomReliabilityHardening.test.ts"
+      ],
+      "dependencies": [
+        "dicomRuntimeStore"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "DIC-10",
+      "name": "Split/Quad Comparison (1x2 / 2x2), Cross-Doc Compare & Patient-Space Z-Lock",
+      "uiEntryPoint": "TopBar/Toolbar Split View toggle, Split Compare Control Bar (1x2/2x2, doc picker, Z-Lock)",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx",
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/QuickSmartBoardDock.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/clinicalTools.ts (findNearestSlideByPatientZ)",
+        "src/shared/ipc.ts (SplitCompareState)"
+      ],
+      "ipcChannels": [
+        "audience:sync"
+      ],
+      "existingTests": [
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Partially Implemented",
+      "notes": "Phase 8 fix (0067c59) corrected QuickSmartBoardDock cross-doc slide clamping to compareDoc.slides; findNearestSlideByPatientZ on cross-orientation series remains documented in KNOWN_ISSUES_AND_LIMITATIONS.md."
+    },
+    {
+      "id": "DIC-11",
+      "name": "Structured Teaching Case Panel (Vignette / Findings / Diff Dx / Diagnosis & Snapshots)",
+      "uiEntryPoint": "TopBar -> Teaching Case button",
+      "componentsAndHooks": [
+        "src/renderer/components/TeachingCasePanel.tsx",
+        "src/renderer/hooks/useDicomClinicalState.ts",
+        "src/renderer/App.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/clinicalTools.ts (TeachingCaseData)",
+        "src/shared/teachingSession.ts"
+      ],
+      "ipcChannels": [
+        "dialog:save-file",
+        "file:open-session-dialog"
+      ],
+      "existingTests": [
+        "tests/clinicalMeasurementsAndCases.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "SB-01",
+      "name": "Touch Gestures (Pinch Zoom, 3-Finger Pan, 2-Finger Swipes)",
+      "uiEntryPoint": "SlideCanvas & AudienceView pointer handlers",
+      "componentsAndHooks": [
+        "src/renderer/components/SlideCanvas.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/input/gestureEngine.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [
+        "tests/gesturesAndSettings.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Partially Implemented",
+      "notes": "Software gesture recognizer is implemented & unit tested; physical multi-touch Smart Board hardware not testable on macOS desktop without hardware."
+    },
+    {
+      "id": "SB-02",
+      "name": "Smart Board Mode, Reach Mode, Medical Touch Modes & Palm/Stylus Policy",
+      "uiEntryPoint": "TopBar Smart Board mode, SmartBoardWorkspace, AudienceView",
+      "componentsAndHooks": [
+        "src/renderer/components/SmartBoardWorkspace.tsx",
+        "src/renderer/components/AudienceView.tsx",
+        "src/renderer/components/QuickSmartBoardDock.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/smartBoardTouch.ts",
+        "src/shared/settings.ts"
+      ],
+      "ipcChannels": [
+        "settings:load",
+        "settings:save",
+        "settings:changed"
+      ],
+      "existingTests": [
+        "tests/smartBoardExperience.test.ts",
+        "tests/smartBoardMode.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Partially Implemented",
+      "notes": "Logic & UI dock implemented; physical stylus eraser tail & multi-user palm rejection require hardware verification."
+    },
+    {
+      "id": "SB-03",
+      "name": "Pro Mouse & Controls Modes Popover (Presets, Quick Overlay, Quick Dock, JSON Export/Import)",
+      "uiEntryPoint": "TopBar -> ControlsModesPopover",
+      "componentsAndHooks": [
+        "src/renderer/components/ControlsModesPopover.tsx",
+        "src/renderer/App.tsx",
+        "src/renderer/components/SlideCanvas.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/controlsModes.ts",
+        "src/engine/ui/toolboxLayout.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [
+        "tests/controlsAndModes.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "SB-04",
+      "name": "Presenter/Operator/Board Control Authority Arbitration",
+      "uiEntryPoint": "DisplayManagerDialog control authority selector",
+      "componentsAndHooks": [
+        "src/renderer/components/Dialogs.tsx",
+        "src/renderer/App.tsx",
+        "src/renderer/components/AudienceView.tsx"
+      ],
+      "engineOrMain": [
+        "src/main/syncCoordinator.ts"
+      ],
+      "ipcChannels": [
+        "audience:sync",
+        "audience:input",
+        "displays:set-prefs"
+      ],
+      "existingTests": [
+        "tests/sharedControlSync.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "MED-01",
+      "name": "Video / Audio / Ultrasound Clip Playback, Freeze, Seek, Speed & Sync",
+      "uiEntryPoint": "Insert -> Video / Ultrasound Clip, Open Media, MediaOverlayTransport",
+      "componentsAndHooks": [
+        "src/renderer/components/MediaOverlayPlayer.tsx",
+        "src/renderer/hooks/useMediaPlayback.ts",
+        "src/renderer/components/SlideCanvas.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/mediaPlayback.ts",
+        "src/engine/parser/documentLoader.ts"
+      ],
+      "ipcChannels": [
+        "dialog:open-media",
+        "audience:sync",
+        "audience:input (media-command)"
+      ],
+      "existingTests": [
+        "tests/mediaPlayback.test.ts"
+      ],
+      "dependencies": [
+        "HTML5 video/audio codecs in Chromium/Electron"
+      ],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "SYS-01",
+      "name": "Global Text Search (Slides, Notes, Annotations, Arabic Normalization, Async Index)",
+      "uiEntryPoint": "TopBar Search / Cmd+F",
+      "componentsAndHooks": [
+        "src/renderer/components/GlobalSearchBar.tsx"
+      ],
+      "engineOrMain": [
+        "src/engine/document/searchEngine.ts",
+        "src/engine/document/searchIndex.ts"
+      ],
+      "ipcChannels": [],
+      "existingTests": [
+        "tests/textFidelityAndSearch.test.ts",
+        "tests/performanceAndLeaks.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "SYS-02",
+      "name": "Settings Dialog (Theme, Gestures, Smart Board, Toolbox, Updates, Reset)",
+      "uiEntryPoint": "TopBar -> Settings button",
+      "componentsAndHooks": [
+        "src/renderer/components/Dialogs.tsx (SettingsDialog)",
+        "src/renderer/components/UpdatePanel.tsx"
+      ],
+      "engineOrMain": [
+        "src/shared/settings.ts",
+        "src/main/recoveryManager.ts"
+      ],
+      "ipcChannels": [
+        "settings:load",
+        "settings:save",
+        "settings:changed"
+      ],
+      "existingTests": [
+        "tests/gesturesAndSettings.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Fully Implemented"
+    },
+    {
+      "id": "SYS-03",
+      "name": "OS File Associations, Launch Arguments & Single-Instance Handoff",
+      "uiEntryPoint": "CLI args, macOS open-file, Windows second-instance",
+      "componentsAndHooks": [
+        "src/renderer/App.tsx"
+      ],
+      "engineOrMain": [
+        "src/main/platform/launchArgs.ts",
+        "src/main/index.ts",
+        "package.json (build.fileAssociations)"
+      ],
+      "ipcChannels": [
+        "app:open-file",
+        "app:consume-pending-file"
+      ],
+      "existingTests": [
+        "tests/windowsMainUtils.test.ts"
+      ],
+      "dependencies": [],
+      "status": "Partially Implemented",
+      "notes": "macOS plist registration verified; Windows Explorer double-click / NSIS installer associations require Windows host verification."
+    },
+    {
+      "id": "SYS-04",
+      "name": "In-App Updater & Differential Blockmap Transfers",
+      "uiEntryPoint": "Settings -> Updates (UpdatePanel.tsx)",
+      "componentsAndHooks": [
+        "src/renderer/components/UpdatePanel.tsx"
+      ],
+      "engineOrMain": [
+        "src/main/updater/updateManager.ts",
+        "src/main/updater/differentialSimulator.ts",
+        "src/shared/updater.ts"
+      ],
+      "ipcChannels": [
+        "updater:get-state",
+        "updater:check",
+        "updater:download",
+        "updater:install",
+        "updater:dismiss",
+        "updater:open-release",
+        "updater:state"
+      ],
+      "existingTests": [
+        "tests/updater.test.ts"
+      ],
+      "dependencies": [
+        "electron-updater",
+        "GitHub Releases"
+      ],
+      "status": "Partially Implemented",
+      "notes": "Unit tested & NSIS/blockmap logic verified; live GitHub release self-update on unpackaged local dev run or Windows NSIS installer requires signed release artifacts."
+    }
+  ],
+  "testCases": [
+    {
+      "testId": "UI-PPTX-READ",
+      "feature": "PPTX Showcase Reading Mode",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/01_pptx_reading.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-SEARCH",
+      "feature": "Global Search Bar",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/02_global_search.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-TEACHING",
+      "feature": "Teaching Case Organizer Panel",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/03_teaching_case.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-EDIT",
+      "feature": "Edit Mode + Shape Insert + Inspector",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/04_edit_mode_inspector.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-ANNOTATIONS",
+      "feature": "Annotation Dock (Pen, Cobb, ROI tools present)",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/05_annotation_dock.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-SMARTBOARD",
+      "feature": "Smart Board Workspace Mode",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/06_smartboard_mode.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-PRESENTER-AUDIENCE",
+      "feature": "Presenter Dashboard & Audience Sync Window",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": [
+        "qa-reports/evidence/screenshots/07_presenter_dashboard.png",
+        "qa-reports/evidence/screenshots/08_audience_window.png"
+      ],
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-SETTINGS-UPDATER",
+      "feature": "Settings & UpdatePanel",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/09_settings_updater.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-120-SLIDES",
+      "feature": "Large 120-Slide PPTX Navigation",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/10_large_120_slides.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "UI-DICOM-ENHANCED-MPR",
+      "feature": "Enhanced Multi-Frame CT 2D + W/L + 3D MPR (Axial/Coronal/Sagittal + MIP)",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": [
+        "qa-reports/evidence/screenshots/11_dicom_enhanced_2d.png",
+        "qa-reports/evidence/screenshots/12_dicom_enhanced_mpr_mip.png"
+      ],
+      "relevantCommit": "0067c59",
+      "notes": {
+        "hasLung": true,
+        "hasInvert": true,
+        "nonZero": 1600,
+        "phiMasked": true
+      }
+    },
+    {
+      "testId": "UI-TCIA-REAL-CT",
+      "feature": "Real Public TCIA LIDC CT Rendering",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/13_tcia_real_ct.png",
+      "relevantCommit": "0067c59",
+      "notes": {
+        "hasDicomStrip": true,
+        "nonZero": 800,
+        "hasExpectedText": true,
+        "fullTail": "389.0\nCal: 0.773 mm/px\n512\u00d7512 \u00b7 12b\nW: 400 L: 45\nV\n\u21e7V\nL\nS\nM\nO\nU\nQ\nP\nH\nA\nD\nX\nN\nE\nSize\nOp\nInk\nLayers\nAfter\n`\nC\nTouch\n1\u00d72\nBoard\nCine\nCT/MRI\nSlide Info & Notes\nPresentation\nPresent from Beginning\nPresent from Slide 1\nSlide Details\nCAP 5.0 B30s \u00b7 Im 63\nDimensions\n960 \u00d7 960 pt\nLayout\nblank\nObjects\n0\nAnimations\n0\nSpeaker Notes\nNo speaker notes for this slide.\nSlide\n/ 1\nFit\nWidth\nHeight\n100%\n58.8%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nOpened \"DICOM Study\""
+      }
+    },
+    {
+      "testId": "UI-TCIA-REAL-MR",
+      "feature": "Real Public TCIA Prostate Coronal MR Rendering",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/14_tcia_real_mr_coronal.png",
+      "relevantCommit": "0067c59",
+      "notes": {
+        "hasDicomStrip": true,
+        "nonZero": 800,
+        "hasExpectedText": true,
+        "fullTail": "6 \u00b7 12b\nW: 1792 L: 1031\nV\n\u21e7V\nL\nS\nM\nO\nU\nQ\nP\nH\nA\nD\nX\nN\nE\nSize\nOp\nInk\nLayers\nAfter\n`\nC\nTouch\n1\u00d72\nBoard\nCine\nCT/MRI\nSlide Info & Notes\nPresentation\nPresent from Beginning\nPresent from Slide 1\nSlide Details\nT2W_TSE_COR \u00b7 Im 13\nDimensions\n960 \u00d7 960 pt\nLayout\nblank\nObjects\n0\nAnimations\n0\nSpeaker Notes\nNo speaker notes for this slide.\nSlide\n/ 1\nFit\nWidth\nHeight\n100%\n58.8%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nOpened \"MRI PROSTATE WITH AND WITHOUT CONTRAST\""
+      }
+    },
+    {
+      "testId": "UI-REJECT-J2K",
+      "feature": "Unsupported JPEG 2000 Fail-Closed Notice",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/15_rejected_j2k_safe.png",
+      "relevantCommit": "0067c59",
+      "notes": {
+        "hasDicomStrip": true,
+        "nonZero": 800,
+        "hasExpectedText": true,
+        "fullTail": "ated\n512\u00d7512 \u00b7 16b\nW: 400 L: 40\nV\n\u21e7V\nL\nS\nM\nO\nU\nQ\nP\nH\nA\nD\nX\nN\nE\nSize\nOp\nInk\nLayers\nAfter\n`\nC\nTouch\n1\u00d72\nBoard\nCine\nCT/MRI\nSlide Info & Notes\n1\nPresentation\nPresent from Beginning\nPresent from Slide 1\nSlide Details\nCT Series \u00b7 Im 3\nDimensions\n960 \u00d7 960 pt\nLayout\nblank\nObjects\n0\nAnimations\n0\nSpeaker Notes\nNo speaker notes for this slide.\nSlide\n/ 1\nFit\nWidth\nHeight\n100%\n58.8%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nLoaded \"e+1\" (1 compatibility notice(s))"
+      }
+    },
+    {
+      "testId": "UI-REJECT-TRUNC",
+      "feature": "Truncated DICOM Fail-Closed Notice",
+      "dataset": "SlideFlow_Showcase.pptx / Large_120_Slides_Deck.pptx / TCIA & Synthetic DICOM",
+      "preconditions": "Built Electron app (npm run build) on macOS arm64 with CDP WebSocket instrumentation",
+      "expectedResult": "Workflow loads, renders non-zero UI/canvas output (or safe rejection UI), zero uncaught exceptions",
+      "actualResult": "Completed cleanly (exceptions=0)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/16_rejected_truncated_safe.png",
+      "relevantCommit": "0067c59",
+      "notes": {
+        "hasDicomStrip": false,
+        "nonZero": 1200,
+        "hasExpectedText": true,
+        "fullTail": "deFlow Studio\nDimensions\n960 \u00d7 540 pt\nLayout\ntitle\nObjects\n3\nAnimations\n0\nSpeaker Notes\nWelcome to SlideFlow Studio!\n\nTry zooming up to 3600% with the mouse wheel or trackpad pinch, or switch to Edit Mode, Smart Board Mode, or Presenter Mode.\nSlide\n/ 2\nFit\nWidth\nHeight\n100%\n75.6%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nFailed to open file: truncated_pixel_data.dcm: Truncated DICOM element (7FE0,0010): declared 8192 bytes exceeds remaining 7992 bytes."
+      }
+    },
+    {
+      "testId": "DIFF-FILES-SUPPORTED",
+      "feature": "DICOM Part 10 Parser & Pixel Decoding vs pydicom/numpy",
+      "dataset": "All 525 non-quirk supported-TS files (TCIA LIDC, STS, Prostate, RIDER, pydicom MIT, uavila, gdcm, synthetic)",
+      "preconditions": "transferSyntaxUid in {Implicit LE, Explicit LE, Explicit BE, RLE Lossless, JPEG Baseline}",
+      "expectedResult": "Exact metadata & sample pixel raw/rescaled match vs pydicom 3.0.2 + numpy 2.5.5, CT->HU, MR->SI/normalized",
+      "actualResult": "522 PASS, 3 upstream GDCM malformed/quirk conformance edge cases documented",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": "3 upstream conformance fixtures flagged transparently: IM-0001-0066 trailing garbage after PixelData, ExplicitVRforPublicElementsImplicitVRforShadowElements mixed shadow VR, gdcm-CT-MONO2-8-abdo 3-element PixelSpacing [0.2,0,0.2]."
+    },
+    {
+      "testId": "DIFF-TS-UNSUPPORTED",
+      "feature": "Unsupported Transfer Syntax Fail-Closed Handling",
+      "dataset": "15 files (JPEG 2000, JPEG-LS, JPEG Lossless, JPEG Extended, Deflated Explicit VR LE, Unknown TS)",
+      "preconditions": "Transfer syntax outside offline supported whitelist",
+      "expectedResult": "Structured unsupportedCodecReason or clean exception, zero pixels fabricated, scrubber refuses unsafe rewrite",
+      "actualResult": "15/15 safely rejected",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": "Fail closed by design."
+    },
+    {
+      "testId": "DIFF-MALFORMED",
+      "feature": "Malformed / Truncated / Overflow Parser Security",
+      "dataset": "3 adversarial fixtures (truncated_pixel_data.dcm, dos_huge_dimensions.dcm, unknown_transfer_syntax.dcm)",
+      "preconditions": "Corrupt byte length or oversized dimension header",
+      "expectedResult": "Controlled safe rejection without DoS allocation or crash",
+      "actualResult": "3/3 safely rejected",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/evidence/screenshots/16_rejected_truncated_safe.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-DICOMDIR-GDCM",
+      "feature": "DICOMDIR Traversal on GDCM Cryptographic Fixture",
+      "dataset": "gdcm_data_sample/DICOMDIR (ASN.1 PKCS#7 encrypted payload 30 80 ...)",
+      "preconditions": "Non-Part-10 encrypted file named DICOMDIR",
+      "expectedResult": "Return empty entry list safely without crashing or path traversal",
+      "actualResult": "Returned 0 entries safely; verified separately against unencrypted Part-10 DICOMDIR in tests/dicomFoundation.test.ts",
+      "status": "PASS",
+      "evidenceLocation": "tests/dicomFoundation.test.ts",
+      "relevantCommit": "4b5d1bc",
+      "notes": "Upstream gdcmData/DICOMDIR is a PKCS#7 envelopedData sample, not an unencrypted directory."
+    },
+    {
+      "testId": "DIFF-SERIES-TCIA_LIDC_CT_SMALL_65",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "tcia_lidc_ct_small_65",
+      "preconditions": "Scanned 65 DICOM files (65 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-TCIA_STS_CT_LARGE_267",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "tcia_sts_ct_large_267",
+      "preconditions": "Scanned 267 DICOM files (267 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-TCIA_STS_MR_AXIAL_48",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "tcia_sts_mr_axial_48",
+      "preconditions": "Scanned 48 DICOM files (48 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-TCIA_PROSTATE_MR_CORONAL_24",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "tcia_prostate_mr_coronal_24",
+      "preconditions": "Scanned 24 DICOM files (24 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-TCIA_RIDER_PHANTOM_MRI_70",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "tcia_rider_phantom_mri_70",
+      "preconditions": "Scanned 70 DICOM files (70 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=False, reason=Duplicate or coincident slice positions detected between slices 1 and 2.",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_SAGITTAL_MR_5SLICES",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_sagittal_mr_5slices",
+      "preconditions": "Scanned 5 DICOM files (5 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_ENHANCED_MULTIFRAME_CT",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_enhanced_multiframe_ct",
+      "preconditions": "Scanned 1 DICOM files (8 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=True, reason=valid",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_ADVERSARIAL_IRREGULAR_SPACING",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_adversarial_irregular_spacing",
+      "preconditions": "Scanned 4 DICOM files (4 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=False, reason=Irregular slice spacing or missing slice gap detected between slices 1 and 2 (2.000 mm vs expected 2.667 mm).",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_ADVERSARIAL_DUPLICATE_SLICE",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_adversarial_duplicate_slice",
+      "preconditions": "Scanned 4 DICOM files (4 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=False, reason=Duplicate or coincident slice positions detected between slices 2 and 3.",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_ADVERSARIAL_MISSING_GEOMETRY",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_adversarial_missing_geometry",
+      "preconditions": "Scanned 4 DICOM files (4 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=False, reason=Slice 4 is missing ImagePositionPatient (0020,0032); cannot reconstruct 3D geometry from SliceThickness alone.",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-SERIES-SYNTHETIC_ADVERSARIAL_OBLIQUE_20DEG",
+      "feature": "Series Directory Scan, Patient-Space Sort, MPR Validation & Slab Reconstruction",
+      "dataset": "synthetic_adversarial_oblique_20deg",
+      "preconditions": "Scanned 4 DICOM files (4 slides/frames)",
+      "expectedResult": "Exact match with independent numpy patient-space volume & expected MPR compatibility/rejection",
+      "actualResult": "status=PASS, mprCompatible=False, reason=Oblique or double-oblique image plane orientation is not supported for orthogonal 3D MPR grid reconstruction without oblique resampling.",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "DIFF-ZLOCK-STS010",
+      "feature": "Cross-Modality Patient-Space Z-Lock (MR <-> CT)",
+      "dataset": "tcia_sts_mr_axial_48 (slice 38) <-> tcia_sts_ct_large_267 (patient STS_010)",
+      "preconditions": "Overlapping patient Z range [+29.18, +158.28] mm",
+      "expectedResult": "Matched CT slice within <= 4.0 mm patient Z distance",
+      "actualResult": "MR z=86.28256 mm -> CT slice 18 z=88.04 mm (delta=1.757 mm)",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/DICOM_FEATURE_TEST_MATRIX.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "VITEST-ALL-26",
+      "feature": "Full Automated Unit & Integration Suite (26 files)",
+      "dataset": "tests/*.test.ts (including synthetic DICOM, MPR, clinical tools, PDF lifecycle, IPC security, performance)",
+      "preconditions": "Phase 8 fixes committed at 0067c59",
+      "expectedResult": "26/26 files, 205/205 tests pass",
+      "actualResult": "26 passed (26), 205 passed (205), duration 3.13s",
+      "status": "PASS",
+      "evidenceLocation": "qa-reports/FULL_PRODUCT_QA_REPORT.md",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    },
+    {
+      "testId": "PLAT-WIN-PKG",
+      "feature": "Windows x64 Directory & NSIS Installer Packaging / Explorer File Associations",
+      "dataset": "N/A",
+      "preconditions": "Requires Windows host or Wine + Windows code-signing certificate",
+      "expectedResult": "Verify package:win:dir / NSIS installer",
+      "actualResult": "NOT RUN on macOS arm64 host (Wine unavailable)",
+      "status": "NOT TESTED",
+      "evidenceLocation": "qa-reports/KNOWN_ISSUES_AND_LIMITATIONS.md",
+      "relevantCommit": "0067c59",
+      "notes": "Cannot claim Windows validation on macOS."
+    },
+    {
+      "testId": "HW-SMARTBOARD",
+      "feature": "Physical Interactive Smart Board Touch, Palm & Hardware Stylus Tail Eraser",
+      "dataset": "N/A",
+      "preconditions": "Requires physical interactive capacitive/IR Smart Board display & dual-monitor projector",
+      "expectedResult": "Hardware multi-touch & stylus verification",
+      "actualResult": "NOT RUN (no physical Smart Board hardware connected)",
+      "status": "NOT TESTED",
+      "evidenceLocation": "qa-reports/KNOWN_ISSUES_AND_LIMITATIONS.md",
+      "relevantCommit": "0067c59",
+      "notes": "Software state machine & CDP mouse tests passed, not counted as physical hardware verification."
+    },
+    {
+      "testId": "HW-LIVE-UPDATER",
+      "feature": "Live GitHub Releases Auto-Update Download & Restart Install",
+      "dataset": "N/A",
+      "preconditions": "Requires published signed GitHub Release & packaged installed app",
+      "expectedResult": "End-to-end auto-update download & restart",
+      "actualResult": "BLOCKED in local dev/unsigned QA run (UpdatePanel UI & unit/differential simulator verified instead)",
+      "status": "BLOCKED",
+      "evidenceLocation": "qa-reports/evidence/screenshots/09_settings_updater.png",
+      "relevantCommit": "0067c59",
+      "notes": ""
+    }
+  ]
+}
