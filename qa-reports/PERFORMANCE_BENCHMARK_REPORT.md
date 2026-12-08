@@ -1,64 +1,41 @@
-# SlideFlow Studio — Performance Benchmark Report
+# Performance Benchmark Report
 
-- **Code Commit Benchmarked:** `0067c59` (`qa/full-product-dicom-performance-qualification`)
-- **Machine-Readable Data:** [performance-results.json](performance-results.json)
-
----
-
-## 1. Hardware & Software Test Environment
-
-| Component | Measured Specification |
-| --- | --- |
-| **Model** | MacBook Air (`MacBookAir10,1`) |
-| **CPU** | Apple M1 (`8` cores: `4` Performance + `4` Efficiency) |
-| **Memory** | `8 GB` Unified LPDDR4 |
-| **GPU** | Apple M1 Integrated (`7` GPU cores, Metal 4) |
-| **Display** | `2560 × 1600` Retina |
-| **OS** | macOS `27.2.1` (Build `26B131`, Darwin `27.2.0` `arm64`) |
-| **Runtime** | Electron `35.7.5` / Node `v22.23.4` (`--expose-gc` for Node GC benchmarks) |
+- **Run ID:** `QA-CLOSURE-20261208T200012Z`
+- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
+- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
+- **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
+- **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-## 2. Startup & Large Presentation Latency (Electron CDP, `--disable-gpu --no-sandbox`)
+Generated directly from `performance-results.json` (`runId: QA-CLOSURE-20261208T200012Z`).
 
-| Workload | Runs | Min (ms) | p50 (ms) | p95 (ms) | Worst-Case Max (ms) | Established Target Budget | Status |
-| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| **Cold Startup (Fresh `userDataDir`, `SlideFlow_Showcase.pptx`)** | `3` | `583` | `722` | `722` | `1,743` *(1st Chromium profile cold init)* | `<= 2,500 ms` worst, `<= 1,000 ms` p50 | **Within Budget** |
-| **Warm Startup (Primed `userDataDir`)** | `3` | `589` | `613` | `613` | `649` | `<= 1,000 ms` p50 | **Within Budget** |
-| **Large 120-Slide PPTX Launch & Render in Electron** | `1` | `830` | `830` | `830` | `830` | `<= 2,000 ms` | **Within Budget** |
-| **120-Slide PPTX Parse / Search Index / Query (Node)** | `1` | — | `317.79` / `2.27` / `2.69` | — | — | `< 1,000 ms` parse, `< 20 ms` index | **Within Budget** |
+- **GPU Cold Startup (P50 / P95 / Max):** 716 / 716 / 1323 ms
+- **GPU Warm Startup (P50 / P95 / Max):** 730 / 730 / 1009 ms
+- **Software Cold Startup (P50 / P95 / Max):** 730 / 730 / 1155 ms
+- **Software Warm Startup (P50 / P95 / Max):** 744 / 744 / 942 ms
+- **540-Slice Eviction Restore + Render (80 evicted slices P50 / P95 / Max):** 2.174 / 4.283 / 7 ms (marker matches: 80/80)
+- **40 Rapid Multi-Study Switches (4 open studies P50 / P95 / Max):** 2.524 / 3.051 / 3.517 ms
+- **120-Slide PPTX Benchmark:** Parse=96.07 ms, Search Index=2.19 ms, Query="119 hits"=1.38 ms
 
----
+## Electron UI Performance: GPU (Apple M1 Metal) vs Software Fallback
 
-## 3. DICOM Series Load, Render & 200-Slice Scrubbing Latencies
+| Workflow | Slides | Open (GPU) | Open (SW) | Scrub P50/P95 (GPU) | Scrub P50/P95 (SW) | MPR Plane/Slab (GPU) | Audience Sync (GPU) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| UI-TCIA-CT-267 | 267 | 729.09 ms | 462.45 ms | 23.16 / 25.2 ms | 74.4 / 144.09 ms | 33.26 / 48.95 ms | 731.78 ms |
+| UI-SYNTH-CT-540-EVICTION | 540 | 1164.63 ms | 1088.86 ms | 34.1 / 54.61 ms | 102.49 / 154.51 ms | 2D Fallback | 1094.34 ms |
+| UI-TCIA-MR-AXIAL-48 | 48 | 207.67 ms | Not Run in SW | 12.56 / 23.56 ms | - | 33.31 / 33.3 ms | 648.45 ms |
+| UI-TCIA-MR-CORONAL-24 | 24 | 103.62 ms | Not Run in SW | 12.83 / 13.84 ms | - | 33.35 / 33.23 ms | 630.8 ms |
+| UI-TCIA-CT-LIDC-65 | 65 | 225.17 ms | Not Run in SW | 12.71 / 23.05 ms | - | 33.34 / 33.36 ms | 747.18 ms |
 
-| Study Dataset | Files / Dims | Scan p50 / p95 (ms) | Parse+Sort (ms) | First Render (ms) | 200× Scrub p50 / p95 / max (ms) | 100× W/L p50 / p95 / max (ms) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`small_ct_65`** (`LIDC-IDRI`) | `65` × `512×512` (`16-bit`) | `3.60` / `4.54` | `44.25` *(56.8ms CPU)* | `5.18` | `3.07` / `4.06` / `4.96` | `2.14` / `2.41` / `4.90` |
-| **`medium_mr_48`** (`STS Axial MR`) | `48` × `512×512` (`16-bit`) | `2.23` / `2.63` | `44.71` *(57.7ms CPU)* | `5.32` | `2.17` / `2.64` / `3.55` | `2.26` / `2.52` / `2.74` |
-| **`coronal_mr_24`** (`Prostate MR`) | `24` × `256×256` (`16-bit`) | `1.14` / `1.24` | `5.34` *(6.0ms CPU)* | `3.21` | `0.90` / `0.99` / `1.25` | `0.60` / `0.78` / `0.87` |
-| **`large_ct_267`** (`STS Large CT`) | `267` × `512×512` (`16-bit`) | `10.51` / `11.02` | `162.92` *(199.7ms CPU)* | `4.43` | `1.40` / `1.79` / `2.95` | `1.39` / `1.56` / `1.89` |
-| **`phantom_dup_70`** (`RIDER MultiFlip`) | `70` × `512×512` (`16-bit`) | `2.65` / `3.25` | `65.84` *(86.8ms CPU)* | `5.09` | `2.70` / `3.34` / `4.51` | `2.88` / `3.13` / `3.22` |
-| **`malformed_security`** (adversarial rejection) | `3` invalid files | — | `0.62` | — | — | — |
+## Node Headless Engine Benchmarks
 
-- **Observation on Target Budgets:** Interactive `60 fps` frame budget is `16.67 ms`. Across all tested studies up to `267` slices × `512×512`, `p95` single-slice scrub + LUT render is **`<= 4.06 ms`** (worst-case `4.96 ms`), well inside a `<= 16 ms` target budget on M1 hardware. Full `267`-slice parse & patient-space sort completed in **`162.92 ms`** (well below a `500 ms` study-open budget).
-
----
-
-## 4. 3D Orthogonal MPR & Slab Extraction Performance
-
-| Study Volume | Voxel Grid (`Float32Array`) | Volume Size | MPR Build (ms) | Single-Plane Cut `60×` p50 / p95 / max (ms) | 6mm Slab (`MIP`/`Avg`) `60×` p50 / p95 / max (ms) | Crosshair + Sample `60×` p50 / max (ms) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **`small_ct_65`** | `512 × 512 × 65` | `65.0 MB` | `43.08` | `0.50` / `2.85` / `9.07` | `1.64` / `3.93` / `7.85` | `0.005` / `0.151` |
-| **`medium_mr_48`** | `512 × 512 × 48` | `48.0 MB` | `31.82` | `0.33` / `2.48` / `7.01` | `1.82` / `2.30` / `3.31` | `0.003` / `0.025` |
-| **`coronal_mr_24`** | `256 × 256 × 24` | `6.0 MB` | `9.73` | `0.09` / `0.82` / `0.86` | `0.29` / `1.33` / `1.59` | `0.002` / `0.032` |
-| **`large_ct_267`** | `512 × 512 × 267` | `267.0 MB` | `145.17` *(132.2ms CPU)* | **`1.47` / `1.83` / `16.92`** | **`2.57` / `8.82` / `9.07`** | `0.007` / `0.910` |
-| **`phantom_dup_70`** | Rejected (`step = 0 mm`) | `0 MB` | Rejected safely | N/A | N/A | N/A |
-
----
-
-## 5. Bottleneck Analysis
-
-1. **Before Phase 8 Fix (`large_ct_267`):** `MAX_MPR_VOLUME_BYTES = 256 MB` was the primary functional bottleneck for real clinical CT MPR above 256 slices; resolved cleanly in `0067c59` (`512 MB` cap -> `145.17 ms` build).
-2. **Main Remaining Scalability Bottleneck — IPC Audience Sync Base64 Serialization (`180 MB` ceiling):** When a `BrowserWindow` Audience display is active (`App.tsx:956`, `dicomPixelPipeline.ts:324`), `exportDocumentRawBuffers` base64-encodes up to `180 MB` of raw DICOM files across Electron IPC and `AudienceView.tsx` re-parses them synchronously. On multi-hundred-slice CT studies, initial Audience sync will exhibit a noticeable IPC serialization pause (tested at <= 250 MB IPC cap).
-3. **Worst-Case MPR Plane Spike (`16.92 ms` on `large_ct_267`):** First Coronal/Sagittal strided cut on `267` slices touches cold pages across `267 MB` (`max = 16.92 ms` once, dropping immediately to **`1.47 ms` p50** and **`1.83 ms` p95**). Within interactive thresholds without needing unsafe approximation.
+| Study | Slides | Disk Size | Dir Scan P50 | Parse & Sort | 1st Render | 200-Scrub P50/P95/Max | MPR Build | MPR Slice / MIP P50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| small_ct_65 | 65 | 32.62 MiB | 3.505 ms | 87.88 ms | 5.606 ms | 2.875 / 3.29 / 4.966 ms | 38.923 ms | 0.512 / 1.464 ms |
+| medium_mr_48 | 48 | 24.1 MiB | 2.125 ms | 67.489 ms | 5.455 ms | 2.135 / 2.633 / 64.921 ms | 29.97 ms | 0.332 / 1.645 ms |
+| coronal_mr_24 | 24 | 3.08 MiB | 1.598 ms | 23.845 ms | 3.608 ms | 0.895 / 1.015 / 1.303 ms | 11.37 ms | 0.143 / 0.35 ms |
+| large_ct_267 | 267 | 134.11 MiB | 13.474 ms | 290.586 ms | 4.58 ms | 1.302 / 1.843 / 3.511 ms | 138.877 ms | 1.449 / 4.292 ms |
+| phantom_dup_70 | 70 | 35.71 MiB | 2.847 ms | 108.575 ms | 4.827 ms | 2.663 / 2.988 / 4.005 ms | Skip (Duplicate or coincident slice positions detected between slices 1 and 2.) | - |
+| large_ct_540_eviction | 540 | 270.42 MiB | 20.146 ms | 676.307 ms | 6.87 ms | 1.557 / 3.829 / 4.709 ms | Skip (MPR 3D volume allocation (512×512×540×4 bytes) exceeds 512 MB limit.) | - |

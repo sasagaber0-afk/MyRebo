@@ -1,0 +1,1932 @@
+{
+  "runId": "QA-CLOSURE-20261208T200012Z",
+  "generatedAt": "2026-12-08T20:00:12.826Z",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "release": "27.2.0",
+    "cpuModel": "Apple M1",
+    "cpuCores": 8,
+    "totalRamGb": 8,
+    "nodeVersion": "v22.23.4",
+    "gcExposed": true
+  },
+  "memoryMethodologyNote": "All disk-backed study loads use streaming file reads without pinning input raw fixture buffers in JavaScript variables. After releaseDocument() + releaseMprVolume() + double gc(), internal slice/raw/MPR caches reach 0 bytes and V8 arrayBuffers drops near baseline, while macOS/jemalloc VM pages may remain mapped in OS RSS for reuse.",
+  "nodeMemoryAndStability": {
+    "idleMemory": {
+      "rssMb": 93.03,
+      "heapUsedMb": 10.51,
+      "heapTotalMb": 28.8,
+      "externalMb": 4.24,
+      "arrayBuffersMb": 2.1
+    },
+    "peakRssMb": 753.39,
+    "peakArrayBuffersMb": 423.55,
+    "singleLargeCt267": {
+      "baseline": {
+        "rssMb": 753.67,
+        "heapUsedMb": 10.31,
+        "heapTotalMb": 21.8,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "loaded": {
+        "label": "single_large_ct_with_mpr",
+        "memory": {
+          "rssMb": 753.38,
+          "heapUsedMb": 11.86,
+          "heapTotalMb": 30.55,
+          "externalMb": 407.34,
+          "arrayBuffersMb": 402.52
+        },
+        "store": {
+          "sliceCount": 267,
+          "rawFileCount": 0,
+          "totalBytes": 139984896,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 1,
+          "indexedSliceCount": 267
+        },
+        "mprCache": {
+          "volumeCount": 1,
+          "totalBytes": 279969792,
+          "maxBytes": 536870912
+        }
+      },
+      "afterRelease": {
+        "label": "after_single_large_ct_release",
+        "memory": {
+          "rssMb": 753.39,
+          "heapUsedMb": 10.34,
+          "heapTotalMb": 29.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02
+        },
+        "store": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    },
+    "multiStudyAndSwitching": {
+      "baseline": {
+        "rssMb": 753.39,
+        "heapUsedMb": 10.33,
+        "heapTotalMb": 29.8,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "ctPlusMr": {
+        "label": "ct267_plus_mr48_open",
+        "memory": {
+          "rssMb": 710,
+          "heapUsedMb": 12.33,
+          "heapTotalMb": 31.05,
+          "externalMb": 170.87,
+          "arrayBuffersMb": 168.57
+        },
+        "store": {
+          "sliceCount": 315,
+          "rawFileCount": 0,
+          "totalBytes": 165150720,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 2,
+          "indexedSliceCount": 315
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "fourStudiesOpen": {
+        "label": "four_studies_simultaneous",
+        "memory": {
+          "rssMb": 710.56,
+          "heapUsedMb": 11.94,
+          "heapTotalMb": 31.05,
+          "externalMb": 200.34,
+          "arrayBuffersMb": 198.04
+        },
+        "store": {
+          "sliceCount": 404,
+          "rawFileCount": 0,
+          "totalBytes": 202375168,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 4,
+          "indexedSliceCount": 404
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "switch40Ms": {
+        "count": 40,
+        "minMs": 0.901,
+        "p50Ms": 2.524,
+        "p95Ms": 3.051,
+        "maxMs": 3.517,
+        "meanMs": 2.196
+      },
+      "afterRapidSwitch": {
+        "label": "after_40_study_switches",
+        "memory": {
+          "rssMb": 720.69,
+          "heapUsedMb": 11.7,
+          "heapTotalMb": 31.05,
+          "externalMb": 201.59,
+          "arrayBuffersMb": 199.29
+        },
+        "store": {
+          "sliceCount": 404,
+          "rawFileCount": 0,
+          "totalBytes": 202375168,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 4,
+          "indexedSliceCount": 404
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "afterCloseAll": {
+        "label": "after_close_all_4_studies",
+        "memory": {
+          "rssMb": 720.69,
+          "heapUsedMb": 10.36,
+          "heapTotalMb": 29.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02
+        },
+        "store": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    },
+    "repeatedMprOpenClose10": {
+      "baseline": {
+        "rssMb": 720.69,
+        "heapUsedMb": 10.35,
+        "heapTotalMb": 29.8,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "afterFinalRelease": {
+        "label": "after_mpr_repeat_doc_release",
+        "memory": {
+          "rssMb": 584.31,
+          "heapUsedMb": 10.38,
+          "heapTotalMb": 29.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02
+        },
+        "store": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 128,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "cycles": [
+        {
+          "cycle": 1,
+          "elapsedMs": 162.39,
+          "openRssMb": 668.97,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 668.97,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 2,
+          "elapsedMs": 142.98,
+          "openRssMb": 654.48,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 654.48,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 3,
+          "elapsedMs": 117.37,
+          "openRssMb": 653.73,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 653.73,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 4,
+          "elapsedMs": 126.95,
+          "openRssMb": 640.91,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 638.34,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 5,
+          "elapsedMs": 119.52,
+          "openRssMb": 638.34,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 638.34,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 6,
+          "elapsedMs": 117.13,
+          "openRssMb": 621.75,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 621.75,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 7,
+          "elapsedMs": 118.22,
+          "openRssMb": 621.89,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 621.89,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 8,
+          "elapsedMs": 178.13,
+          "openRssMb": 594.39,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 587.11,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 9,
+          "elapsedMs": 137.09,
+          "openRssMb": 584.11,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 584.11,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 10,
+          "elapsedMs": 116.65,
+          "openRssMb": 584.11,
+          "openArrayBuffersMb": 403.05,
+          "closedRssMb": 584.11,
+          "closedArrayBuffersMb": 135.52,
+          "mprCacheAfterClose": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        }
+      ]
+    },
+    "cacheEvictionScrub540": {
+      "baseline": {
+        "rssMb": 584.31,
+        "heapUsedMb": 10.38,
+        "heapTotalMb": 29.8,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "evictedBeforeScrub": true,
+      "targetSliceCount": 80,
+      "markerMatches": 80,
+      "restoreAndRenderMs": {
+        "count": 80,
+        "minMs": 1.106,
+        "p50Ms": 2.174,
+        "p95Ms": 4.283,
+        "maxMs": 7,
+        "meanMs": 2.526
+      },
+      "afterInitialLoad": {
+        "label": "540_after_initial_load",
+        "memory": {
+          "rssMb": 643.25,
+          "heapUsedMb": 13.54,
+          "heapTotalMb": 47.55,
+          "externalMb": 277.83,
+          "arrayBuffersMb": 275.53
+        },
+        "store": {
+          "sliceCount": 512,
+          "rawFileCount": 0,
+          "totalBytes": 268435456,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 156,
+          "rawEvictionCount": 0,
+          "redecodeCount": 100,
+          "inFlightCount": 0,
+          "sourceDocCount": 1,
+          "indexedSliceCount": 540
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "afterEvictionScrub": {
+        "label": "540_after_80_eviction_restores",
+        "memory": {
+          "rssMb": 654.33,
+          "heapUsedMb": 12.05,
+          "heapTotalMb": 48.05,
+          "externalMb": 308.36,
+          "arrayBuffersMb": 306.06
+        },
+        "store": {
+          "sliceCount": 512,
+          "rawFileCount": 40,
+          "totalBytes": 268435456,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 21004080,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 196,
+          "rawEvictionCount": 0,
+          "redecodeCount": 140,
+          "inFlightCount": 0,
+          "sourceDocCount": 1,
+          "indexedSliceCount": 540
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "afterRelease": {
+        "label": "540_after_release",
+        "memory": {
+          "rssMb": 654.36,
+          "heapUsedMb": 10.45,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02
+        },
+        "store": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 196,
+          "rawEvictionCount": 0,
+          "redecodeCount": 140,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "mprCache": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    },
+    "longSessionChurn20AndReopen": {
+      "totalElapsedMs": 4803.68,
+      "memBeforeChurn": {
+        "rssMb": 654.36,
+        "heapUsedMb": 10.44,
+        "heapTotalMb": 46.3,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "memAfterChurn": {
+        "rssMb": 644.39,
+        "heapUsedMb": 10.54,
+        "heapTotalMb": 46.05,
+        "externalMb": 4.32,
+        "arrayBuffersMb": 2.02
+      },
+      "heapGrowthMb": 0.1,
+      "arrayBufferDeltaMb": 0,
+      "rssGrowthMb": -9.97,
+      "cycles": [
+        {
+          "cycle": 1,
+          "kind": "small_ct_65",
+          "builtMpr": true,
+          "cycleMs": 173.62,
+          "rssMb": 702.81,
+          "heapUsedMb": 10.41,
+          "heapTotalMb": 45.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 2,
+          "kind": "medium_mr_48",
+          "builtMpr": true,
+          "cycleMs": 159.57,
+          "rssMb": 700.92,
+          "heapUsedMb": 10.43,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 3,
+          "kind": "coronal_mr_24",
+          "builtMpr": true,
+          "cycleMs": 42,
+          "rssMb": 702.27,
+          "heapUsedMb": 10.42,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 4,
+          "kind": "large_ct_267",
+          "builtMpr": true,
+          "cycleMs": 499.84,
+          "rssMb": 702.06,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 5,
+          "kind": "small_ct_65",
+          "builtMpr": true,
+          "cycleMs": 165.98,
+          "rssMb": 704.06,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 45.8,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 6,
+          "kind": "medium_mr_48",
+          "builtMpr": true,
+          "cycleMs": 219.62,
+          "rssMb": 681.81,
+          "heapUsedMb": 10.48,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 7,
+          "kind": "coronal_mr_24",
+          "builtMpr": true,
+          "cycleMs": 43.99,
+          "rssMb": 687.77,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 8,
+          "kind": "large_ct_267",
+          "builtMpr": true,
+          "cycleMs": 492,
+          "rssMb": 640.94,
+          "heapUsedMb": 10.52,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 9,
+          "kind": "small_ct_65",
+          "builtMpr": true,
+          "cycleMs": 185.05,
+          "rssMb": 636.03,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 10,
+          "kind": "medium_mr_48",
+          "builtMpr": true,
+          "cycleMs": 167.2,
+          "rssMb": 637.56,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 46.3,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 11,
+          "kind": "coronal_mr_24",
+          "builtMpr": true,
+          "cycleMs": 47.68,
+          "rssMb": 644.94,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 12,
+          "kind": "large_ct_267",
+          "builtMpr": true,
+          "cycleMs": 527.44,
+          "rssMb": 640.64,
+          "heapUsedMb": 10.51,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 13,
+          "kind": "small_ct_65",
+          "builtMpr": true,
+          "cycleMs": 170.21,
+          "rssMb": 632.55,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 14,
+          "kind": "medium_mr_48",
+          "builtMpr": true,
+          "cycleMs": 154.18,
+          "rssMb": 632.94,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 15,
+          "kind": "coronal_mr_24",
+          "builtMpr": true,
+          "cycleMs": 43,
+          "rssMb": 636.36,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 16,
+          "kind": "large_ct_267",
+          "builtMpr": true,
+          "cycleMs": 458.63,
+          "rssMb": 643.92,
+          "heapUsedMb": 10.53,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 17,
+          "kind": "small_ct_65",
+          "builtMpr": true,
+          "cycleMs": 172.52,
+          "rssMb": 642.97,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 18,
+          "kind": "medium_mr_48",
+          "builtMpr": true,
+          "cycleMs": 155.25,
+          "rssMb": 643.45,
+          "heapUsedMb": 10.52,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 19,
+          "kind": "coronal_mr_24",
+          "builtMpr": true,
+          "cycleMs": 41.12,
+          "rssMb": 643.88,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        {
+          "cycle": 20,
+          "kind": "large_ct_267",
+          "builtMpr": true,
+          "cycleMs": 468.5,
+          "rssMb": 644.39,
+          "heapUsedMb": 10.54,
+          "heapTotalMb": 46.05,
+          "externalMb": 4.32,
+          "arrayBuffersMb": 2.02,
+          "storeAfter": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCacheAfter": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        }
+      ],
+      "reopenAfterRelease": {
+        "reopenedSlices": 267,
+        "firstSliceValid": true,
+        "reopenState": {
+          "label": "reopened_ct267_after_release",
+          "memory": {
+            "rssMb": 582.8,
+            "heapUsedMb": 12.45,
+            "heapTotalMb": 47.05,
+            "externalMb": 141.85,
+            "arrayBuffersMb": 139.55
+          },
+          "store": {
+            "sliceCount": 267,
+            "rawFileCount": 0,
+            "totalBytes": 139984896,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 1,
+            "indexedSliceCount": 267
+          },
+          "mprCache": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        },
+        "afterReopenRelease": {
+          "label": "after_reopen_release",
+          "memory": {
+            "rssMb": 582.81,
+            "heapUsedMb": 11.06,
+            "heapTotalMb": 46.8,
+            "externalMb": 4.32,
+            "arrayBuffersMb": 2.02
+          },
+          "store": {
+            "sliceCount": 0,
+            "rawFileCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 268435456,
+            "rawBytesTotal": 0,
+            "maxRawBytes": 134217728,
+            "maxRawBytesPerDoc": 67108864,
+            "evictionCount": 196,
+            "rawEvictionCount": 0,
+            "redecodeCount": 140,
+            "inFlightCount": 0,
+            "sourceDocCount": 0,
+            "indexedSliceCount": 0
+          },
+          "mprCache": {
+            "volumeCount": 0,
+            "totalBytes": 0,
+            "maxBytes": 536870912
+          }
+        }
+      }
+    }
+  },
+  "electronProcessMemory": {
+    "gpu": [
+      {
+        "id": "UI-TCIA-CT-267",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 442.83,
+          "processes": [
+            {
+              "pid": 3248,
+              "rssMb": 129.88,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3249,
+              "rssMb": 80.98,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3250,
+              "rssMb": 36.64,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3252,
+              "rssMb": 195.33,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 414.09,
+          "processes": [
+            {
+              "pid": 3248,
+              "rssMb": 125.41,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3249,
+              "rssMb": 62.36,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3250,
+              "rssMb": 36.59,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3252,
+              "rssMb": 189.73,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 619.7,
+          "processes": [
+            {
+              "pid": 3248,
+              "rssMb": 144.98,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3249,
+              "rssMb": 113.69,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3250,
+              "rssMb": 35.89,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3252,
+              "rssMb": 325.14,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      {
+        "id": "UI-SYNTH-CT-540-EVICTION",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 557.42,
+          "processes": [
+            {
+              "pid": 3328,
+              "rssMb": 118.89,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3329,
+              "rssMb": 137.69,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3330,
+              "rssMb": 30.36,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3332,
+              "rssMb": 270.48,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 574.16,
+          "processes": [
+            {
+              "pid": 3328,
+              "rssMb": 119.05,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3329,
+              "rssMb": 139,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3330,
+              "rssMb": 30.59,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3332,
+              "rssMb": 285.52,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 886.88,
+          "processes": [
+            {
+              "pid": 3328,
+              "rssMb": 181,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3329,
+              "rssMb": 99.2,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3330,
+              "rssMb": 30.25,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3332,
+              "rssMb": 576.42,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 40,
+          "rawEvictionCount": 0,
+          "redecodeCount": 12,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      {
+        "id": "UI-TCIA-MR-AXIAL-48",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 589.7,
+          "processes": [
+            {
+              "pid": 3379,
+              "rssMb": 154.84,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3380,
+              "rssMb": 165,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3381,
+              "rssMb": 39.27,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3383,
+              "rssMb": 230.59,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 590.52,
+          "processes": [
+            {
+              "pid": 3379,
+              "rssMb": 155.09,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3380,
+              "rssMb": 165.25,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3381,
+              "rssMb": 39.38,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3383,
+              "rssMb": 230.8,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 668.23,
+          "processes": [
+            {
+              "pid": 3379,
+              "rssMb": 167.41,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3380,
+              "rssMb": 165.73,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3381,
+              "rssMb": 39.38,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3383,
+              "rssMb": 295.72,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      {
+        "id": "UI-TCIA-MR-CORONAL-24",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 546.33,
+          "processes": [
+            {
+              "pid": 3426,
+              "rssMb": 147.77,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3427,
+              "rssMb": 159.67,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3428,
+              "rssMb": 39.02,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3430,
+              "rssMb": 199.88,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 552.94,
+          "processes": [
+            {
+              "pid": 3426,
+              "rssMb": 148.02,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3427,
+              "rssMb": 160.8,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3428,
+              "rssMb": 39.06,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3430,
+              "rssMb": 205.06,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 571.45,
+          "processes": [
+            {
+              "pid": 3426,
+              "rssMb": 155.45,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3427,
+              "rssMb": 160.23,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3428,
+              "rssMb": 39.06,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3430,
+              "rssMb": 216.7,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      {
+        "id": "UI-TCIA-CT-LIDC-65",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 602.05,
+          "processes": [
+            {
+              "pid": 3475,
+              "rssMb": 153.63,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3476,
+              "rssMb": 168.67,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3477,
+              "rssMb": 37.95,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3479,
+              "rssMb": 241.8,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 595.06,
+          "processes": [
+            {
+              "pid": 3475,
+              "rssMb": 153.81,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3476,
+              "rssMb": 169.48,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3477,
+              "rssMb": 38.06,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3479,
+              "rssMb": 233.7,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 705.41,
+          "processes": [
+            {
+              "pid": 3475,
+              "rssMb": 169.94,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3476,
+              "rssMb": 168.91,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3477,
+              "rssMb": 38.06,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3479,
+              "rssMb": 328.5,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    ],
+    "software": [
+      {
+        "id": "UI-TCIA-CT-267",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 500.55,
+          "processes": [
+            {
+              "pid": 3612,
+              "rssMb": 84.55,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3613,
+              "rssMb": 155.28,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3614,
+              "rssMb": 24.09,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3616,
+              "rssMb": 236.63,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 633.41,
+          "processes": [
+            {
+              "pid": 3612,
+              "rssMb": 84.13,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3613,
+              "rssMb": 220.88,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3614,
+              "rssMb": 24.59,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3616,
+              "rssMb": 303.81,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 734.23,
+          "processes": [
+            {
+              "pid": 3612,
+              "rssMb": 111.7,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3613,
+              "rssMb": 200.78,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3614,
+              "rssMb": 24.31,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3616,
+              "rssMb": 397.44,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      {
+        "id": "UI-SYNTH-CT-540-EVICTION",
+        "memPeakBeforeClose": {
+          "processCount": 4,
+          "totalRssMb": 668.08,
+          "processes": [
+            {
+              "pid": 3734,
+              "rssMb": 99.91,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3737,
+              "rssMb": 200.69,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3738,
+              "rssMb": 29.7,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3741,
+              "rssMb": 337.78,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterClose": {
+          "processCount": 4,
+          "totalRssMb": 628.72,
+          "processes": [
+            {
+              "pid": 3734,
+              "rssMb": 92.7,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3737,
+              "rssMb": 183.3,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3738,
+              "rssMb": 29.38,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3741,
+              "rssMb": 323.34,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "memAfterReopenClose": {
+          "processCount": 4,
+          "totalRssMb": 741.02,
+          "processes": [
+            {
+              "pid": 3734,
+              "rssMb": 99.16,
+              "comm": "Electron"
+            },
+            {
+              "pid": 3737,
+              "rssMb": 179.33,
+              "comm": "Electron Helper (GPU)"
+            },
+            {
+              "pid": 3738,
+              "rssMb": 24.42,
+              "comm": "Electron Helper"
+            },
+            {
+              "pid": 3741,
+              "rssMb": 438.11,
+              "comm": "Electron Helper (Renderer)"
+            }
+          ]
+        },
+        "closeStoreStats": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 40,
+          "rawEvictionCount": 0,
+          "redecodeCount": 12,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "closeMprStats": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    ]
+  }
+}

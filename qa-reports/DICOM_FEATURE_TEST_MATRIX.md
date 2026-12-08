@@ -1,33 +1,65 @@
-# SlideFlow Studio — DICOM Feature & Differential Qualification Test Matrix
+# DICOM Feature & UI Verification Matrix
 
-- **Code Commit Tested:** `0067c59` (`qa/full-product-dicom-performance-qualification`)
-- **Independent Reference:** `pydicom 3.0.2` + `numpy 2.5.5` + `pillow 13.0.0` + `pylibjpeg 2.1.0` (`libjpeg 2.5.0`, `openjpeg 2.6.0`) + `python-gdcm 3.2.6`
-- **Machine-Readable Counterpart:** [test-results.json](test-results.json)
+- **Run ID:** `QA-CLOSURE-20261208T200012Z`
+- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
+- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
+- **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
+- **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-## 1. Test Case Execution Table
+Generated directly from `test-results.json` (`runId: QA-CLOSURE-20261208T200012Z`).
 
-| Test ID | Feature | Dataset | Preconditions | Expected Result | Actual Result | Status | Evidence Location | Relevant Commit | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `DIFF-FILES-SUPPORTED` | DICOM Part 10 Parser, Pixel Decoding, Modality Units & Polarity | `525` valid supported-TS files (`tcia_lidc_ct_small_65`, `tcia_sts_ct_large_267`, `tcia_sts_mr_axial_48`, `tcia_prostate_mr_coronal_24`, `tcia_rider_phantom_mri_70`, `pydicom_data_mit`, `uavila`, `gdcm`, `synthetic`) | `transferSyntaxUid` in `{Implicit LE, Explicit LE, Explicit BE, RLE, JPEG Baseline}` | Metadata (`Rows`, `Cols`, `Frames`, `Bits`, `Slope`, `Intercept`, `IOP`, `IPP`, `PixelSpacing`), raw/rescaled pixel samples (`<= 1e-2`), `CT->HU`, `MR->SI`/`normalized`, `MONOCHROME1` invert match `pydicom` | `522` exact PASS; `3` upstream malformed/quirk fixtures flagged explicitly | **PASS** | [dataset-manifest.json](dataset-manifest.json) | `0067c59` | Quirks: `IM-0001-0066` trailing bytes, `ExplicitVR...ShadowElements` implicit shadow tags, `gdcm-CT-MONO2-8-abdo` `[0.2,0,0.2]` spacing. |
-| `DIFF-TS-UNSUPPORTED` | Unsupported Compression Fail-Closed | `15` unsupported-TS files (JPEG 2000, JPEG-LS, JPEG Lossless, JPEG Extended, Deflated Explicit VR LE) | Outside offline TS whitelist | `describeTransferSyntax.supported === false`, `unsupportedCodecReason` set or controlled throw, `pixels === undefined`, scrubber refuses rewrite | `15 / 15` safely rejected with `0` crashes or fabricated pixels | **PASS** | [15_rejected_j2k_safe.png](evidence/screenshots/15_rejected_j2k_safe.png) | `0067c59` | By-design fail-closed safety behavior. |
-| `DIFF-MALFORMED` | Malformed / Truncated / Overflow Parser Security | `truncated_pixel_data.dcm`, `dos_huge_dimensions.dcm`, `unknown_transfer_syntax.dcm` | Adversarial header lengths/TS | Explicit bounded error; `0` DoS allocations | `3 / 3` safely rejected (`Invalid or excessive DICOM Rows`, `Truncated DICOM element`, `Unsupported or unknown`) | **PASS** | [16_rejected_truncated_safe.png](evidence/screenshots/16_rejected_truncated_safe.png) | `0067c59` | Verified zero huge allocations. |
-| `DIFF-DICOMDIR-GDCM` | `DICOMDIR` Safe Handling on Encrypted File | `gdcm_data_sample/DICOMDIR` (`30 80 ...` ASN.1 PKCS#7) | Upstream GDCM encrypted fixture | Safe empty return without throw/traversal | Returned `0` entries safely (`Unencrypted DICOMDIR` tested in `tests/dicomFoundation.test.ts`) | **PASS** | `tests/dicomFoundation.test.ts` | `4b5d1bc` | Upstream `gdcmData/DICOMDIR` is PKCS#7 `envelopedData`. |
-| `DIFF-SERIES-TCIA_LIDC_CT_SMALL_65` | Small CT Folder Scan, Sort, 3D MPR, Slabs & ROI | `tcia_lidc_ct_small_65` (`65` slices `512×512`) | Contains `LICENSE` + `65` `.dcm` files | Skips `LICENSE`, matches `numpy` order & dims (`512×512×65`), `centerVal = 69.0`, Axial 3-slice `MIP`/`MinIP`/`Avg`, `HU` ROI | Exact match (`mpr = true`, `compatible = true`, `14` center/ROI/order checks pass) | **PASS** | [performance-results.json](performance-results.json) | `0067c59` | `buildMs = 43.08 ms` |
-| `DIFF-SERIES-TCIA_STS_CT_LARGE_267` | Large Clinical CT Folder Scan, Sort, 3D MPR (`267 MiB`) & ROI | `tcia_sts_ct_large_267` (`267` slices `512×512`) | Requires `512 MiB` MPR limit (`0067c59`) | Matches `numpy` order & dims (`512×512×267`), `centerVal = -1000.0 HU`, 3-slice `MIP`/`MinIP`/`Avg`, `HU` ROI | Exact match (`mpr = true`, `buildMs = 145.17 ms`) | **PASS** | [performance-results.json](performance-results.json) | `0067c59` | Previously failed at `256 MB` limit before `0067c59`. |
-| `DIFF-SERIES-TCIA_STS_MR_AXIAL_48` | Axial MR Scan, Sort, 3D MPR & `SI` Units | `tcia_sts_mr_axial_48` (`48` slices `512×512`) | Standard axial MR (`8.0 mm` step) | Matches `numpy` order & dims (`512×512×48`), `valueUnit = 'SI'`, `isHounsfield = false`, `SI` ROI | Exact match (`mpr = true`, `buildMs = 31.82 ms`) | **PASS** | [performance-results.json](performance-results.json) | `0067c59` | MR never labeled `HU`. |
-| `DIFF-SERIES-TCIA_PROSTATE_MR_CORONAL_24` | Coronal MR Scan, Non-Axial MPR, Slabs & `'normalized'` Units | `tcia_prostate_mr_coronal_24` (`24` slices `256×256`) | Coronal IOP, `RescaleType = "normalized"` | `acquisitionPlane = 'coronal'`, `dims = 256×256×24`, `valueUnit = 'normalized'`, `isHounsfield = false`, 3-slice coronal slab | Exact match (`mpr = true`, `buildMs = 9.73 ms`) | **PASS** | [14_tcia_real_mr_coronal.png](evidence/screenshots/14_tcia_real_mr_coronal.png) | `0067c59` | Real clinical non-axial MR validation. |
-| `DIFF-SERIES-TCIA_RIDER_PHANTOM_MRI_70` | Real Duplicate-Position Phantom Reject (`MultiFlip T1`) | `tcia_rider_phantom_mri_70` (`70` slices `512×512`) | Multi-flip series shares IPP (`0.0000 mm` step) | 2D viewing succeeds; `validateSeriesForMpr` rejects cleanly without corrupted volume | Rejected cleanly (`Duplicate or coincident slice positions detected between slices 1 and 2`) | **PASS** | [performance-results.json](performance-results.json) | `0067c59` | Prevents multi-flip interleave corruption in MPR. |
-| `DIFF-SERIES-SYNTHETIC_SAGITTAL_MR_5SLICES` | Sagittal MR Acquisition + Unsigned `>32767` + `Float32` | `synthetic_sagittal_mr_5slices` (`5` slices `24×24`) | `uint16` `45000` marker at center | `acquisitionPlane = 'sagittal'`, `centerVal = 45000` (`Float32`, no `Int16` clip), `SI` unit | Exact match (`mpr = true`) | **PASS** | `tests/dicomReliabilityHardening.test.ts` | `0067c59` | Synthetic controlled truth. |
-| `DIFF-SERIES-SYNTHETIC_ENHANCED_MULTIFRAME_CT` | Enhanced Multi-Frame CT Functional Groups (`5200,9229`/`9230`) | `enhanced_ct_8f.dcm` (`8` frames, `32×32`) | Per-frame IPP, shared IOP/Spacing/Rescale | Extracts `8` slides with per-frame geometry, `800 HU` center, builds `32×32×8` MPR | Exact match (`mpr = true`) | **PASS** | [12_dicom_enhanced_mpr_mip.png](evidence/screenshots/12_dicom_enhanced_mpr_mip.png) | `0067c59` | Also verified visually in Electron `MprViewer`. |
-| `DIFF-SERIES-SYNTHETIC_ADVERSARIAL_*` (4 folders) | Adversarial Irregular Spacing, Duplicate, Missing IPP, 20° Oblique Rejection | `irregular_spacing`, `duplicate_slice`, `missing_geometry`, `oblique_20deg` | Invalid MPR geometry conditions | All 4 return `validateSeriesForMpr().compatible === false` | All 4 cleanly rejected (`4 / 4` PASS) | **PASS** | `tests/dicomReliabilityHardening.test.ts` | `0067c59` | Confirmed safe failure over silent distortion. |
-| `DIFF-ZLOCK-STS010` | Cross-Modality Patient-Space Z-Lock | Paired `STS_010` `tcia_sts_mr_axial_48[38]` <-> `tcia_sts_ct_large_267` | Overlap range `[+29.18, +158.28] mm` | Nearest CT slice within `<= 4.0 mm` | `mrZ = 86.283 mm` -> CT index `18` (`ctZ = 88.040 mm`, **`delta = 1.757 mm`**) | **PASS** | `src/shared/clinicalTools.ts` | `0067c59` | Verified across real same-patient TCIA CT+MR. |
-| `UI-PPTX-READ` .. `UI-120-SLIDES` (`9` flows) | Electron PPTX, Search, Teaching Case, Edit, Annotations, Smart Board, Presenter+Audience Sync, Settings/Updater, 120-Slide Deck | `SlideFlow_Showcase.pptx` & `Large_120_Slides_Deck.pptx` | Rebuilt `dist/` & `dist-electron/` | Renders non-zero canvases & target UI, `0` uncaught exceptions | All `9 / 9` flows passed (`0` exceptions, 120-slide load `830 ms`) | **PASS** | [01–10 screenshots](evidence/screenshots/) | `0067c59` | Full logs in `qa-reports/evidence/logs/`. |
-| `UI-DICOM-ENHANCED-MPR` | Electron DICOM 2D (`Lung`, `Invert`, `PHI Masked`, `MPR 3D`, Axial/Coronal/Sagittal canvases) | `enhanced_ct_8f.dcm` | CLI launch in Electron | `1600` non-zero pixels, `PHI Masked`, `MPR 3D` opens `11` canvases showing `800 HU` crosshair | Rendered cleanly (`0` exceptions) | **PASS** | [11](evidence/screenshots/11_dicom_enhanced_2d.png), [12](evidence/screenshots/12_dicom_enhanced_mpr_mip.png) | `0067c59` | Left sidebar DICOM thumbnails fixed. |
-| `UI-TCIA-REAL-CT` & `UI-TCIA-REAL-MR` | Electron Real Public TCIA CT & Coronal MR + Sidebar Thumbnails | LIDC `Im 63` & Prostate `T2W_TSE_COR Im 13` | CLI launch in Electron | Both main canvas & left sidebar thumbnail show real anatomy + `PHI Masked` + unit calibration | Visually verified real CT abdomen & Coronal MR pelvis (`0` exceptions) | **PASS** | [13](evidence/screenshots/13_tcia_real_ct.png), [14](evidence/screenshots/14_tcia_real_mr_coronal.png) | `0067c59` | Confirm fix of thumbnail bug from Run 1. |
-| `UI-REJECT-J2K` & `UI-REJECT-TRUNC` | Electron UI Fail-Closed Notices on Compressed/Truncated Input | `nema-ct1_j2ki.dcm`, `truncated_pixel_data.dcm` | CLI launch in Electron | Graceful on-canvas codec message / toast error, app stays responsive, `0` exceptions | Verified on canvas & toast (`0` exceptions) | **PASS** | [15](evidence/screenshots/15_rejected_j2k_safe.png), [16](evidence/screenshots/16_rejected_truncated_safe.png) | `0067c59` | No renderer freeze or blank crash. |
-| `VITEST-ALL-26` | Automated Regression Suite (`26` files, `205` tests) | Repo synthetic suites | Commit `0067c59` | All suites pass without skips | `26/26` files, `205/205` tests passed (`3.13s`) | **PASS** | `tests/*.test.ts` | `0067c59` | Includes Phase 8 regression tests. |
-| `PLAT-WIN-PKG` | Windows `x64` Dir/NSIS Packaging & Explorer Associations | N/A | Requires Windows host / Wine | Build & verify Windows artifacts | `NOT RUN` on macOS `arm64` host (`NO_WINE`) | **NOT TESTED** | [KNOWN_ISSUES_AND_LIMITATIONS.md](KNOWN_ISSUES_AND_LIMITATIONS.md) | `0067c59` | Disclosed honestly; not counted as PASS. |
-| `HW-SMARTBOARD` | Physical Smart Board Multi-Touch & Stylus Hardware | N/A | Requires Smart Board + projector hardware | Physical touch/palm/eraser tail check | `NOT RUN` without hardware | **NOT TESTED** | [KNOWN_ISSUES_AND_LIMITATIONS.md](KNOWN_ISSUES_AND_LIMITATIONS.md) | `0067c59` | Disclosed honestly; not counted as PASS. |
-| `HW-LIVE-UPDATER` | End-to-End Signed OTA Download & App Restart | N/A | Signed GitHub Release + installed app | Auto-download, verify SHA-512 & restart | `BLOCKED` in local unsigned dev run | **BLOCKED** | [09_settings_updater.png](evidence/screenshots/09_settings_updater.png) | `0067c59` | UI & offline blockmap simulator pass. |
+## Differential Validation vs pydicom 3.0.2 + numpy 2.5.5
+
+- **Total Files Checked:** 1084
+- **Supported Files Passed:** 1062 / 1065 (Failed: 3)
+- **Unsupported Transfer Syntaxes Rejected Fail-Closed:** 15
+- **Malformed / Traversal Files Rejected Fail-Closed:** 3
+- **DICOMDIR Manifests Verified (Safe Join / Traversal Rejected):** 1
+- **Series Checked:** 12 / 12 PASS
+- **Unexpected Discrepancies:** 0
+- **Known Upstream Malformed Conformance Fixtures Documented:** 4
+- **CT <-> MR Spatial Z-Lock (`tcia_sts_mr_axial_48` <-> `tcia_sts_ct_large_267`):** `PASS` (MR slice 38 at z=86.28 mm -> CT slice 18 at z=88.04 mm, delta=1.76 mm)
+
+| Series Group | Files | Slides | MPR Compatible | Eviction Restore | Status |
+| --- | --- | --- | --- | --- | --- |
+| tcia_lidc_ct_small_65 | 65 | 65 | Yes | FAIL | PASS |
+| tcia_sts_ct_large_267 | 267 | 267 | Yes | FAIL | PASS |
+| tcia_sts_mr_axial_48 | 48 | 48 | Yes | FAIL | PASS |
+| tcia_prostate_mr_coronal_24 | 24 | 24 | Yes | FAIL | PASS |
+| tcia_rider_phantom_mri_70 | 70 | 70 | No (Duplicate or coincident slice positions detected between slices 1 and 2.) | FAIL | PASS |
+| synthetic_large_ct_540_eviction | 540 | 540 | No (MPR 3D volume allocation (512×512×540×4 bytes) exceeds 512 MB limit.) | PASS | PASS |
+| synthetic_sagittal_mr_5slices | 5 | 5 | Yes | FAIL | PASS |
+| synthetic_enhanced_multiframe_ct | 1 | 8 | Yes | FAIL | PASS |
+| synthetic_adversarial_irregular_spacing | 4 | 4 | No (Irregular slice spacing or missing slice gap detected between slices 1 and 2 (2.000 mm vs expected 2.667 mm).) | FAIL | PASS |
+| synthetic_adversarial_duplicate_slice | 4 | 4 | No (Duplicate or coincident slice positions detected between slices 2 and 3.) | FAIL | PASS |
+| synthetic_adversarial_missing_geometry | 4 | 4 | No (Slice 4 is missing ImagePositionPatient (0020,0032); cannot reconstruct 3D geometry from SliceThickness alone.) | FAIL | PASS |
+| synthetic_adversarial_oblique_20deg | 4 | 4 | No (Oblique or double-oblique image plane orientation is not supported for orthogonal 3D MPR grid reconstruction without oblique resampling.) | FAIL | PASS |
+
+### Known Upstream Malformed / Non-Standard Conformance Fixtures
+
+| File | Classification | Observed Conformance Behavior |
+| --- | --- | --- |
+| gdcm_data_sample/DICOMDIR | DICOMDIR | entries=0, traversal=false |
+| gdcm_data_sample/ExplicitVRforPublicElementsImplicitVRforShadowElements.dcm | NONSTANDARD_CONFORMANCE | slope 1.411233 !== 1 |
+| gdcm_data_sample/IM-0001-0066.dcm | UNEXPECTED_PARSE_ERROR | Truncated DICOM element (6D00,6800): declared 1711302656 bytes exceeds remaining 8829 bytes. |
+| uavila_dicom_test_files/files/gdcm-CT-MONO2-8-abdo.dcm | NONSTANDARD_CONFORMANCE | pixelSpacing mismatch |
+
+## Real Electron UI Qualification Runs (GPU Metal + Software Baseline)
+
+- **GPU Mode (`(native GPU acceleration enabled)`):** 7/7 workflows PASS
+- **Software Baseline (`--disable-gpu --no-sandbox`):** 2/2 workflows PASS
+
+| Mode | Workflow ID | Slides | Assertions | Open Latency | Audience Sync | Status | Exceptions |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPU | UI-TCIA-CT-267 | 267 | 13/13 | 729.09 ms | 731.78 ms | PASS | 0 |
+| GPU | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 1164.63 ms | 1094.34 ms | PASS | 0 |
+| GPU | UI-TCIA-MR-AXIAL-48 | 48 | 12/12 | 207.67 ms | 648.45 ms | PASS | 0 |
+| GPU | UI-TCIA-MR-CORONAL-24 | 24 | 12/12 | 103.62 ms | 630.8 ms | PASS | 0 |
+| GPU | UI-TCIA-CT-LIDC-65 | 65 | 12/12 | 225.17 ms | 747.18 ms | PASS | 0 |
+| GPU | UI-REJECT-J2K | - | PASS | - | - | PASS | 0 |
+| GPU | UI-REJECT-TRUNC | - | PASS | - | - | PASS | 0 |
+| SOFTWARE | UI-TCIA-CT-267 | 267 | 13/13 | 462.45 ms | 1740.53 ms | PASS | 0 |
+| SOFTWARE | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 1088.86 ms | 1289.62 ms | PASS | 0 |

@@ -1,0 +1,1819 @@
+{
+  "id": "UI-TCIA-CT-267",
+  "name": "Real Public TCIA 267-Slice 512x512 CT Full UI + MPR + Multi-Study Switch + Audience",
+  "mode": "gpu",
+  "launchFlags": [
+    "(default GPU enabled)"
+  ],
+  "gpuInfo": {
+    "glVendor": "Google Inc. (Apple)",
+    "glRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"
+  },
+  "startupMs": 655,
+  "expectedSlides": 267,
+  "expectedFiles": 267,
+  "openMs": 729.09,
+  "scrubLatencyMs": {
+    "count": 20,
+    "minMs": 15.29,
+    "p50Ms": 23.16,
+    "p95Ms": 25.2,
+    "maxMs": 46.01,
+    "meanMs": 23.77
+  },
+  "rafFrameTimeMs": {
+    "count": 41,
+    "minMs": 15.6,
+    "p50Ms": 16.7,
+    "p95Ms": 17.6,
+    "maxMs": 17.7,
+    "meanMs": 16.66
+  },
+  "mprPlaneUpdateMs": {
+    "count": 10,
+    "minMs": 32.54,
+    "p50Ms": 33.26,
+    "p95Ms": 34.63,
+    "maxMs": 60.68,
+    "meanMs": 36.08
+  },
+  "mprSlabSwitchMs": {
+    "count": 4,
+    "minMs": 35.02,
+    "p50Ms": 48.95,
+    "p95Ms": 50.62,
+    "maxMs": 66.11,
+    "meanMs": 50.18
+  },
+  "audienceSyncMs": 731.78,
+  "memPeakBeforeClose": {
+    "processCount": 4,
+    "totalRssMb": 442.83,
+    "processes": [
+      {
+        "pid": 3248,
+        "rssMb": 129.88,
+        "comm": "Electron"
+      },
+      {
+        "pid": 3249,
+        "rssMb": 80.98,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 3250,
+        "rssMb": 36.64,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 3252,
+        "rssMb": 195.33,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterClose": {
+    "processCount": 4,
+    "totalRssMb": 414.09,
+    "processes": [
+      {
+        "pid": 3248,
+        "rssMb": 125.41,
+        "comm": "Electron"
+      },
+      {
+        "pid": 3249,
+        "rssMb": 62.36,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 3250,
+        "rssMb": 36.59,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 3252,
+        "rssMb": 189.73,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterReopenClose": {
+    "processCount": 4,
+    "totalRssMb": 619.7,
+    "processes": [
+      {
+        "pid": 3248,
+        "rssMb": 144.98,
+        "comm": "Electron"
+      },
+      {
+        "pid": 3249,
+        "rssMb": 113.69,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 3250,
+        "rssMb": 35.89,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 3252,
+        "rssMb": 325.14,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "status": "PASS",
+  "assertions": [
+    {
+      "step": "1_open_full_series",
+      "status": "PASS",
+      "openMs": 729.09,
+      "slideCount": 267,
+      "worker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "store": {
+        "sliceCount": 267,
+        "rawFileCount": 0,
+        "totalBytes": 139984896,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 267
+      }
+    },
+    {
+      "step": "2_first_slice_render",
+      "status": "PASS",
+      "totalLargeCanvases": 3,
+      "nonBlankCanvases": 1,
+      "maxUniqueLumas": 9,
+      "signature": "29853:",
+      "rect": {
+        "x": 237,
+        "y": 134,
+        "width": 797,
+        "height": 567
+      }
+    },
+    {
+      "step": "3_first_mid_last_navigation",
+      "status": "PASS",
+      "midJump": {
+        "ok": true,
+        "ms": 61.4,
+        "uniqueLumas": 68
+      },
+      "lastJump": {
+        "ok": true,
+        "ms": 31.7,
+        "uniqueLumas": 133
+      },
+      "backFirstJump": {
+        "ok": true,
+        "ms": 30.4,
+        "uniqueLumas": 9
+      }
+    },
+    {
+      "step": "4_fast_keyboard_scrub_and_raf",
+      "status": "PASS",
+      "scrubLatencyMs": {
+        "count": 20,
+        "minMs": 15.29,
+        "p50Ms": 23.16,
+        "p95Ms": 25.2,
+        "maxMs": 46.01,
+        "meanMs": 23.77
+      },
+      "rafFrameTimeMs": {
+        "count": 41,
+        "minMs": 15.6,
+        "p50Ms": 16.7,
+        "p95Ms": 17.6,
+        "maxMs": 17.7,
+        "meanMs": 16.66
+      }
+    },
+    {
+      "step": "5_mouse_wheel_and_cdp_touch_scrub",
+      "status": "PASS",
+      "wheelOk": true,
+      "touchScrubOk": true
+    },
+    {
+      "step": "7_wl_presets_drag_and_invert",
+      "status": "PASS",
+      "sigBefore": "30316:",
+      "sigPreset": "2638430:",
+      "sigInvert": "8244348:"
+    },
+    {
+      "step": "8_filmstrip_thumbnails",
+      "status": "PASS",
+      "totalThumbCanvases": 267,
+      "sampledNonBlank": 3
+    },
+    {
+      "step": "9_bookmark_and_annotation",
+      "status": "PASS",
+      "bookmarked": true,
+      "penSelected": true
+    },
+    {
+      "step": "10_mpr_3d_crosshair_slabs_and_release",
+      "status": "PASS",
+      "mprReadyCanvases": 270,
+      "planesNonBlank": [
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 1
+        },
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 1
+        },
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 1
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 884,
+          "h": 1000,
+          "uniqueLumas": 21
+        },
+        {
+          "w": 706,
+          "h": 498,
+          "uniqueLumas": 31
+        },
+        {
+          "w": 706,
+          "h": 498,
+          "uniqueLumas": 28
+        }
+      ],
+      "mprPlaneUpdateMs": {
+        "count": 10,
+        "minMs": 32.54,
+        "p50Ms": 33.26,
+        "p95Ms": 34.63,
+        "maxMs": 60.68,
+        "meanMs": 36.08
+      },
+      "mprSlabSwitchMs": {
+        "count": 4,
+        "minMs": 35.02,
+        "p50Ms": 48.95,
+        "p95Ms": 50.62,
+        "maxMs": 66.11,
+        "meanMs": 50.18
+      },
+      "mprTelOpen": {
+        "volumeCount": 1,
+        "totalBytes": 279969792,
+        "maxBytes": 536870912
+      },
+      "mprTelClosed": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      }
+    },
+    {
+      "step": "11_audience_full_series_sync",
+      "status": "PASS",
+      "syncLatencyMs": 731.78,
+      "phase": "ready",
+      "verifiedFiles": 267,
+      "expectedFiles": 267,
+      "slideCount": 267,
+      "wlSyncedSignatureChanged": true,
+      "audWorker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "audStore": {
+        "sliceCount": 11,
+        "rawFileCount": 11,
+        "totalBytes": 5767168,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 5793470,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 11,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 267
+      },
+      "audExceptions": 0
+    },
+    {
+      "step": "12_multi_study_switch_and_audience_resync",
+      "status": "PASS",
+      "openDocCount": 3,
+      "switchedAudOk": true,
+      "rssMulti": {
+        "processCount": 5,
+        "totalRssMb": 592.86,
+        "processes": [
+          {
+            "pid": 3248,
+            "rssMb": 128.45,
+            "comm": "Electron"
+          },
+          {
+            "pid": 3249,
+            "rssMb": 73.56,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 3250,
+            "rssMb": 36.61,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 3252,
+            "rssMb": 196.42,
+            "comm": "Electron Helper (Renderer)"
+          },
+          {
+            "pid": 3260,
+            "rssMb": 157.81,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    },
+    {
+      "step": "13_close_and_release_resources",
+      "status": "PASS",
+      "afterCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "afterCloseMpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "memPeakBeforeClose": {
+        "processCount": 4,
+        "totalRssMb": 442.83,
+        "processes": [
+          {
+            "pid": 3248,
+            "rssMb": 129.88,
+            "comm": "Electron"
+          },
+          {
+            "pid": 3249,
+            "rssMb": 80.98,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 3250,
+            "rssMb": 36.64,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 3252,
+            "rssMb": 195.33,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "memAfterClose": {
+        "processCount": 4,
+        "totalRssMb": 414.09,
+        "processes": [
+          {
+            "pid": 3248,
+            "rssMb": 125.41,
+            "comm": "Electron"
+          },
+          {
+            "pid": 3249,
+            "rssMb": 62.36,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 3250,
+            "rssMb": 36.59,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 3252,
+            "rssMb": 189.73,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    },
+    {
+      "step": "14_reopen_after_close",
+      "status": "PASS",
+      "reopenSlideCount": 267,
+      "reopenNonBlankCanvases": 1,
+      "afterReopenCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "memAfterReopenClose": {
+        "processCount": 4,
+        "totalRssMb": 619.7,
+        "processes": [
+          {
+            "pid": 3248,
+            "rssMb": 144.98,
+            "comm": "Electron"
+          },
+          {
+            "pid": 3249,
+            "rssMb": 113.69,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 3250,
+            "rssMb": 35.89,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 3252,
+            "rssMb": 325.14,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    }
+  ],
+  "screenshots": [
+    "gpu_ct267_2d.png",
+    "gpu_ct267_mpr_slabs.png",
+    "gpu_ct267_audience.png"
+  ],
+  "exceptions": [],
+  "consoleErrors": []
+}

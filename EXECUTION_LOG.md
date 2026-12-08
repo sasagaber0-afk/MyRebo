@@ -1,11 +1,11 @@
 # SlideFlow Studio — Engineering Execution Log
 
-- **Current Branch:** `qa/full-product-dicom-performance-qualification` (branched from `fix/clinical-dicom-reliability` @ `4b5d1bc`; `feat/windows-migration` preserved at `fb03dac`)
+- **Current Branch:** `fix/dicom-scalability-and-audience-sync` (branched from `qa/full-product-dicom-performance-qualification` @ `c6f6eb2`; `fix/clinical-dicom-reliability` @ `4b5d1bc` & `feat/windows-migration` @ `fb03dac` preserved untouched)
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **DICOM Hardening Baseline Commit:** `fb03dac` (preserved untouched on `feat/windows-migration`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** **Full Product QA, DICOM Differential Validation & Performance Qualification Complete** (`0067c59` + `qa-reports/` Deliverables)
-- **Active Blockers:** Physical Windows Smart Board hardware, Wine/Windows runner (`package:win:dir` is `NOT RUN` on this macOS host), live signed GitHub Releases OTA testing (`BLOCKED` locally), and code-signing credentials are unavailable on this macOS host.
+- **Current Phase:** **QA Closure Complete — DICOM Scalability, Audience Sync & Real-Study UI Qualification** (`0f18cfb`, `runId: QA-CLOSURE-20261208T200012Z`)
+- **Active Blockers:** Physical multi-display hardware (Laptop + Smart Board + Projector), native Windows OS runtime verification / code-signing credentials (`package:win:dir` unpacked dir built cleanly on macOS `arm64`, but native Windows execution & signed NSIS installer remain host-gated), and 3D Slicer (`pydicom 3.0.2` + `numpy 2.5.5` used instead).
 
 ---
 
@@ -19,6 +19,20 @@
 ---
 
 ## Milestone History
+
+### [2026-12-08] QA Closure: DICOM Scalability, Audience Sync & Real-Study UI Qualification (`fix/dicom-scalability-and-audience-sync`) — Completed
+- **Code Commit / Run ID / Timestamp:** `0f18cfb` / `QA-CLOSURE-20261208T200012Z` (`generatedAt: 2026-12-08T20:00:12.826Z` across [qa-reports/test-results.json](qa-reports/test-results.json) & sibling JSON/Markdown reports)
+- **Completed Engineering Fixes:**
+  - **Worker-Backed Eviction Restoration & Explicit Memory Caps:** Added Web Worker decode offload (`src/engine/dicom/dicomDecodeWorker.ts`, `src/engine/dicom/dicomWorkerPool.ts`) and upgraded `DicomSliceStore` (`src/engine/dicom/dicomPixelPipeline.ts`) with persistent `sliceSources` indexing, bounded `maxDecodedBytes` (`256 MiB`) + explicit `maxRawBytes` (`128 MiB` global / `64 MiB` per-doc LRU), reference-counted file-level deduplication (`inFlightByFile`), `ensureSlice`/`ensureSlices`, `subscribeSliceReady`, `@deprecated` non-truncating `exportDocumentRawBuffers()`, and source-backed lazy loading (`loadDicomStudyFromSource` in `dicomSeries.ts`). Updated `SlideCanvas.tsx`, `SlideThumbnail.tsx`, `MprViewer.tsx` (`{ ignoreMissingPixels: true }` preflight + lazy restore + unmount `releaseMprVolume`), and `useDicomClinicalState.ts`.
+  - **Authorized On-Demand Audience DICOM Sync (Zero Base64 / Zero 180 MiB Truncation):** Created `src/main/dicomStudyBroker.ts`, `src/engine/dicom/audienceDicomSync.ts`, updated `src/main/syncCoordinator.ts`, `src/main/security/ipcAuthorization.ts` (strict `studio` vs `audience` channel role matrix + manifest/relay validation), `src/main/platform/launchArgs.ts` + `src/main/index.ts` (directory launch/second-instance handoff), `src/renderer/components/AudienceView.tsx`, and `src/renderer/App.tsx`.
+  - **Regression Tests:** Added `9` targeted closure tests in [tests/dicomScalabilityAndAudienceSync.test.ts](tests/dicomScalabilityAndAudienceSync.test.ts).
+- **Qualification & Validation Results (Single Run `QA-CLOSURE-20261208T200012Z`):**
+  - `npm run typecheck`: PASS (exit `0`, `0` errors across app, Electron, and QA scripts).
+  - `npm test`: PASS (**`27 / 27` test files, `214 / 214` tests**).
+  - `npm run build`, `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron`, `CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:dir`, and `CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:win:dir`: ALL exit `0` (`package.json` & `package-lock.json` unmodified).
+  - **Differential (`pydicom 3.0.2 + numpy 2.5.5`, `1,084` files incl. 540-slice eviction phantom):** `1,062` supported passed, `15` unsupported + `3` malformed fail-closed, `12 / 12` series + MPR PASS, `STS_010` Z-Lock `1.757 mm` PASS, `4` known upstream malformed conformance files documented explicitly, `0` unexpected discrepancies.
+  - **Node Performance & 20-Cycle Stress (`--expose-gc`):** Peak RSS `753.39 MiB`, Peak ArrayBuffers `423.55 MiB`, 540-slice eviction restore P50=`2.174 ms` / P95=`4.283 ms` (`80 / 80` markers matched), 20-cycle open/scrub/MPR/release churn delta: heap `+0.1 MiB`, `ArrayBuffers = 0.00 MiB`, RSS `-9.97 MiB`.
+  - **Electron Real-Study UI Qualification:** GPU mode (`ANGLE Metal Apple M1`) **`7 / 7` workflows PASS** & Software mode (`--disable-gpu --no-sandbox`) **`2 / 2` workflows PASS**, `0` uncaught exceptions (including full `267` CT, `540` CT eviction + Audience sync + `512 MiB` MPR cap fallback, `48` Axial MR, `24` Coronal MR, `65` LIDC CT, close/release `0 slices / 0 bytes / 0 MPR vols`, and reopen-after-close). All single-run reports live in [qa-reports/](qa-reports/).
 
 ### [2026-12-08] Full Product QA, Differential DICOM Validation & Performance Qualification (`qa/full-product-dicom-performance-qualification`) — Completed
 - **Completed Work:**

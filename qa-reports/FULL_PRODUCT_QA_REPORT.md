@@ -1,106 +1,121 @@
-# SlideFlow Studio — Full Product QA, DICOM Validation & Performance Qualification Report
+# SlideFlow Studio — QA Closure Final Qualification Report
 
-- **Product & Version:** SlideFlow Studio `v2.1.0`
-- **QA Branch:** `qa/full-product-dicom-performance-qualification`
-- **Code & Regression Commit Tested:** `0067c59`
-- **Protected Baseline Branches (Untouched):**
-  - `fix/clinical-dicom-reliability` @ `4b5d1bcab9cf60ff40778fe022362b36889e4d9a`
-  - `feat/windows-migration` @ `fb03dacd1a3a219b62e34695d17334a15507ed70`
-- **Test Environment:** Apple M1 (MacBookAir10,1, 8 cores: 4P + 4E, 7 GPU cores, Metal 4), `8 GB` RAM, `2560 × 1600` Retina display, macOS `27.2.1` (`Build 26B131`, `arm64`), Node `v22.23.4`, Chromium/Electron `35.7.5`
-- **Independent Reference Tooling (Non-Runtime QA Env Only):** `pydicom 3.0.2`, `numpy 2.5.5`, `pillow 13.0.0`, `pylibjpeg 2.1.0`, `pylibjpeg-libjpeg 2.5.0`, `pylibjpeg-openjpeg 2.6.0`, `python-gdcm 3.2.6`
-
-> **Important Scope Disclaimer:** This engagement is an **engineering quality assurance, differential validation, and performance qualification** exercise only. Automated suites, Electron CDP checks, and public de-identified research datasets do **not** establish clinical validation, diagnostic readiness, PACS conformance certification, or medical-device regulatory clearance.
+- **Run ID:** `QA-CLOSURE-20261208T200012Z`
+- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
+- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
+- **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
+- **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-## 1. Executive Qualification Summary
+## 1. Executive Summary
 
-| Metric | Verified Result | Notes |
-| --- | ---: | --- |
-| **Total Features Inventoried** | `32` | Across Document/Presentation, Annotations, DICOM & Medical Imaging, Smart Board & Interaction, Media & Platform |
-| **Fully Implemented** | `26` | Core PPTX/PDF/DICOM/MPR/Annotations/Clinical Tools/Media/Search/Settings |
-| **Partially Implemented / Platform-Gated** | `6` | Legacy `.ppt`, Cross-Series Z-Lock edge case, Physical Touch Gestures, Physical Smart Board Stylus, Windows OS File Associations, Live GitHub Updater |
-| **Placeholder-Only / Unavailable** | `0` / `0` | Zero mock-only UI stubs |
-| **Features Directly Tested (macOS + Engine)** | `28` | `28` exercised in Vitest, differential DICOM/MPR runner, or Electron CDP UI |
-| **Features Blocked / Not Tested on macOS** | `4` | `PLAT-WIN-PKG` (`NOT TESTED`), `HW-SMARTBOARD` (`NOT TESTED`), `HW-LIVE-UPDATER` (`BLOCKED` in local unsigned dev), physical touch multi-finger digitizer (`SB-01`) |
-| **QA Matrix Cases (`test-results.json`)** | `34` total | **`31` PASS · `0` FAIL · `1` BLOCKED · `2` NOT TESTED** *(blocked/not-tested never counted as PASS)* |
-| **Automated Unit & Integration Suite (`npm test`)** | `26 / 26` files | **`205 / 205` tests passed** (`3.13s`, `0` skipped, `0` failed) |
-| **Controlled DICOM QA Corpus** | `16` groups | **`544` files · `40` distinct SeriesInstanceUIDs · `594` frames · `242.40 MB` (`254,178,422` bytes)** |
-| **Differential DICOM File Checks** | `544` files | `522` non-quirk supported PASS, `15/15` unsupported TS fail-closed, `3/3` malformed fail-closed, `4` upstream GDCM quirk notes |
-| **Differential Series & 3D MPR Checks** | `11` folders | **`11 / 11` PASS** (including `267`-slice `512×512` TCIA CT MPR & paired `STS_010` `1.76 mm` Z-Lock) |
-| **Electron Cold / Warm Startup (M1 8 GB)** | `722 ms` / `613 ms` p50 | Samples: cold `[1743, 722, 583] ms`, warm `[589, 649, 613] ms` |
-| **DICOM Parse / Scrub / MPR Build (`267`-slice CT)** | `162.92 ms` / `1.40 ms` / `145.17 ms` | 200-slice scrub `p50 = 1.40 ms` (`p95 = 1.79 ms`) |
-| **15-Cycle CT/MR/Large-CT Stability Churn** | `+0.13 MB` Heap | `0.00 MB` `ArrayBuffer` growth (`530.61 -> 530.61 MB`), `-9.88 MB` RSS delta, `0` retained slices/volumes |
-| **Windows Packaging (`package:win:dir`)** | `NOT RUN` | macOS `arm64` host without Wine or Windows runner |
-| **Physical Smart Board Hardware** | `NOT TESTED` | Physical panel & dual-display hardware not attached |
+This report qualifies the remediation on branch `fix/dicom-scalability-and-audience-sync` (`0f18cfb`) against all identified DICOM scalability, Audience synchronization, and real clinical-size UI qualification requirements under a single coordinated run `QA-CLOSURE-20261208T200012Z`.
 
----
+- **Differential Validation (`pydicom` / `numpy`):** 1062/1084 supported files passed (15 unsupported + 3 malformed rejected fail-closed; 4 known upstream malformed conformance fixtures documented) with `0` unexpected discrepancies across all 12 clinical & adversarial series.
+- **GPU Electron UI Qualification (`ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`):** **7 / 7** workflows PASSED with **0** uncaught exceptions.
+- **Software Baseline Electron UI (`--disable-gpu --no-sandbox`):** **2 / 2** workflows PASSED with **0** uncaught exceptions.
+- **Engineering Boundary:** Qualification proves engineering correctness and stability on Apple M1 macOS within our tested corpus; it does **not** certify Windows physical Smart Board/projector hardware or clinical/diagnostic use.
 
-## 2. Full Application Feature Inventory (`32` Features)
+## 2. Build & Automated Validation Commands
 
-Full structured records appear in [test-results.json](test-results.json). Summary by domain:
+| Command | Exit Code | Status | Result Summary |
+| --- | --- | --- | --- |
+| npm run typecheck | 0 | PASS | tsc app + electron + scripts typecheck exited 0 |
+| npm test | 0 | PASS | Test Files 27 passed (27); Tests 214 passed (214) |
+| npm run build | 0 | PASS | Vite + tsc build:electron passed (built in 2.52s) |
+| SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron | 0 | PASS | Packaged Electron smoke boot passed with 0 exceptions |
+| CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:dir | 0 | PASS | macOS arm64 unpacked Electron dir bundle succeeded |
+| CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:win:dir | 0 | PASS | Windows x64 unpacked Electron dir bundle built on macOS arm64 (unsigned local build; native Windows execution still platform-gated) |
 
-| ID | Feature | UI Entry | Implementation Path | Status | Verification Evidence |
-| --- | --- | --- | --- | --- | --- |
-| `DOC-01` | `.pptx`/`.pptm`/`.ppsx` Open, Edit & Save | File menu / Drop | `pptxParser.ts`, `pptxWriter.ts`, `documentFactory.ts` | Fully Implemented | `tests/pptxRoundTrip.test.ts`, `UI-PPTX-READ`, `UI-EDIT` (PASS) |
-| `DOC-02` | Legacy `.ppt` Binary Extraction | File -> Open / Drop | `legacyPptParser.ts`, `WarningsDialog` | Partially Implemented | `tests/legacyAndPdf.test.ts` (text/notes w/ warning; not full Office shapes) |
-| `DOC-03` | PDF Open, Render & Lease Cleanup | File -> Open / `SlideCanvas` | `pdfParser.ts`, `audiencePdfController.ts`, `thumbnailCache.ts` | Fully Implemented | `tests/pdfLifecycle.test.ts`, `tests/pdfAndSamples.test.ts` (PASS) |
-| `DOC-04` | Zoom (`10–3600%`), Pan & Doc Tabs | `TopBar`, `BottomBar`, `SlideCanvas` | `zoomEngine.ts`, `imagePyramid.ts`, `slideRenderer.ts` | Fully Implemented | `tests/zoomEngine.test.ts`, `UI-120-SLIDES` (PASS) |
-| `DOC-05` | Drag-and-Drop Import (incl. DICOM & Media) | Root window drop target | `App.tsx` (`handleDropOnApp`), `documentLoader.ts` | Fully Implemented | **Fixed in `0067c59`**; builds cleanly; OS file-drop event verified at code/load level |
-| `DOC-06` | Multi-Display Presenter & Audience Output | `TopBar` Presenter / More menu | `PresenterDashboard.tsx`, `AudienceView.tsx`, `displayManager.ts`, `syncCoordinator.ts` | Fully Implemented | `tests/audienceSync.test.ts`, `UI-PRESENTER-AUDIENCE` (PASS) |
-| `DOC-07` | Export PDF / PNG / JPEG & Print | File -> Export / Print | `ExportDialog`, `exportEngine.ts`, `main/index.ts` (`app:print`) | Fully Implemented | `tests/pptxRoundTrip.test.ts`, `tests/performanceAndLeaks.test.ts` (PASS) |
-| `ANN-01` | 22 Annotation, Focus & Measurement Tools | `FloatingAnnotationDock` | `AnnotationToolbar.tsx`, `SlideCanvas.tsx`, `annotationEngine.ts` | Fully Implemented | `tests/canvasToolsAndEraser.test.ts`, `UI-ANNOTATIONS` (PASS) |
-| `ANN-02` | 5 Medical Annotation Layers & Locks | Layer Switcher | `annotationEngine.ts`, `documentModel.ts` | Fully Implemented | `tests/teachingSession.test.ts`, `tests/clinicalMeasurementsAndCases.test.ts` (PASS) |
-| `ANN-03` | Full & Partial Stroke Eraser | Eraser tool + mini-bar | `partialEraser.ts`, `SlideCanvas.tsx` | Fully Implemented | `tests/canvasToolsAndEraser.test.ts` (PASS) |
-| `ANN-04` | Undo/Redo & Presenter/Board Delta Sync | Toolbar / Shortcuts | `annotationEngine.ts`, `syncCoordinator.ts`, `ipc.ts` | Fully Implemented | `tests/sharedControlSync.test.ts` (PASS) |
-| `ANN-05` | `.sfsession` Persistence & Crash Recovery | File menu / `RecoveryDialog` | `teachingSession.ts`, `recoveryManager.ts`, `safeFileWrite.ts` | Fully Implemented | `tests/teachingSession.test.ts`, `tests/clinicalMeasurementsAndCases.test.ts` (PASS) |
-| `DIC-01` | DICOM Part 10 Parser & TS Whitelist | Open File / Folder / CLI | `dicomParser.ts`, `documentLoader.ts` | Fully Implemented | `DIFF-FILES-SUPPORTED`, `DIFF-TS-UNSUPPORTED`, `UI-REJECT-J2K`, `UI-REJECT-TRUNC` (PASS) |
-| `DIC-02` | 8/16-bit Pixel Decode & CT HU / MR SI Units | Canvas, MPR, ROI | `dicomParser.ts`, `dicomPixelPipeline.ts`, `dicomModel.ts` | Fully Implemented | `DIFF-FILES-SUPPORTED`, `0067c59` `RescaleType="US"` fix (PASS) |
-| `DIC-03` | W/L, VOI LUT (`LINEAR`/`LINEAR_EXACT`), Invert & MONO1/2 | `DicomToolbarStrip`, `SlideCanvas`, `MprViewer` | `computeDicomVoiLutParams`, `SlideCanvas.tsx`, `MprViewer.tsx` | Fully Implemented | **Fixed fractional drag in `0067c59`**, `UI-DICOM-ENHANCED-MPR` (PASS) |
-| `DIC-04` | Series Grouping, IPP/IOP Sort & Functional Groups | `Open DICOM Folder`, Series select | `dicomSeries.ts`, `dicomParser.ts`, `fileCapabilities.ts` | Fully Implemented | `DIFF-SERIES-*` (`11/11` PASS) |
-| `DIC-05` | `DICOMDIR` Index & Symlink Confinement | `Open DICOM Folder` | `dicomDir.ts`, `fileCapabilities.ts` | Fully Implemented | `tests/dicomFoundation.test.ts`, `tests/ipcSecurity.test.ts`, `DIFF-DICOMDIR-GDCM` (PASS) |
-| `DIC-06` | Corner PHI Mask, Burn-In Badge & Header Scrub | `DicomToolbarStrip` | `useDicomClinicalState.ts`, `scrubDicomMetadataBytes` | Fully Implemented | `tests/dicomFoundation.test.ts`, `UI-TCIA-REAL-CT`, `UI-TCIA-REAL-MR` (PASS) |
-| `DIC-07` | Slice Scrubbing, Filmstrip Thumbnails & Cache | Scrub / Wheel / Arrows / Sidebar | `SlideThumbnail.tsx`, `SlideCanvas.tsx`, `dicomPixelPipeline.ts` | Fully Implemented | **Fixed blank DICOM thumbnails & JPEG LRU cap in `0067c59`**, `perf` benchmarks (PASS) |
-| `DIC-08` | Orthogonal 3D MPR & MIP/MinIP/Avg Slabs | `MPR 3D` button -> `MprViewer` | `mprVolume.ts`, `MprViewer.tsx` | Fully Implemented | **Fixed `512 MiB` cap in `0067c59`**, `DIFF-SERIES-*`, `UI-DICOM-ENHANCED-MPR` (PASS) |
-| `DIC-09` | Cobb Angle, Ellipse/Polygon ROI & Ruler Cal | Annotation Dock | `clinicalTools.ts`, `SlideCanvas.tsx`, `slideRenderer.ts` | Fully Implemented | `tests/clinicalMeasurementsAndCases.test.ts`, `DIFF-SERIES-*` (PASS) |
-| `DIC-10` | Split/Quad Compare (`1×2`/`2×2`) & Z-Lock | Split View bar / Quick Dock | `App.tsx`, `findNearestSlideByPatientZ` | Partially Implemented | **Fixed QuickDock compareDoc length in `0067c59`**; Z-Lock verified (`1.76 mm`), skew limitation documented |
-| `DIC-11` | Teaching Case Vignette/Findings/Snapshots | `TopBar` Case button | `TeachingCasePanel.tsx`, `useDicomClinicalState.ts` | Fully Implemented | `UI-TEACHING`, `tests/clinicalMeasurementsAndCases.test.ts` (PASS) |
-| `SB-01` | Touch Gestures (Pinch / 3-Finger Pan / Swipes) | Touch input on Canvas | `gestureEngine.ts`, `SlideCanvas.tsx`, `AudienceView.tsx` | Partially Implemented | `tests/gesturesAndSettings.test.ts` (`PASS`); physical multi-touch hardware `NOT TESTED` |
-| `SB-02` | Smart Board Mode, Reach Dock & Stylus Policy | `TopBar` Smart Board | `SmartBoardWorkspace.tsx`, `smartBoardTouch.ts` | Partially Implemented | `UI-SMARTBOARD`, `tests/smartBoardMode.test.ts` (`PASS`); physical stylus hardware `NOT TESTED` |
-| `SB-03` | Pro Mouse & Controls Modes Popover | `TopBar` Controls & Modes | `ControlsModesPopover.tsx`, `controlsModes.ts` | Fully Implemented | `tests/controlsAndModes.test.ts` (PASS) |
-| `SB-04` | Operator / Board / Shared Authority Sync | Display Manager | `syncCoordinator.ts`, `App.tsx`, `AudienceView.tsx` | Fully Implemented | `tests/sharedControlSync.test.ts` (PASS) |
-| `MED-01` | Video/Audio/Ultrasound Playback & Sync | Insert/Open Media, Transport | `MediaOverlayPlayer.tsx`, `useMediaPlayback.ts`, `mediaPlayback.ts` | Fully Implemented | `tests/mediaPlayback.test.ts` (PASS) |
-| `SYS-01` | Global Search (Slides, Notes, Ann, Arabic) | `TopBar` Search / `Cmd+F` | `GlobalSearchBar.tsx`, `searchEngine.ts`, `searchIndex.ts` | Fully Implemented | `UI-SEARCH`, `tests/textFidelityAndSearch.test.ts` (PASS) |
-| `SYS-02` | Settings & Preferences Persistence | `TopBar` Settings | `Dialogs.tsx`, `settings.ts`, `recoveryManager.ts` | Fully Implemented | `UI-SETTINGS-UPDATER`, `tests/gesturesAndSettings.test.ts` (PASS) |
-| `SYS-03` | OS File Associations & Startup Arguments | CLI / Double-click open | `launchArgs.ts`, `main/index.ts`, `package.json` | Partially Implemented | macOS `Info.plist` & CLI launch verified (`PASS`); Windows Explorer `NOT TESTED` |
-| `SYS-04` | Auto-Updater & Differential Blockmap | Settings -> Updates | `UpdatePanel.tsx`, `updateManager.ts`, `differentialSimulator.ts` | Partially Implemented | `tests/updater.test.ts`, `UI-SETTINGS-UPDATER` (`PASS`); live signed OTA `BLOCKED` locally |
+## 3. Confirmed Fixed Defects
 
----
+| Defect Closed | Resolution | Primary Files | Observed Verification Evidence |
+| --- | --- | --- | --- |
+| DicomSliceStore >256 MiB LRU Eviction Permanently Lost Slices (`getSlice() -> null`) | Fixed | `src/engine/dicom/dicomPixelPipeline.ts`, `dicomWorkerPool.ts`, `dicomDecodeWorker.ts`, `SlideCanvas.tsx`, `SlideThumbnail.tsx`, `MprViewer.tsx` | 540-slice CT UI & Node eviction tests PASS: initial evictions=40, re-decoded restorations=12, 80/80 marker match=80/80 |
+| Audience Sync Silent 180 MiB Truncation & Main Base64 Bulk IPC | Fixed | `src/main/dicomStudyBroker.ts`, `src/engine/dicom/audienceDicomSync.ts`, `AudienceView.tsx`, `App.tsx`, `ipcAuthorization.ts` | Zero Base64 bulk transfers; 540-slice (270 MiB decoded) UI Audience sync PASS (540/540 verified files); stale sync generation & rapid switch recovery covered in Vitest + UI test 12 (PASS) |
+| Unbounded `rawFiles` Buffer Pinning on Disk-Backed Studies | Fixed | `src/engine/dicom/dicomSeries.ts`, `dicomPixelPipeline.ts`, `loadDicomStudyFromSource()` | External disk-backed open pins `rawBytesTotal=0` B while indexing all 267 frames under 64 MiB/doc & 128 MiB global raw LRU caps |
+| MPR Fails on Partially Evicted Cache (`validateSeriesForMpr` before `ensureSlices`) | Fixed | `src/engine/dicom/mprVolume.ts`, `MprViewer.tsx`, `diff_validate_slideflow.ts` | Preflight validates geometry with `{ ignoreMissingPixels: true }`, then restores missing frames via `ensureSlices`; verified on CT267/MR48/MR24/LIDC65 UI MPR + 540-slice >512 MiB safe 2D fallback (PASS) |
+| CLI / Second-Instance DICOM Directory Launch Support | Fixed | `src/main/platform/launchArgs.ts`, `src/main/index.ts` | All 5 Electron UI DICOM workflows open directories directly via CLI launch & second-instance handoff (plus fail-closed rejection on malformed/unsupported files) |
 
-## 3. Defects Found During Qualification & Fixes Applied (`0067c59`)
+## 4. Remaining Defects & Open Findings
 
-1. **[High — Fixed] `MAX_MPR_VOLUME_BYTES = 256 MB` blocked clinical CT series `>= 257` slices at `512×512`:**
-   - **Discovery:** TCIA `Soft-tissue-Sarcoma` `267`-slice `512×512` CT (`267 MiB` as `Float32Array`) failed `validateSeriesForMpr`.
-   - **Fix (`0067c59`):** Raised `MAX_MPR_VOLUME_BYTES` in `src/engine/dicom/mprVolume.ts` to `512 * 1024 * 1024` (`512 MiB`) and added regression test in `tests/dicomReliabilityHardening.test.ts`.
-   - **Re-Verification:** `tcia_sts_ct_large_267` now builds 3D MPR in `145.17 ms` (`512×512×267`), matching independent `numpy` voxel truth (`PASS`).
-2. **[Medium — Fixed] `RescaleType = "US"` (DICOM PS3.3 "Unspecified") suppressed CT `'HU'` unit semantics:**
-   - **Discovery:** Real public Enhanced CT `pydicom_data_mit/eCT_Supplemental.dcm` carries `RescaleType = "US"`, causing `resolveDicomValueUnit` (`src/shared/dicomModel.ts`) to return `{ unit: 'US', isHounsfield: false }`.
-   - **Fix (`0067c59`):** Treated `rtUpper === 'US'` identically to empty `RescaleType`, returning `{ unit: 'HU', isHounsfield: true }` for `CT` and `{ unit: 'SI', isHounsfield: false }` for `MR`, with regression assertions in `tests/dicomReliabilityHardening.test.ts`.
-3. **[Medium — Fixed] DICOM Left-Sidebar Thumbnails Rendered Blank Dark Navy Squares:**
-   - **Discovery:** Visual inspection of Electron screenshots (`11–14`) showed `SlideThumbnail.tsx` invoking `SlideRenderer` (which omits `dicomRuntimeStore` pixels).
-   - **Fix (`0067c59`):** Updated `src/renderer/components/SlideThumbnail.tsx` to render DICOM slices directly via `dicomRuntimeStore` + `renderDicomSliceToRgba` (disposing temporary canvases cleanly) and visually verified real anatomy in updated screenshots `13_tcia_real_ct.png` and `14_tcia_real_mr_coronal.png`.
-4. **[Medium — Fixed] `handleDropOnApp` Ignored Dropped `.dcm`/`.dicom`/`.ima` and Media Files:**
-   - **Discovery:** Feature audit of `src/renderer/App.tsx:3156` showed drag-and-drop only handled Office/PDF/images.
-   - **Fix (`0067c59`):** Batched dropped DICOM files into `loadDicomFilesIntoDocument` and routed video/audio formats into `loadDocumentFromBytes`.
-5. **[Medium — Fixed] Interactive W/L Drag Rounded Fractional `WindowWidth < 20`:**
-   - **Discovery:** Right-drag / touch W/L in `SlideCanvas.tsx:2225` and `MprViewer.tsx:252` clamped `Math.max(1, Math.round(...))`.
-   - **Fix (`0067c59`):** Preserved floating precision (`1e-4` step rounding, `>= 1e-6` floor) when initial `WindowWidth < 20`.
-6. **[Low — Fixed] Unbounded `dicomBitmapCacheRef` & Cross-Doc `QuickSmartBoardDock` Clamping:**
-   - **Fix (`0067c59`):** Added `32`-entry cap with `bmp.close?.()` in `SlideCanvas.tsx`, and switched `QuickSmartBoardDock` (`App.tsx:4625`) to use `compareDoc.slides`.
+| Finding | Classification | Observed Impact | Next Action |
+| --- | --- | --- | --- |
+| Windows Cross-Build (`package:win:dir`) on macOS ARM64 Host | Platform-Gated | Exited 0 on macOS arm64 (Windows x64 unpacked Electron dir bundle built on macOS arm64 (unsigned local build; native Windows execution still platform-gated)) | Build NSIS/portable Windows installer & run Windows DX11/Smart Board smoke on target Windows PC |
+| Physical Multi-Monitor EDID & Hardware Smart Board Touch/Stylus | Hardware-Gated | Single-display MacBook Air test host; Touch Scrub tested via CDP `Input.dispatchTouchEvent`, Windowed Audience via dual BrowserWindows | Execute final on-site doctor Smart Board + Projector physical display verification |
+| 3D Slicer Cross-Application Differential Check | Tooling Absent on Host | 3D Slicer is not installed on host; verified instead against `pydicom 3.0.2 + numpy 2.5.5` across all 1084 files and 12 clinical/adversarial series | Optional spot-check in 3D Slicer if clinical teaching partner requires Slicer comparison screenshots |
+| Known Upstream Malformed GDCM/uavila Conformance Fixtures | Known Conformance Edge | 4 intentionally/historically malformed test files (`gdcm_data_sample/DICOMDIR`, `gdcm_data_sample/ExplicitVRforPublicElementsImplicitVRforShadowElements.dcm`, `gdcm_data_sample/IM-0001-0066.dcm`, `uavila_dicom_test_files/files/gdcm-CT-MONO2-8-abdo.dcm`) fail closed or differ from partial pydicom reads; 0 unexpected discrepancies across clean clinical files | Documented in KNOWN_ISSUES_AND_LIMITATIONS.md; preserve fail-closed header/trailer validation |
 
----
+## 5. Features Actually Verified
 
-## 4. Platform & Hardware Non-Validation Disclosure
+| Feature / Capability | Method | Scope & Quantitative Result | Status |
+| --- | --- | --- | --- |
+| Automated Unit & Security Regression Suite (`npm test`) | Unit / Vitest | Test Files 27 passed (27); Tests 214 passed (214) (exit 0) | PASS |
+| 2D DICOM Parse, Pixel Decode & Fail-Closed Rejections | Differential (pydicom/numpy) | 1062 supported decode; 15 unsupported + 3 malformed rejected; 4 known upstream malformed documented; 0 unexpected discrepancies | PASS |
+| >256 MiB Eviction & Lazy Worker Restoration (540-slice CT) | Electron UI + Node | GPU & SW UI PASS; Node 80/80 marker match=80/80 | PASS |
+| 3D MPR (Axial/Coronal/Sagittal + Crosshairs + MIP/MinIP/AVG/Slice + >512 MiB Cap) | Electron UI + Diff | TCIA CT267, MR48, MR24, LIDC65 MPR 3D PASS; 540-slice 2D cap fallback PASS; unmount releases 0 vols | PASS |
+| Authorized On-Demand Audience Window Sync & Multi-Study Switch | Electron UI + Security | GPU & SW Windowed Audience verified all files + mid/last + W/L + multi-study tab switch | PASS |
+| CT <-> MR Spatial Z-Lock (`STS_010`) | Differential + Node | Delta Z = 1.76 mm across modality volumes | PASS |
+| UI Resource Release & Reopen-After-Close | Electron UI + Node | After close: 0 slices / 0 MPR vols; reopen PASS | PASS |
 
-- **Windows Validation Status:** `package:win:dir` and Windows NSIS installer execution are **`NOT RUN`** (host is macOS `arm64` without Wine or Windows runner). macOS validation does not prove Windows Explorer integration, Windows path handling in packaged installers, or Authenticode signing.
-- **Physical Smart Board Validation Status:** **`NOT TESTED`** (no physical interactive Smart Board display, capacitive/IR touch frame, or projector hardware attached). Automated pointer/mouse CDP workflows do not prove multi-finger hardware digitizer ergonomics or stylus tail erasers.
+## 6. Platform-Gated Features
+
+| Feature | Gate Reason | QA Mitigation |
+| --- | --- | --- |
+| Windows Signed NSIS Installer & Native Runtime | Unpacked `release/win-unpacked` built cleanly on macOS arm64; native Windows execution & code-signed NSIS installer remain host-gated | Execute built Windows binary and NSIS installer on target Windows x64 PC |
+| Windows ANGLE D3D11 / Multi-Display EDID Hotplug | Single-display Apple M1 macOS test host | macOS ANGLE Metal GPU & dual-window CDP IPC verified instead |
+| Physical Smart Board IR/Capacitive Pen + Projector Clone | No physical Smart Board or projector attached | CDP touch scrub & Audience dual-window control authority verified |
+
+## 7. Not-Tested Workflows
+
+| Workflow | Reason Not Executed |
+| --- | --- |
+| Lossy JPEG 2000 / JPEG-LS / MPEG Pixel Decoding | Intentionally unsupported transfer syntaxes fail closed with user compatibility notice (RLE Lossless `.1.2.5` supported offline) |
+| Live GitHub Releases Auto-Update Download & Signature Flash | Offline QA environment; Settings UI update tab verified present (`UI-SHOWCASE`) |
+| Clinical Diagnostic Reading / DICOM Part 14 GSDF Calibration | Non-diagnostic teaching software scope; excluded by mission boundaries |
+
+## 8. Performance Measurements (GPU vs Software vs Node)
+
+See full breakdown in [`PERFORMANCE_BENCHMARK_REPORT.md`](./PERFORMANCE_BENCHMARK_REPORT.md).
+
+| Workflow | Slides | Open (GPU) | Open (SW) | Scrub P50/P95 (GPU) | Scrub P50/P95 (SW) | MPR Plane/Slab (GPU) | Audience Sync (GPU) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| UI-TCIA-CT-267 | 267 | 729.09 ms | 462.45 ms | 23.16 / 25.2 ms | 74.4 / 144.09 ms | 33.26 / 48.95 ms | 731.78 ms |
+| UI-SYNTH-CT-540-EVICTION | 540 | 1164.63 ms | 1088.86 ms | 34.1 / 54.61 ms | 102.49 / 154.51 ms | 2D Fallback | 1094.34 ms |
+| UI-TCIA-MR-AXIAL-48 | 48 | 207.67 ms | Not Run in SW | 12.56 / 23.56 ms | - | 33.31 / 33.3 ms | 648.45 ms |
+| UI-TCIA-MR-CORONAL-24 | 24 | 103.62 ms | Not Run in SW | 12.83 / 13.84 ms | - | 33.35 / 33.23 ms | 630.8 ms |
+| UI-TCIA-CT-LIDC-65 | 65 | 225.17 ms | Not Run in SW | 12.71 / 23.05 ms | - | 33.34 / 33.36 ms | 747.18 ms |
+
+## 9. Memory & Leak Measurements
+
+See full breakdown in [`STABILITY_AND_MEMORY_REPORT.md`](./STABILITY_AND_MEMORY_REPORT.md).
+
+| Mode | Workflow | Peak OS RSS Before Close | OS RSS After Close | OS RSS After Reopen+Close | After Close SliceStore | After Close MPR |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPU | UI-TCIA-CT-267 | 442.83 MiB (4 procs) | 414.09 MiB | 619.7 MiB | 0 slices / 0 B | 0 vols |
+| GPU | UI-SYNTH-CT-540-EVICTION | 557.42 MiB (4 procs) | 574.16 MiB | 886.88 MiB | 0 slices / 0 B | 0 vols |
+| GPU | UI-TCIA-MR-AXIAL-48 | 589.7 MiB (4 procs) | 590.52 MiB | 668.23 MiB | 0 slices / 0 B | 0 vols |
+| GPU | UI-TCIA-MR-CORONAL-24 | 546.33 MiB (4 procs) | 552.94 MiB | 571.45 MiB | 0 slices / 0 B | 0 vols |
+| GPU | UI-TCIA-CT-LIDC-65 | 602.05 MiB (4 procs) | 595.06 MiB | 705.41 MiB | 0 slices / 0 B | 0 vols |
+| SOFTWARE | UI-TCIA-CT-267 | 500.55 MiB (4 procs) | 633.41 MiB | 734.23 MiB | 0 slices / 0 B | 0 vols |
+| SOFTWARE | UI-SYNTH-CT-540-EVICTION | 668.08 MiB (4 procs) | 628.72 MiB | 741.02 MiB | 0 slices / 0 B | 0 vols |
+
+## 10. Visual Evidence Screenshots (15 Captured)
+
+- [`gpu_01_pptx_showcase.png`](./evidence/screenshots/gpu_01_pptx_showcase.png)
+- [`gpu_ct267_2d.png`](./evidence/screenshots/gpu_ct267_2d.png)
+- [`gpu_ct267_audience.png`](./evidence/screenshots/gpu_ct267_audience.png)
+- [`gpu_ct267_mpr_slabs.png`](./evidence/screenshots/gpu_ct267_mpr_slabs.png)
+- [`gpu_ct540_audience_540slices.png`](./evidence/screenshots/gpu_ct540_audience_540slices.png)
+- [`gpu_ct540_evicted_restored.png`](./evidence/screenshots/gpu_ct540_evicted_restored.png)
+- [`gpu_ct65_lidc_2d.png`](./evidence/screenshots/gpu_ct65_lidc_2d.png)
+- [`gpu_ct65_lidc_mpr.png`](./evidence/screenshots/gpu_ct65_lidc_mpr.png)
+- [`gpu_mr24_coronal_2d.png`](./evidence/screenshots/gpu_mr24_coronal_2d.png)
+- [`gpu_mr24_coronal_mpr.png`](./evidence/screenshots/gpu_mr24_coronal_mpr.png)
+- [`gpu_mr48_2d.png`](./evidence/screenshots/gpu_mr48_2d.png)
+- [`gpu_mr48_audience.png`](./evidence/screenshots/gpu_mr48_audience.png)
+- [`gpu_mr48_mpr.png`](./evidence/screenshots/gpu_mr48_mpr.png)
+- [`gpu_reject_j2k.png`](./evidence/screenshots/gpu_reject_j2k.png)
+- [`gpu_reject_truncated.png`](./evidence/screenshots/gpu_reject_truncated.png)
