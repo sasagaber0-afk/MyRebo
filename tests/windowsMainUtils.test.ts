@@ -485,6 +485,40 @@ describe('T1 Platform Safety: safeWriteFileAtomic, launchArgs & StorageAndRecove
       )
     ).toBeNull();
   });
+
+  it('extractLaunchFilePath accepts DICOM and medical media extensions while rejecting executable/script types', () => {
+    const acceptCases = [
+      ['SlideFlow Studio.exe', '"C:\\Studies\\CT Chest\\slice_01.DCM"'],
+      ['SlideFlow Studio.exe', '\\\\PACS-SRV\\دراسات\\CT_001.dicom'],
+      ['SlideFlow Studio', '/Users/doctor/cardiac/cine_loop.ima'],
+      ['SlideFlow Studio', '/Users/doctor/echo.mp4'],
+      ['SlideFlow Studio.exe', 'D:\\Lectures\\Doppler\\heart_sound.wav'],
+      ['SlideFlow Studio.exe', 'D:\\Lectures\\Doppler\\ultrasound.webm'],
+    ];
+    for (const argv of acceptCases) {
+      const expected = argv[1].replace(/^"|"$/g, '');
+      expect(
+        extractLaunchFilePath(argv, {
+          existsSync: () => true,
+        })
+      ).toBe(expected);
+    }
+
+    const rejectCases = [
+      ['SlideFlow Studio.exe', 'C:\\Temp\\payload.exe'],
+      ['SlideFlow Studio.exe', 'C:\\Temp\\script.bat'],
+      ['SlideFlow Studio.exe', 'C:\\Temp\\run.ps1'],
+      ['SlideFlow Studio', '/tmp/plugin.js'],
+      ['SlideFlow Studio', '/tmp/notes.txt'],
+    ];
+    for (const argv of rejectCases) {
+      expect(
+        extractLaunchFilePath(argv, {
+          existsSync: () => true,
+        })
+      ).toBeNull();
+    }
+  });
 });
 
 function createMockScreen(initialDisplays: ElectronDisplayLike[]) {
@@ -891,7 +925,7 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     });
 
     const exts = build.fileAssociations.map((a: { ext: string }) => a.ext);
-    expect(exts).toEqual(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
+    expect(exts).toEqual(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf', 'dcm', 'dicom']);
   });
 });
 

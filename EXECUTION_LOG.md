@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), 9 (`f8ce43f`), and 10 (Performance & Refactoring) Complete → Planning Phase 11 (Windows & macOS Readiness)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), 9 (`f8ce43f`), 10 (`3688e83`), and 11 (Windows & macOS Readiness) Complete → Planning Phase 12 (Final Product Validation & Release)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,14 +12,28 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–10) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–10 completely. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–11) | Only `build.fileAssociations` in `package.json` updated for `.dcm`/`.dicom`; `dependencies`, `devDependencies`, and `package-lock.json` untouched across Phases 0–11. |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 10 — Performance & Refactoring — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 11 — Windows & macOS Readiness — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Expanded `SUPPORTED_LAUNCH_EXTENSIONS` in `src/main/platform/launchArgs.ts` to match `PRESENTATION_EXTENSIONS` (`pptx`, `ppsx`, `pptm`, `ppt`, `pdf`, `dcm`, `dicom`, `ima`, `mp4`, `m4v`, `webm`, `mov`, `mp3`, `wav`, `m4a`, `ogg`) for Windows Explorer / `second-instance` CLI handoff and macOS `open-file` events.
+  - Added `.dcm` and `.dicom` (`DICOM Medical Image`, `Viewer`) entries to `build.fileAssociations` in `package.json` without altering `dependencies`, `devDependencies`, or `package-lock.json`.
+  - Expanded `tests/windowsMainUtils.test.ts` (`21` tests in file) verifying Windows drive, Arabic UNC, and macOS POSIX launch paths for DICOM/media extensions, rejection of executable/script paths (`.exe`, `.bat`, `.ps1`, `.js`, `.txt`), and the 7-extension `build.fileAssociations` list alongside existing CI workflow assertions (`.github/workflows/build-installers.yml` and `release.yml`).
+  - Documented Windows SmartScreen & macOS Gatekeeper signing status: local/PR `build-installers.yml` builds unsigned artifacts (`CSC_IDENTITY_AUTO_DISCOVERY: false`), whereas `.github/workflows/release.yml` signs Windows builds when `WIN_CSC_LINK`/`WIN_CSC_KEY_PASSWORD` secrets are configured and signs/notarizes macOS builds when `MAC_CSC_LINK`/`APPLE_*` secrets are configured (falling back to unsigned draft builds when secrets are absent).
+- **Independent Review & Verification Results:**
+  - Verified `git diff --check` clean and `package-lock.json` unchanged (`0` added deps).
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`25 / 25` test files passed · `187 / 187` tests passed** (3.33s).
+  - `npm run build`: PASS (2.60s, zero Rollup circular chunk or `> 500 kB` warnings).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 403`).
+  - `CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:dir` (`darwin arm64` unpacked dry-run): PASS (`release/mac-arm64/SlideFlow Studio.app` generated; verified `CFBundleShortVersionString = 2.1.0` and all 7 `CFBundleTypeExtensions` including `dcm` and `dicom` in `Contents/Info.plist`).
+
+### [2026-12-08] Phase 10 — Performance & Refactoring — Completed, Reviewed & Checkpointed (`3688e83`)
 - **Completed Work:**
   - Extracted domain state and resource lifecycle helpers out of `src/renderer/App.tsx` (`5409` → `5239` lines) into `src/renderer/hooks/welcomeDoc.ts` (`OpenDocSession`, `createWelcomeShowcaseDoc`), `src/renderer/hooks/useMediaPlayback.ts` (`mediaStates`, `mediaStatesRef`, `handleMediaCommand`, `applyBoardMediaCommand`), and `src/renderer/hooks/useDicomClinicalState.ts` (`dicomWindowLevel`, `dicomPrivacyMask`, `calibrationsBySlide`, `teachingCase`, `mprOpen`, `handleExportAnonymizedDicom`, `releaseDocRuntimeResources`, `releaseAllDocRuntimeResources`).
   - Configured `React.lazy` + `<React.Suspense fallback={null}>` code-splitting in `src/renderer/App.tsx` (`SmartBoardWorkspace` `14.06 kB`, `MprViewer` `9.45 kB`, `TeachingCasePanel` `6.05 kB`) and acyclic `manualChunks` in `vite.config.ts` (`icons` `50.77 kB`, `dicom` `69.35 kB`, `jszip` `97.30 kB`, `xml-zlib` `109.88 kB`, `engine-core` `112.76 kB`, `react-vendor` `223.32 kB`, `pdfjs` `334.09 kB`, `pdflib` `382.35 kB`), cutting entry `dist/assets/index-*.js` from `809.85 kB` (`221.90 kB` gzip) down to `475.12 kB` (`120.36 kB` gzip) with zero circular chunk or `> 500 kB` Vite warnings.
@@ -172,12 +186,12 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 25 test suites (`186` tests) & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev, Smoke & Unpacked Package | Verified (`smoke:electron` + `package:dir` + Vitest + Vite build) | All 25 test suites (`187` tests) & Electron CI smoke pass; `package:dir` verified `Info.plist` document types (`pptx`–`pdf`, `dcm`, `dicom`) at `v2.1.0`. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
-| Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
+| Code Signing / SmartScreen / Gatekeeper | Status Documented (Unsigned Locally) | `release.yml` signs/notarizes when `WIN_CSC_LINK`/`MAC_CSC_LINK`/`APPLE_*` secrets exist; local & secretless CI runs produce unsigned artifacts (Windows SmartScreen / macOS Gatekeeper prompt expected without certs). |
 
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 11 (Windows & macOS Readiness — Win10/11 x64 NSIS packaging/associations/Unicode/mixed-DPI/touch/updater verification, CI workflow hardening, macOS regression preservation & SmartScreen/signing status clarity).
+1. Plan and execute Phase 12 (Final Product Validation & Release — full functional/security/perf/platform test matrix, final verified feature inventory, known limitations, physical hardware verification checklist, and reproducible build instructions).

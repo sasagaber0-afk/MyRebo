@@ -2,7 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const SUPPORTED_LAUNCH_EXTENSIONS = new Set(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
+export const SUPPORTED_LAUNCH_EXTENSIONS = new Set([
+  'pptx',
+  'ppsx',
+  'pptm',
+  'ppt',
+  'pdf',
+  'dcm',
+  'dicom',
+  'ima',
+  'mp4',
+  'm4v',
+  'webm',
+  'mov',
+  'mp3',
+  'wav',
+  'm4a',
+  'ogg',
+]);
 
 export interface RendererEntryUrlOptions {
   devServerUrl?: string;

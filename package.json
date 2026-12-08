@@ -158,6 +158,16 @@
         "ext": "pdf",
         "name": "PDF Document",
         "role": "Viewer"
+      },
+      {
+        "ext": "dcm",
+        "name": "DICOM Medical Image",
+        "role": "Viewer"
+      },
+      {
+        "ext": "dicom",
+        "name": "DICOM Medical Image",
+        "role": "Viewer"
       }
     ]
   }
