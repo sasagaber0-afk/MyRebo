@@ -341,6 +341,7 @@ export interface SlideFlowDocument {
   id: string;
   title: string;
   filePath?: string;
+  fileToken?: string;
   sourceFormat: SourceFormat;
   readOnlySource: boolean;
   hasMacros: boolean;

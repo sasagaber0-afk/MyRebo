@@ -14,8 +14,9 @@ import {
   DEFAULT_ANNOTATION_SETTINGS,
   type AnnotationToolSettings,
 } from '@engine/annotations/annotationEngine';
-import { getPdfBundle, registerPdfBundleForDoc } from '@engine/parser/pdfParser';
+import { AudiencePdfLifecycleController } from '@engine/parser/audiencePdfController';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
+import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import {
   fitSlide,
   fromNormalizedViewport,
@@ -94,6 +95,7 @@ export const AudienceView: React.FC = () => {
 
   const renderer = useMemo(() => new SlideRenderer(), []);
   const mirrorStore = useMemo(() => new AnnotationStore(), []);
+  const pdfController = useMemo(() => new AudiencePdfLifecycleController(sharedThumbnailService), []);
   const [windowSize, setWindowSize] = useState(() => ({
     w: window.innerWidth || 1280,
     h: window.innerHeight || 720,
@@ -102,7 +104,12 @@ export const AudienceView: React.FC = () => {
   const docRef = useRef<SlideFlowDocument | null>(null);
   const annotationsRef = useRef<Record<string, AnnotationItem[]>>({});
   const pStateRef = useRef<LivePresenterState | null>(null);
-  const prevOutputRef = useRef<string>('normal');
+  const prevOutputRef = useRef<AudienceOutputState>('normal');
+  const frozenSnapshotRef = useRef<{
+    doc: SlideFlowDocument | null;
+    annotations: Record<string, AnnotationItem[]>;
+    pState: LivePresenterState;
+  } | null>(null);
 
   useEffect(() => {
     window.slideflow?.sendAudienceMetrics({ displayId, width: windowSize.w, height: windowSize.h });
@@ -146,44 +153,44 @@ export const AudienceView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    pdfController.activate();
     const unsub = window.slideflow?.onAudienceSync((nextPayload: AudienceSyncPayload) => {
+      const prevDoc = docRef.current;
       const nextDoc = nextPayload.document !== undefined ? nextPayload.document : docRef.current;
       const nextAnns = nextPayload.annotations !== undefined ? nextPayload.annotations : annotationsRef.current;
       const nextOut = nextPayload.presenterState.outputState;
+      const prevOut = prevOutputRef.current;
 
-      if (nextOut === 'frozen' && prevOutputRef.current !== 'frozen') {
-        setFrozenSnapshot({
-          doc: docRef.current ?? nextDoc,
-          annotations: annotationsRef.current ?? nextAnns,
-          pState: pStateRef.current ?? nextPayload.presenterState,
-        });
-      } else if (nextOut !== 'frozen') {
+      if (nextOut === 'frozen') {
+        if (prevOut !== 'frozen' || !frozenSnapshotRef.current) {
+          const snap = {
+            doc: prevDoc ?? nextDoc,
+            annotations: annotationsRef.current ?? nextAnns,
+            pState: pStateRef.current ?? nextPayload.presenterState,
+          };
+          frozenSnapshotRef.current = snap;
+          setFrozenSnapshot(snap);
+        }
+      } else {
+        frozenSnapshotRef.current = null;
         setFrozenSnapshot(null);
       }
+
+      pdfController.handleSync({
+        currentDoc: prevDoc,
+        hasDocumentUpdate: nextPayload.document !== undefined,
+        nextDocumentPayload: nextPayload.document,
+        frozenSnapshotDoc: nextOut === 'frozen' ? (frozenSnapshotRef.current?.doc ?? prevDoc ?? nextDoc) : null,
+        outputState: nextOut,
+        prevOutputState: prevOut,
+        pdfBytesBase64: nextPayload.pdfBytesBase64,
+        onPdfReady: () => setPdfReadyTick((t) => t + 1),
+      });
 
       prevOutputRef.current = nextOut;
       if (nextPayload.document !== undefined) {
         docRef.current = nextPayload.document;
         setDoc(nextPayload.document);
-      }
-      if (
-        nextDoc &&
-        nextDoc.sourceFormat === 'pdf' &&
-        nextPayload.pdfBytesBase64 &&
-        !getPdfBundle(nextDoc.id)
-      ) {
-        try {
-          const bin = atob(nextPayload.pdfBytesBase64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) {
-            bytes[i] = bin.charCodeAt(i);
-          }
-          void registerPdfBundleForDoc(nextDoc, bytes).then(() => {
-            setPdfReadyTick((t) => t + 1);
-          });
-        } catch {
-          // Ignore malformed PDF transfer payload
-        }
       }
       if (nextPayload.annotations !== undefined) {
         annotationsRef.current = nextPayload.annotations;
@@ -197,10 +204,17 @@ export const AudienceView: React.FC = () => {
       setPState(nextPayload.presenterState);
     });
     window.slideflow?.notifyAudienceReady();
-    return () => {
-      unsub?.();
+
+    const onBeforeUnload = () => {
+      pdfController.handleRendererShutdown();
     };
-  }, [mirrorStore]);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      unsub?.();
+      pdfController.releaseOwnedResources();
+    };
+  }, [mirrorStore, pdfController]);
 
   const isFrozen = pState?.outputState === 'frozen' && frozenSnapshot;
   const rawDoc = isFrozen ? frozenSnapshot.doc : doc;

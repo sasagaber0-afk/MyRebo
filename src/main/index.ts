@@ -1,16 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AnnotationItem, SlideFlowDocument } from '../shared/documentModel';
 import type {
-  AudienceInputEvent,
-  AudienceMetrics,
-  AudienceSyncPayload,
   DisplayDescriptor,
   FileOpenResult,
-  RecoveryEntry,
-  SaveFileOptions,
+  SampleFileDescriptor,
+  SaveFileResult,
 } from '../shared/ipc';
 import { migrateAndValidateSettings, type AppSettings } from '../shared/settings';
 import { validateUpdateSourceUrl } from '../shared/updater';
@@ -18,6 +16,29 @@ import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
+import {
+  FileCapabilityManager,
+  IMAGE_EXTENSIONS,
+  PRESENTATION_EXTENSIONS,
+  WRITABLE_PRESENTATION_EXTENSIONS,
+  isPathInsideRoot,
+  validateRawFilePath,
+} from './security/fileCapabilities';
+import {
+  IpcAuthorizationGuard,
+  assertValidAudienceInput,
+  assertValidAudienceMetrics,
+  assertValidAudienceSyncPayload,
+  assertValidBase64Payload,
+  assertValidConfirmOverwriteArgs,
+  assertValidDisplayPreferencesPatch,
+  assertValidDocId,
+  assertValidRecoveryEntry,
+  assertValidSampleName,
+  assertValidSaveFileOptions,
+  buildRendererCsp,
+  isAllowedRendererUrl,
+} from './security/ipcAuthorization';
 import { UpdateManager } from './updater/updateManager';
 
 app.setName('SlideFlow Studio');
@@ -45,12 +66,46 @@ let forcedSingleDisplayFallback = false;
 let lastAudienceDoc: SlideFlowDocument | null = null;
 let lastAudienceAnnotations: Record<string, AnnotationItem[]> = {};
 let lastAudiencePdfBase64: string | null = null;
-let lastAudiencePayload: AudienceSyncPayload | null = null;
+let lastAudiencePayload: import('../shared/ipc').AudienceSyncPayload | null = null;
 let pendingFileToOpen: string | null = null;
 
 let displayManager: DisplayManager;
 let storageManager: StorageAndRecoveryManager;
 let updateManager: UpdateManager | null = null;
+
+const fileCapabilities = new FileCapabilityManager();
+const distIndexPath = path.join(__dirname, '../../dist/index.html');
+const distDirPath = path.dirname(distIndexPath);
+
+function isTrustedRendererUrl(targetUrl: string): boolean {
+  return isAllowedRendererUrl(targetUrl, {
+    devServerUrl: process.env.VITE_DEV_SERVER_URL,
+    distIndexPath,
+  });
+}
+
+function isTrustedCspTargetUrl(targetUrl: string): boolean {
+  if (process.env.VITE_DEV_SERVER_URL) {
+    try {
+      return new URL(targetUrl).origin === new URL(process.env.VITE_DEV_SERVER_URL).origin;
+    } catch {
+      return false;
+    }
+  }
+  if (!targetUrl.startsWith('file://')) return false;
+  try {
+    const targetFilePath = path.resolve(fileURLToPath(targetUrl));
+    return targetFilePath === path.resolve(distIndexPath) || isPathInsideRoot(distDirPath, targetFilePath);
+  } catch {
+    return false;
+  }
+}
+
+const ipcGuard = new IpcAuthorizationGuard({
+  getStudioWindow: () => studioWindow,
+  getAudienceWindows: () => [...audienceWindows.values()].map((entry) => entry.win),
+  isAllowedUrl: isTrustedRendererUrl,
+});
 
 function detectMacCodeSigned(): boolean {
   if (process.platform !== 'darwin' || !app.isPackaged) return false;
@@ -76,9 +131,34 @@ const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
 function getRendererEntryUrl(hash = ''): string {
   return resolveRendererEntryUrl({
     devServerUrl: process.env.VITE_DEV_SERVER_URL,
-    distIndexPath: path.join(__dirname, '../../dist/index.html'),
+    distIndexPath,
     hash,
   });
+}
+
+function resolveSamplesDirectory(): string | null {
+  const devSamples = path.join(app.getAppPath(), 'samples');
+  const prodSamples = path.join(process.resourcesPath, 'samples');
+  return fs.existsSync(devSamples) ? devSamples : fs.existsSync(prodSamples) ? prodSamples : null;
+}
+
+function createSanitizedSettingsForRole(settings: AppSettings, role: 'studio' | 'audience'): AppSettings {
+  return {
+    ...settings,
+    recentFiles: role === 'studio' ? fileCapabilities.getSanitizedRecentFilesForRenderer() : [],
+  };
+}
+
+function broadcastSettingsChanged(settings: AppSettings): void {
+  if (studioWindow && !studioWindow.isDestroyed()) {
+    studioWindow.webContents.send('settings:changed', createSanitizedSettingsForRole(settings, 'studio'));
+  }
+  const audienceSettings = createSanitizedSettingsForRole(settings, 'audience');
+  for (const managed of audienceWindows.values()) {
+    if (!managed.win.isDestroyed()) {
+      managed.win.webContents.send('settings:changed', audienceSettings);
+    }
+  }
 }
 
 function resolveWindowIconPath(): string | undefined {
@@ -92,28 +172,80 @@ function resolveWindowIconPath(): string | undefined {
   return candidates.find((p) => fs.existsSync(p));
 }
 
-function openOrQueueFilePath(filePath: string): void {
-  if (studioWindow && !studioWindow.isDestroyed()) {
-    try {
-      studioWindow.webContents.send('app:open-file', readFileAsResult(filePath));
-    } catch {
-      // Ignore unreadable launch file
-    }
-  } else {
-    pendingFileToOpen = filePath;
-  }
-}
+async function openAuthorizedFileForWindow(params: {
+  filePath: string;
+  ownerWindowId: number;
+  scope: 'dialog-open' | 'recent' | 'sample' | 'launch';
+  allowWrite: boolean;
+  recordRecent: boolean;
+  allowedExtensions?: Set<string>;
+  allowedRoot?: string;
+}): Promise<FileOpenResult> {
+  const rawExt = path.extname(params.filePath).replace('.', '').toLowerCase();
+  const canWrite =
+    params.allowWrite && params.scope !== 'sample' && WRITABLE_PRESENTATION_EXTENSIONS.has(rawExt);
+  const cap = fileCapabilities.issueCapability({
+    filePath: params.filePath,
+    ownerWindowId: params.ownerWindowId,
+    permissions: canWrite ? ['read', 'write'] : ['read'],
+    scope: params.scope,
+    allowedExtensions: params.allowedExtensions ?? PRESENTATION_EXTENSIONS,
+    allowedRoot: params.allowedRoot,
+  });
 
-function readFileAsResult(filePath: string): FileOpenResult {
-  const buf = fs.readFileSync(filePath);
-  const ext = path.extname(filePath).replace('.', '').toLowerCase();
+  const buf = await fs.promises.readFile(cap.canonicalPath);
+  let recentId: string | undefined;
+  if (params.recordRecent) {
+    const rec = fileCapabilities.registerTrustedRecentFile(cap.canonicalPath);
+    recentId = rec.id;
+    if (storageManager) {
+      const currentSettings = storageManager.loadSettings();
+      currentSettings.recentFiles = fileCapabilities.getPersistedRecentFiles();
+      await storageManager.saveSettings(currentSettings);
+      broadcastSettingsChanged(currentSettings);
+    }
+  }
+
   return {
-    filePath,
-    fileName: path.basename(filePath),
-    extension: ext,
+    filePath: cap.fileName,
+    fileToken: cap.token,
+    canWrite: cap.canWrite,
+    recentId,
+    fileName: cap.fileName,
+    extension: cap.extension,
     base64: buf.toString('base64'),
     sizeBytes: buf.byteLength,
   };
+}
+
+function openOrQueueFilePath(filePath: string): void {
+  try {
+    const validated = validateRawFilePath(filePath);
+    if (!fs.existsSync(validated)) return;
+    const realTarget = fs.realpathSync(validated);
+    if (studioWindow && !studioWindow.isDestroyed()) {
+      const targetWin = studioWindow;
+      void openAuthorizedFileForWindow({
+        filePath: realTarget,
+        ownerWindowId: targetWin.webContents.id,
+        scope: 'launch',
+        allowWrite: true,
+        recordRecent: true,
+      })
+        .then((authorized) => {
+          if (!targetWin.isDestroyed()) {
+            targetWin.webContents.send('app:open-file', authorized);
+          }
+        })
+        .catch(() => {
+          // Ignore unreadable or unsafe launch file
+        });
+    } else {
+      pendingFileToOpen = realTarget;
+    }
+  } catch {
+    // Ignore unreadable or unsafe launch file
+  }
 }
 
 function createStudioWindow(): void {
@@ -139,9 +271,13 @@ function createStudioWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
     },
   });
+
+  const studioWcId = studioWindow.webContents.id;
 
   if (!isMac) {
     studioWindow.setMenuBarVisibility(false);
@@ -154,6 +290,18 @@ function createStudioWindow(): void {
     void studioWindow?.webContents.setVisualZoomLevelLimits(1, 1);
   });
 
+  studioWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isTrustedRendererUrl(targetUrl)) {
+      event.preventDefault();
+    }
+  });
+
+  studioWindow.webContents.on('did-start-navigation', (_event, _navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      fileCapabilities.revokeAllForWindow(studioWcId);
+    }
+  });
+
   studioWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   studioWindow.on('app-command', (event, cmd) => {
@@ -163,15 +311,24 @@ function createStudioWindow(): void {
   });
 
   studioWindow.on('closed', () => {
+    fileCapabilities.revokeAllForWindow(studioWcId);
     studioWindow = null;
     closeAllAudienceWindows(true);
+    clearCachedAudienceState();
   });
+}
+
+function clearCachedAudienceState(): void {
+  lastAudienceDoc = null;
+  lastAudienceAnnotations = {};
+  lastAudiencePdfBase64 = null;
+  lastAudiencePayload = null;
 }
 
 function sendMetricsForWindow(displayId: number, win: BrowserWindow): void {
   if (win.isDestroyed() || !studioWindow || studioWindow.isDestroyed()) return;
   const [w, h] = win.getContentSize();
-  const metrics: AudienceMetrics = {
+  const metrics: import('../shared/ipc').AudienceMetrics = {
     displayId,
     width: Math.max(100, w || win.getBounds().width || 1280),
     height: Math.max(100, h || win.getBounds().height || 720),
@@ -267,7 +424,9 @@ function createOrUpdateAudienceWindows(
           preload: path.join(__dirname, 'preload.js'),
           contextIsolation: true,
           nodeIntegration: false,
-          sandbox: false,
+          sandbox: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
         },
       });
 
@@ -287,6 +446,11 @@ function createOrUpdateAudienceWindows(
 
       win.setMenuBarVisibility(false);
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (event, targetUrl) => {
+        if (!isTrustedRendererUrl(targetUrl)) {
+          event.preventDefault();
+        }
+      });
       win.webContents.on('did-finish-load', () => {
         if (!win.isDestroyed()) {
           void win.webContents.setVisualZoomLevelLimits(1, 1);
@@ -313,8 +477,11 @@ function createOrUpdateAudienceWindows(
           audienceWindows.delete(target.id);
         }
         updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
-        if (!entry.replacing && audienceWindows.size === 0 && studioWindow && !studioWindow.isDestroyed()) {
-          studioWindow.webContents.send('audience:closed');
+        if (!entry.replacing && audienceWindows.size === 0) {
+          clearCachedAudienceState();
+          if (studioWindow && !studioWindow.isDestroyed()) {
+            studioWindow.webContents.send('audience:closed');
+          }
         }
       });
     } else if (existing) {
@@ -365,9 +532,11 @@ function buildAppMenu(): void {
           label: 'Open Presentation…',
           accelerator: 'CmdOrCtrl+O',
           click: async () => {
-            if (!studioWindow) return;
-            const res = await openPresentationFileDialog();
-            if (res) studioWindow.webContents.send('app:open-file', res);
+            if (!studioWindow || studioWindow.isDestroyed()) return;
+            const res = await openPresentationFileDialog(studioWindow.webContents.id);
+            if (res && studioWindow && !studioWindow.isDestroyed()) {
+              studioWindow.webContents.send('app:open-file', res);
+            }
           },
         },
         { type: 'separator' },
@@ -399,7 +568,7 @@ function buildAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function openPresentationFileDialog(): Promise<FileOpenResult | null> {
+async function openPresentationFileDialog(ownerWindowId: number): Promise<FileOpenResult | null> {
   const opts: Electron.OpenDialogOptions = {
     title: 'Open Presentation or PDF',
     properties: ['openFile'],
@@ -411,13 +580,54 @@ async function openPresentationFileDialog(): Promise<FileOpenResult | null> {
   };
   const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
   if (result.canceled || result.filePaths.length === 0) return null;
-  return readFileAsResult(result.filePaths[0]);
+  return openAuthorizedFileForWindow({
+    filePath: result.filePaths[0],
+    ownerWindowId,
+    scope: 'dialog-open',
+    allowWrite: true,
+    recordRecent: true,
+  });
+}
+
+function handleAuthorized<TArgs extends unknown[], TResult>(
+  channel: string,
+  handler: (
+    auth: ReturnType<IpcAuthorizationGuard['authorizeEvent']>,
+    event: Electron.IpcMainInvokeEvent,
+    ...args: TArgs
+  ) => TResult | Promise<TResult>
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    const auth = ipcGuard.authorizeEvent(channel, event);
+    return handler(auth, event, ...(args as TArgs));
+  });
+}
+
+function onAuthorized<TArgs extends unknown[]>(
+  channel: string,
+  handler: (
+    auth: ReturnType<IpcAuthorizationGuard['authorizeEvent']>,
+    event: Electron.IpcMainEvent,
+    ...args: TArgs
+  ) => void
+): void {
+  ipcMain.on(channel, (event, ...args) => {
+    try {
+      const auth = ipcGuard.authorizeEvent(channel, event);
+      handler(auth, event, ...(args as TArgs));
+    } catch (err) {
+      console.warn(
+        `[SlideFlow IPC Blocked] ${channel}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  });
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('dialog:open-presentation', () => openPresentationFileDialog());
+  handleAuthorized('dialog:open-presentation', (auth) => openPresentationFileDialog(auth.webContentsId));
 
-  ipcMain.handle('dialog:open-image', async () => {
+  handleAuthorized('dialog:open-image', async () => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Insert Image',
       properties: ['openFile'],
@@ -425,38 +635,145 @@ function registerIpcHandlers(): void {
     };
     const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
     if (result.canceled || result.filePaths.length === 0) return null;
-    return readFileAsResult(result.filePaths[0]);
-  });
-
-  ipcMain.handle('file:read-path', (_e, filePath: string) => {
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`File not found: ${filePath}`);
+    const validatedPath = validateRawFilePath(result.filePaths[0]);
+    const canonicalPath = await fs.promises.realpath(validatedPath);
+    const stat = await fs.promises.stat(canonicalPath);
+    if (!stat.isFile()) {
+      throw new Error('Selected image target is not a regular file.');
     }
-    return readFileAsResult(filePath);
+    const ext = path.extname(canonicalPath).replace('.', '').toLowerCase();
+    if (!IMAGE_EXTENSIONS.has(ext)) {
+      throw new Error(`Unsupported image extension: .${ext}`);
+    }
+    const buf = await fs.promises.readFile(canonicalPath);
+    const fileName = path.basename(canonicalPath);
+    return {
+      filePath: fileName,
+      canWrite: false,
+      fileName,
+      extension: ext,
+      base64: buf.toString('base64'),
+      sizeBytes: buf.byteLength,
+    } satisfies FileOpenResult;
   });
 
-  ipcMain.handle('dialog:save-file', async (_e, options: SaveFileOptions) => {
+  handleAuthorized('file:read-authorized', async (auth, _e, fileToken: unknown) => {
+    const cap = fileCapabilities.authorizeRead(fileToken, auth.webContentsId);
+    const buf = await fs.promises.readFile(cap.canonicalPath);
+    return {
+      filePath: cap.fileName,
+      fileToken: cap.token,
+      canWrite: cap.canWrite,
+      fileName: cap.fileName,
+      extension: cap.extension,
+      base64: buf.toString('base64'),
+      sizeBytes: buf.byteLength,
+    } satisfies FileOpenResult;
+  });
+
+  handleAuthorized('dialog:save-file', async (auth, _e, options: unknown): Promise<SaveFileResult | null> => {
+    const safeOpts = assertValidSaveFileOptions(options);
     const opts: Electron.SaveDialogOptions = {
-      defaultPath: options.defaultPath,
-      filters: options.filters ?? [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }],
+      defaultPath: safeOpts.defaultFileName,
+      filters: safeOpts.filters,
     };
     const result = studioWindow ? await dialog.showSaveDialog(studioWindow, opts) : await dialog.showSaveDialog(opts);
     if (result.canceled || !result.filePath) return null;
-    await safeWriteFileAtomic(result.filePath, Buffer.from(options.base64, 'base64'));
-    return result.filePath;
+
+    const validatedSavePath = validateRawFilePath(result.filePath);
+    const ext = path.extname(validatedSavePath).replace('.', '').toLowerCase();
+    const allowedExportExts = new Set<string>([
+      ...safeOpts.filters.flatMap((f) => f.extensions),
+      'pptx',
+      'pdf',
+      'png',
+      'jpg',
+      'jpeg',
+    ]);
+    if (!allowedExportExts.has(ext)) {
+      throw new Error(`Unsupported save extension: .${ext}`);
+    }
+
+    await safeWriteFileAtomic(validatedSavePath, safeOpts.buffer);
+    const canonicalPath = fs.realpathSync(validatedSavePath);
+    const fileName = path.basename(canonicalPath);
+
+    if (WRITABLE_PRESENTATION_EXTENSIONS.has(ext)) {
+      const cap = fileCapabilities.issueCapability({
+        filePath: canonicalPath,
+        ownerWindowId: auth.webContentsId,
+        permissions: ['read', 'write'],
+        scope: 'dialog-save',
+        allowedExtensions: WRITABLE_PRESENTATION_EXTENSIONS,
+      });
+      const rec = fileCapabilities.registerTrustedRecentFile(cap.canonicalPath);
+      const currentSettings = storageManager.loadSettings();
+      currentSettings.recentFiles = fileCapabilities.getPersistedRecentFiles();
+      await storageManager.saveSettings(currentSettings);
+      broadcastSettingsChanged(currentSettings);
+      return {
+        fileToken: cap.token,
+        fileName: cap.fileName,
+        extension: cap.extension,
+        canWrite: true,
+        recentId: rec.id,
+      };
+    }
+
+    return {
+      fileToken: '',
+      fileName,
+      extension: ext,
+      canWrite: false,
+    };
   });
 
-  ipcMain.handle('file:write-direct', async (_e, filePath: string, base64: string) => {
-    await safeWriteFileAtomic(filePath, Buffer.from(base64, 'base64'));
+  handleAuthorized('file:write-authorized', async (auth, _e, fileToken: unknown, base64: unknown) => {
+    const buf = assertValidBase64Payload(base64);
+    const cap = fileCapabilities.authorizeWrite(fileToken, auth.webContentsId);
+    await safeWriteFileAtomic(cap.canonicalPath, buf);
     return true;
   });
 
-  ipcMain.handle('dialog:confirm-overwrite', async (_e, fileName: string, reason: string) => {
+  handleAuthorized('file:revoke-capability', (auth, _e, fileToken: unknown) => {
+    return fileCapabilities.revokeToken(fileToken, auth.webContentsId);
+  });
+
+  handleAuthorized('file:open-recent', (auth, _e, recentId: unknown) => {
+    const resolved = fileCapabilities.resolveTrustedRecentFile(recentId);
+    return openAuthorizedFileForWindow({
+      filePath: resolved.canonicalPath,
+      ownerWindowId: auth.webContentsId,
+      scope: 'recent',
+      allowWrite: true,
+      recordRecent: true,
+    });
+  });
+
+  handleAuthorized('file:open-sample', (auth, _e, sampleName: unknown) => {
+    const samplesDir = resolveSamplesDirectory();
+    if (!samplesDir) {
+      throw new Error('Samples directory is unavailable.');
+    }
+    const cleanName = assertValidSampleName(sampleName);
+    const resolved = fileCapabilities.resolveSampleFile(samplesDir, cleanName);
+    return openAuthorizedFileForWindow({
+      filePath: resolved.canonicalPath,
+      ownerWindowId: auth.webContentsId,
+      scope: 'sample',
+      allowWrite: false,
+      recordRecent: false,
+      allowedRoot: samplesDir,
+    });
+  });
+
+  handleAuthorized('dialog:confirm-overwrite', async (_auth, _e, fileName: unknown, reason: unknown) => {
+    const safeArgs = assertValidConfirmOverwriteArgs(fileName, reason);
     const opts: Electron.MessageBoxOptions = {
       type: 'warning',
       title: 'Protect Original Presentation',
-      message: `Overwrite "${fileName}"?`,
-      detail: reason,
+      message: `Overwrite "${safeArgs.fileName}"?`,
+      detail: safeArgs.reason,
       buttons: ['Save as Copy (.pptx)', 'Overwrite Original', 'Cancel'],
       defaultId: 0,
       cancelId: 2,
@@ -467,7 +784,10 @@ function registerIpcHandlers(): void {
     return 'cancel';
   });
 
-  ipcMain.handle('shell:open-external-safe', async (_e, url: string) => {
+  handleAuthorized('shell:open-external-safe', async (_auth, _e, url: unknown) => {
+    if (typeof url !== 'string' || url.length === 0 || url.length > 2048) {
+      return false;
+    }
     try {
       const parsed = new URL(url);
       if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
@@ -495,21 +815,17 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('samples:list', () => {
-    const devSamples = path.join(app.getAppPath(), 'samples');
-    const prodSamples = path.join(process.resourcesPath, 'samples');
-    const dir = fs.existsSync(devSamples) ? devSamples : fs.existsSync(prodSamples) ? prodSamples : null;
+  handleAuthorized('samples:list', (): SampleFileDescriptor[] => {
+    const dir = resolveSamplesDirectory();
     if (!dir) return [];
-    return fs
-      .readdirSync(dir)
-      .filter((name) => /\.(pptx|ppsx|pptm|pdf)$/i.test(name))
-      .map((name) => ({ name, path: path.join(dir, name) }));
+    return fileCapabilities.listSampleFiles(dir);
   });
 
-  ipcMain.handle('displays:list', () => displayManager.getDisplays());
-  ipcMain.handle('displays:get-prefs', () => displayManager.getPreferences());
-  ipcMain.handle('displays:set-prefs', async (_e, prefs) => {
-    const next = displayManager.updatePreferences(prefs);
+  handleAuthorized('displays:list', () => displayManager.getDisplays());
+  handleAuthorized('displays:get-prefs', () => displayManager.getPreferences());
+  handleAuthorized('displays:set-prefs', async (_auth, _e, prefs: unknown) => {
+    const safePatch = assertValidDisplayPreferencesPatch(prefs);
+    const next = displayManager.updatePreferences(safePatch);
     const settings = storageManager.loadSettings();
     settings.displays = next;
     await storageManager.saveSettings(settings);
@@ -519,40 +835,42 @@ function registerIpcHandlers(): void {
     return next;
   });
 
-  ipcMain.handle('audience:open', (_e, windowed: boolean) => {
-    const displays = createOrUpdateAudienceWindows(windowed);
+  handleAuthorized('audience:open', (_auth, _e, windowed: unknown) => {
+    const displays = createOrUpdateAudienceWindows(windowed === true);
     return { ok: true, display: displays[0], displays };
   });
 
-  ipcMain.handle('audience:close', () => {
+  handleAuthorized('audience:close', () => {
     closeAllAudienceWindows(true);
+    clearCachedAudienceState();
   });
 
-  ipcMain.on('audience:sync', (_e, payload: AudienceSyncPayload) => {
-    if (payload.document !== undefined) {
-      lastAudienceDoc = payload.document;
+  onAuthorized('audience:sync', (_auth, _e, payload: unknown) => {
+    const validPayload = assertValidAudienceSyncPayload(payload);
+    if (validPayload.document !== undefined) {
+      lastAudienceDoc = validPayload.document;
     }
-    if (payload.annotations !== undefined) {
-      lastAudienceAnnotations = payload.annotations;
+    if (validPayload.annotations !== undefined) {
+      lastAudienceAnnotations = validPayload.annotations;
     }
-    if (payload.pdfBytesBase64 !== undefined) {
-      lastAudiencePdfBase64 = payload.pdfBytesBase64;
+    if (validPayload.pdfBytesBase64 !== undefined) {
+      lastAudiencePdfBase64 = validPayload.pdfBytesBase64;
     }
     lastAudiencePayload = {
-      ...payload,
+      ...validPayload,
       document: lastAudienceDoc,
       annotations: lastAudienceAnnotations,
       pdfBytesBase64: lastAudiencePdfBase64,
     };
     for (const entry of audienceWindows.values()) {
       if (!entry.replacing && !entry.win.isDestroyed()) {
-        entry.win.webContents.send('audience:state', payload);
+        entry.win.webContents.send('audience:state', validPayload);
       }
     }
   });
 
-  ipcMain.on('audience:ready', (e) => {
-    if (lastAudiencePayload) {
+  onAuthorized('audience:ready', (_auth, e) => {
+    if (lastAudiencePayload && !e.sender.isDestroyed()) {
       e.sender.send('audience:state', {
         ...lastAudiencePayload,
         document: lastAudienceDoc,
@@ -562,52 +880,59 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.on('audience:metrics', (_e, metrics: AudienceMetrics) => {
+  onAuthorized('audience:metrics', (_auth, _e, metrics: unknown) => {
+    const validMetrics = assertValidAudienceMetrics(metrics);
     if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('audience:metrics', metrics);
+      studioWindow.webContents.send('audience:metrics', validMetrics);
     }
   });
 
-  ipcMain.on('audience:input', (_e, ev: AudienceInputEvent) => {
+  onAuthorized('audience:input', (_auth, _e, ev: unknown) => {
+    const validEvent = assertValidAudienceInput(ev);
     if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('audience:input', ev);
+      studioWindow.webContents.send('audience:input', validEvent);
     }
   });
 
-  ipcMain.handle('settings:load', () => storageManager.loadSettings());
-  ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
-    const merged = migrateAndValidateSettings(settings);
+  handleAuthorized('settings:load', (auth) =>
+    createSanitizedSettingsForRole(storageManager.loadSettings(), auth.role)
+  );
+  handleAuthorized('settings:save', async (_auth, _e, rawSettings: unknown) => {
+    const merged = migrateAndValidateSettings(rawSettings);
+    // Main owns trusted recentFiles; never accept renderer-injected file paths.
+    merged.recentFiles = fileCapabilities.getPersistedRecentFiles();
     await storageManager.saveSettings(merged);
     displayManager.updatePreferences(merged.displays);
     updateManager?.updateSettings(merged.updates);
-    if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('settings:changed', merged);
-    }
-    for (const managed of audienceWindows.values()) {
-      if (!managed.win.isDestroyed()) {
-        managed.win.webContents.send('settings:changed', merged);
-      }
-    }
+    broadcastSettingsChanged(merged);
   });
 
-  ipcMain.handle('updater:get-state', () => updateManager!.getState());
-  ipcMain.handle('updater:check', async () => updateManager!.checkForUpdates({ manual: true }));
-  ipcMain.handle('updater:download', async () => updateManager!.downloadUpdate());
-  ipcMain.handle('updater:install', async (_e, confirmEndPresentation: unknown) =>
+  handleAuthorized('updater:get-state', () => updateManager!.getState());
+  handleAuthorized('updater:check', async () => updateManager!.checkForUpdates({ manual: true }));
+  handleAuthorized('updater:download', async () => updateManager!.downloadUpdate());
+  handleAuthorized('updater:install', async (_auth, _e, confirmEndPresentation: unknown) =>
     updateManager!.requestInstallAndRestart(confirmEndPresentation === true)
   );
-  ipcMain.handle('updater:dismiss', async (_e, version: unknown) => {
+  ipcMain.handle('updater:dismiss', async (event, version: unknown) => {
+    ipcGuard.authorizeEvent('updater:dismiss', event);
     const clean = typeof version === 'string' && version.length <= 64 ? version : '';
     const snapshot = updateManager!.dismissUpdate(clean);
     const currentSettings = storageManager.loadSettings();
     currentSettings.updates.dismissedVersion = snapshot.dismissedVersion;
     await storageManager.saveSettings(currentSettings);
     if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('settings:changed', currentSettings);
+      studioWindow.webContents.send('settings:changed', createSanitizedSettingsForRole(currentSettings, 'studio'));
+    }
+    const audienceSettings = createSanitizedSettingsForRole(currentSettings, 'audience');
+    for (const managed of audienceWindows.values()) {
+      if (!managed.win.isDestroyed()) {
+        managed.win.webContents.send('settings:changed', audienceSettings);
+      }
     }
     return snapshot;
   });
-  ipcMain.handle('updater:open-release', async () => {
+  ipcMain.handle('updater:open-release', async (event) => {
+    ipcGuard.authorizeEvent('updater:open-release', event);
     const safeUrl = updateManager!.getValidatedExternalUrl();
     if (!safeUrl || !validateUpdateSourceUrl(safeUrl).valid) {
       return false;
@@ -615,48 +940,66 @@ function registerIpcHandlers(): void {
     await shell.openExternal(safeUrl);
     return true;
   });
-  ipcMain.on('updater:set-presentation-active', (_e, active: unknown) => {
+  onAuthorized('updater:set-presentation-active', (_auth, _e, active: unknown) => {
     updateManager?.setPresentationActive(active === true);
   });
 
-  ipcMain.handle('recovery:write', (_e, entry: RecoveryEntry) => storageManager.writeRecoverySnapshot(entry));
-  ipcMain.handle('recovery:clear', (_e, docId: string) => storageManager.clearRecoverySnapshot(docId));
-  ipcMain.handle('recovery:list', () => storageManager.listRecoverySnapshots());
-  ipcMain.handle('recovery:clear-all', () => storageManager.clearAllRecoverySnapshots());
+  handleAuthorized('recovery:write', (_auth, _e, entry: unknown) => {
+    const validEntry = assertValidRecoveryEntry(entry);
+    return storageManager.writeRecoverySnapshot(validEntry);
+  });
+  handleAuthorized('recovery:clear', (_auth, _e, docId: unknown) => {
+    const validId = assertValidDocId(docId);
+    return storageManager.clearRecoverySnapshot(validId);
+  });
+  handleAuthorized('recovery:list', () => storageManager.listRecoverySnapshots());
+  handleAuthorized('recovery:clear-all', () => storageManager.clearAllRecoverySnapshots());
 
-  ipcMain.handle('app:print', () => {
+  handleAuthorized('app:print', () => {
     if (studioWindow && !studioWindow.isDestroyed()) {
       studioWindow.webContents.print({ silent: false, printBackground: true });
     }
   });
 
-  ipcMain.handle('window:toggle-fullscreen', () => {
+  handleAuthorized('window:toggle-fullscreen', () => {
     if (!studioWindow || studioWindow.isDestroyed()) return false;
     const next = !studioWindow.isFullScreen();
     studioWindow.setFullScreen(next);
     return next;
   });
 
-  ipcMain.handle('window:get-fullscreen', () =>
+  handleAuthorized('window:get-fullscreen', () =>
     Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFullScreen())
   );
 
-  ipcMain.handle('app:consume-pending-file', () => {
+  handleAuthorized('app:consume-pending-file', (auth) => {
     if (pendingFileToOpen && fs.existsSync(pendingFileToOpen)) {
-      const res = readFileAsResult(pendingFileToOpen);
+      const target = pendingFileToOpen;
       pendingFileToOpen = null;
-      return res;
+      return openAuthorizedFileForWindow({
+        filePath: target,
+        ownerWindowId: auth.webContentsId,
+        scope: 'launch',
+        allowWrite: true,
+        recordRecent: true,
+      });
     }
     return null;
   });
 
-  ipcMain.handle('app:info', (_e, role: 'studio' | 'audience') => ({
+  handleAuthorized('app:info', (auth) => ({
     version: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
-    windowRole: role,
+    windowRole: auth.role,
   }));
 }
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', (e) => {
+    e.preventDefault();
+  });
+});
 
 app.on('open-file', (event, filePath) => {
   event.preventDefault();
@@ -681,10 +1024,25 @@ if (hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    const cspPolicy = buildRendererCsp(process.env.VITE_DEV_SERVER_URL);
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (isTrustedCspTargetUrl(details.url)) {
+        callback({
+          responseHeaders: {
+            ...details.responseHeaders,
+            'Content-Security-Policy': [cspPolicy],
+          },
+        });
+        return;
+      }
+      callback({ responseHeaders: details.responseHeaders });
+    });
+
     storageManager = new StorageAndRecoveryManager(app.getPath('userData'));
     // Protected by single-instance lock AND executed before settings/recovery/IPC or any active save
     await storageManager.sweepAbandonedTempFiles();
     const settings = storageManager.loadSettings();
+    fileCapabilities.seedTrustedRecentFiles(settings.recentFiles);
     displayManager = new DisplayManager(settings.displays);
     displayManager.init();
 
@@ -766,7 +1124,14 @@ if (hasSingleInstanceLock) {
       appPath: app.getAppPath(),
       existsSync: fs.existsSync,
     });
-    if (cliArg) pendingFileToOpen = cliArg;
+    if (cliArg) {
+      try {
+        const validated = validateRawFilePath(cliArg);
+        pendingFileToOpen = fs.realpathSync(validated);
+      } catch {
+        pendingFileToOpen = null;
+      }
+    }
 
     createStudioWindow();
 
@@ -784,6 +1149,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.on('will-quit', () => {
+    clearCachedAudienceState();
     updateManager?.dispose();
     displayManager?.dispose();
   });

@@ -49,6 +49,7 @@ import {
   type LivePresenterState,
   type RadiologyFilter,
   type RecoveryEntry,
+  type SampleFileDescriptor,
   type SplitCompareState,
   type UpdateStateSnapshot,
   type WhiteboardState,
@@ -93,8 +94,9 @@ import {
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
 import { loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
-import { getPdfBase64 } from '@engine/parser/pdfParser';
+import { acquirePdfLease, getPdfBase64, releaseAllPdfBundles, releasePdfBundle } from '@engine/parser/pdfParser';
 import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
+import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import { exportDocumentToPptxBase64 } from '@engine/serializer/pptxWriter';
 import {
   actualSize,
@@ -287,7 +289,7 @@ export const App: React.FC = () => {
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(-1);
   const [slideBrowserOpen, setSlideBrowserOpen] = useState(false);
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
-  const [sampleFiles, setSampleFiles] = useState<Array<{ name: string; path: string }>>([]);
+  const [sampleFiles, setSampleFiles] = useState<SampleFileDescriptor[]>([]);
   const [controlsModes, setControlsModes] = useState<ControlsModesState>(() => loadControlsModesFromStorage());
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [leftPanelOpen, setLeftPanelOpen] = useState(() => !controlsModes.layout.panelsCollapsed);
@@ -528,6 +530,34 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [presenterState.timerRunning]);
 
+  // Ensure all PDF workers, document proxies, and thumbnail caches are torn down on real Studio window unload
+  // (Not in React effect cleanup, which React StrictMode replays in development without unloading the renderer)
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      sharedThumbnailService.clear();
+      void releaseAllPdfBundles({ force: true });
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, []);
+
+  // Keep PDF runtime resources alive while liveAudienceDoc is actively presenting even if its tab closes.
+  // Depend on stable document ID rather than object reference so clones/updates never drop the live lease.
+  // Invariant: parsePdfBuffer mints a unique docId per PDF; any future in-place replacement under an existing
+  // docId must propagate `resourceId` (or the leased `ParsedPdfBundle`) to Presenter and frozen SlideCanvas consumers.
+  const liveAudiencePdfDocId = liveAudienceDoc?.sourceFormat === 'pdf' ? liveAudienceDoc.id : null;
+  useEffect(() => {
+    if (!liveAudiencePdfDocId) return;
+    const lease = acquirePdfLease(liveAudiencePdfDocId, 'live-audience-doc');
+    return () => {
+      if (lease) {
+        void lease.release();
+      }
+    };
+  }, [liveAudiencePdfDocId]);
+
   // Autosave recovery snapshot for dirty documents
   useEffect(() => {
     if (!settings.autosaveEnabled || !window.slideflow) return;
@@ -535,8 +565,12 @@ export const App: React.FC = () => {
     const id = window.setInterval(() => {
       for (const s of sessions) {
         if (s.doc.dirty) {
-          // Omit giant originalPptxBase64 from fast JSON recovery snapshot if needed or keep lightweight
-          const lightweight: SlideFlowDocument = { ...s.doc, originalPptxBase64: undefined };
+          // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
+          const lightweight: SlideFlowDocument = {
+            ...s.doc,
+            originalPptxBase64: undefined,
+            fileToken: undefined,
+          };
           void window.slideflow.writeRecovery({
             docId: s.doc.id,
             title: s.doc.title,
@@ -942,6 +976,10 @@ export const App: React.FC = () => {
         fileName: file.fileName,
         extension: file.extension,
       });
+      parsed.fileToken = file.fileToken;
+      if (file.canWrite === false) {
+        parsed.readOnlySource = true;
+      }
       setSessions((prev) => [
         ...prev,
         {
@@ -964,22 +1002,10 @@ export const App: React.FC = () => {
       } else {
         showToast(`Opened "${parsed.title}"`);
       }
-
-      if (window.slideflow) {
-        setSettings((prev) => {
-          const nextRecent = [
-            { filePath: file.filePath, title: parsed.title, openedAt: Date.now(), lastSlideIndex: 0 },
-            ...prev.recentFiles.filter((r) => r.filePath !== file.filePath),
-          ].slice(0, 12);
-          const next = { ...prev, recentFiles: nextRecent };
-          void window.slideflow.saveSettings(next);
-          return next;
-        });
-      }
     } catch (err) {
       showToast(`Failed to open file: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [showToast]);
+  }, [showToast, syncSessionSwitch]);
 
   const handleOpenFileDialog = useCallback(async () => {
     if (!window.slideflow) return;
@@ -991,25 +1017,30 @@ export const App: React.FC = () => {
     try {
       const base64 = await exportDocumentToPptxBase64(activeDoc);
       if (!window.slideflow) return;
-      const savedPath = await window.slideflow.saveFileDialog({
+      const saved = await window.slideflow.saveFileDialog({
         defaultPath: `${activeDoc.title}.pptx`,
         base64,
         filters: [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }],
       });
-      if (savedPath) {
+      if (saved) {
+        const prevToken = activeDoc.fileToken;
         updateActiveSession((sess) => ({
           ...sess,
           doc: {
             ...sess.doc,
-            filePath: savedPath,
+            filePath: saved.fileName,
+            fileToken: saved.fileToken,
             sourceFormat: 'pptx',
-            readOnlySource: false,
+            readOnlySource: !saved.canWrite,
             dirty: false,
             originalPptxBase64: base64,
           },
         }));
+        if (prevToken && prevToken !== saved.fileToken) {
+          void window.slideflow.revokeFileCapability(prevToken);
+        }
         void window.slideflow.clearRecovery(activeDoc.id);
-        showToast(`Saved "${savedPath.split(/[\\/]/).pop()}"`);
+        showToast(`Saved "${saved.fileName}"`);
       }
     } catch (err) {
       showToast(
@@ -1021,11 +1052,11 @@ export const App: React.FC = () => {
 
   const handleSave = useCallback(async () => {
     if (!window.slideflow) return;
-    if (!activeDoc.filePath || activeDoc.sourceFormat !== 'pptx' || activeDoc.readOnlySource) {
+    if (!activeDoc.fileToken || activeDoc.sourceFormat !== 'pptx' || activeDoc.readOnlySource) {
       await handleSaveAs();
       return;
     }
-    const targetName = activeDoc.filePath.split(/[\\/]/).pop() ?? activeDoc.title;
+    const targetName = activeDoc.filePath?.split(/[\\/]/).pop() ?? activeDoc.title;
     const decision = await window.slideflow.confirmOverwriteOriginal(
       targetName,
       'Original file protection is active. You can save a new .pptx copy or explicitly confirm overwriting the original file.'
@@ -1037,7 +1068,7 @@ export const App: React.FC = () => {
     }
     try {
       const base64 = await exportDocumentToPptxBase64(activeDoc);
-      await window.slideflow.writeFileDirect(activeDoc.filePath, base64);
+      await window.slideflow.writeAuthorizedFile(activeDoc.fileToken, base64);
       updateActiveSession((sess) => ({
         ...sess,
         doc: { ...sess.doc, dirty: false, originalPptxBase64: base64 },
@@ -2810,27 +2841,39 @@ export const App: React.FC = () => {
             }
           }
         } else {
-          let exportedCount = 0;
-          for (const idx of indices) {
-            const slide = activeDoc.slides[idx];
-            const bytes = await exportSlideToImageBytes(
-              activeDoc,
-              idx,
-              opts.format,
-              opts.scaleFactor,
-              opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined
-            );
-            if (window.slideflow) {
-              const out = await window.slideflow.saveFileDialog({
-                defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
-                base64: uint8ArrayToBase64(bytes),
-                filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
-              });
-              if (out) exportedCount += 1;
-            }
+          const needsBatchPdfLease =
+            activeDoc.sourceFormat === 'pdf' &&
+            indices.some((idx) => Boolean(activeDoc.slides[idx]?.pdfPageIndex));
+          const batchPdfLease = needsBatchPdfLease ? acquirePdfLease(activeDoc.id, 'export-batch') : null;
+          if (needsBatchPdfLease && !batchPdfLease) {
+            throw new Error('PDF resources are unavailable or have been released for export');
           }
-          if (exportedCount > 0) {
-            showToast(`Exported ${exportedCount} ${opts.format.toUpperCase()} image(s)`);
+          let exportedCount = 0;
+          try {
+            for (const idx of indices) {
+              const slide = activeDoc.slides[idx];
+              const bytes = await exportSlideToImageBytes(
+                activeDoc,
+                idx,
+                opts.format,
+                opts.scaleFactor,
+                opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined,
+                { pdfBundle: batchPdfLease?.bundle }
+              );
+              if (window.slideflow) {
+                const out = await window.slideflow.saveFileDialog({
+                  defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
+                  base64: uint8ArrayToBase64(bytes),
+                  filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
+                });
+                if (out) exportedCount += 1;
+              }
+            }
+            if (exportedCount > 0) {
+              showToast(`Exported ${exportedCount} ${opts.format.toUpperCase()} image(s)`);
+            }
+          } finally {
+            await batchPdfLease?.release();
           }
         }
       } catch (err) {
@@ -2888,8 +2931,16 @@ export const App: React.FC = () => {
         }}
         onCloseDocTab={(id) => {
           if (sessions.length <= 1) return;
+          const closingSession = sessions.find((s) => s.doc.id === id);
           const remaining = sessions.filter((s) => s.doc.id !== id);
           setSessions(remaining);
+          sharedThumbnailService.invalidateDoc(id);
+          if (closingSession?.doc.sourceFormat === 'pdf') {
+            void releasePdfBundle(id);
+          }
+          if (closingSession?.doc.fileToken) {
+            void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
+          }
           if (activeDocId === id) {
             const next = remaining[0];
             setActiveDocId(next.doc.id);
@@ -2903,13 +2954,22 @@ export const App: React.FC = () => {
         }}
         onNewDeck={handleNewBlankDoc}
         onOpenFile={() => void handleOpenFileDialog()}
-        onOpenRecentOrSample={async (filePath) => {
+        onOpenRecent={async (recentId) => {
           if (!window.slideflow) return;
           try {
-            const res = await window.slideflow.readFileByPath(filePath);
+            const res = await window.slideflow.openRecentFile(recentId);
             await openFileResult(res);
           } catch (err) {
-            showToast(`Could not open file: ${err instanceof Error ? err.message : String(err)}`);
+            showToast(`Could not open recent file: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }}
+        onOpenSample={async (sampleName) => {
+          if (!window.slideflow) return;
+          try {
+            const res = await window.slideflow.openSampleFile(sampleName);
+            await openFileResult(res);
+          } catch (err) {
+            showToast(`Could not open sample file: ${err instanceof Error ? err.message : String(err)}`);
           }
         }}
         onImportSlides={async () => {
@@ -2920,10 +2980,17 @@ export const App: React.FC = () => {
             fileName: res.fileName,
             extension: res.extension,
           });
-          commitDocMutation('Import Slides', (doc) =>
-            insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
-          );
-          showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+          try {
+            commitDocMutation('Import Slides', (doc) =>
+              insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
+            );
+            showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+          } finally {
+            if (imported.sourceFormat === 'pdf') {
+              sharedThumbnailService.invalidateDoc(imported.id);
+              void releasePdfBundle(imported.id);
+            }
+          }
         }}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
@@ -3428,10 +3495,17 @@ export const App: React.FC = () => {
                   fileName: res.fileName,
                   extension: res.extension,
                 });
-                commitDocMutation('Import Slides', (doc) =>
-                  insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
-                );
-                showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+                try {
+                  commitDocMutation('Import Slides', (doc) =>
+                    insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
+                  );
+                  showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+                } finally {
+                  if (imported.sourceFormat === 'pdf') {
+                    sharedThumbnailService.invalidateDoc(imported.id);
+                    void releasePdfBundle(imported.id);
+                  }
+                }
               }}
               onCreateSection={(name, slideIds) => {
                 commitDocMutation('Create Section', (doc) => createSectionAtSlide(doc, name, slideIds));

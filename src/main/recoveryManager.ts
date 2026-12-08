@@ -10,6 +10,7 @@ import {
   safeWriteFileAtomic,
   sweepAbandonedTempFiles as sweepTempFilesInDir,
 } from './platform/safeFileWrite';
+import { isPathInsideRoot, resolvePathWithinRoot } from './security/fileCapabilities';
 
 export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
@@ -19,6 +20,17 @@ export class StorageAndRecoveryManager {
     this.settingsFile = path.join(userDataDir, 'slideflow-settings.json');
     this.recoveryDir = path.join(userDataDir, 'recovery');
     fs.mkdirSync(this.recoveryDir, { recursive: true });
+  }
+
+  private resolveSafeRecoveryPath(docId: string): string {
+    if (typeof docId !== 'string' || docId.trim().length === 0 || docId.includes('\0') || docId.includes('..')) {
+      throw new Error('Unsafe or invalid recovery document identifier.');
+    }
+    const safeId = docId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+    if (!safeId || /^_+$/.test(safeId)) {
+      throw new Error('Invalid recovery document identifier.');
+    }
+    return resolvePathWithinRoot(this.recoveryDir, `${safeId}.json`, { mustExist: false });
   }
 
   public loadSettings(): AppSettings {
@@ -43,8 +55,7 @@ export class StorageAndRecoveryManager {
   }
 
   public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {
-    const safeId = entry.docId.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const targetPath = path.join(this.recoveryDir, `${safeId}.json`);
+    const targetPath = this.resolveSafeRecoveryPath(entry.docId);
     try {
       await safeWriteFileAtomic(targetPath, JSON.stringify(entry));
     } catch (err) {
@@ -60,8 +71,7 @@ export class StorageAndRecoveryManager {
   }
 
   public clearRecoverySnapshot(docId: string): void {
-    const safeId = docId.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const targetPath = path.join(this.recoveryDir, `${safeId}.json`);
+    const targetPath = this.resolveSafeRecoveryPath(docId);
     if (fs.existsSync(targetPath)) {
       fs.unlinkSync(targetPath);
     }
@@ -69,17 +79,22 @@ export class StorageAndRecoveryManager {
 
   public listRecoverySnapshots(): RecoveryEntry[] {
     if (!fs.existsSync(this.recoveryDir)) return [];
+    const realRecoveryDir = fs.realpathSync(this.recoveryDir);
     const entries: RecoveryEntry[] = [];
     for (const file of fs.readdirSync(this.recoveryDir)) {
       if (!file.endsWith('.json')) continue;
+      const fullPath = path.join(this.recoveryDir, file);
       try {
-        const raw = fs.readFileSync(path.join(this.recoveryDir, file), 'utf8');
+        if (fs.lstatSync(fullPath).isSymbolicLink()) continue;
+        const realFile = fs.realpathSync(fullPath);
+        if (!isPathInsideRoot(realRecoveryDir, realFile)) continue;
+        const raw = fs.readFileSync(realFile, 'utf8');
         const parsed = JSON.parse(raw) as RecoveryEntry;
         if (parsed && parsed.docId && parsed.documentJson) {
           entries.push(parsed);
         }
       } catch {
-        // Ignore corrupted recovery entry
+        // Ignore corrupted or unsafe recovery entry
       }
     }
     return entries.sort((a, b) => b.savedAt - a.savedAt);
@@ -87,9 +102,18 @@ export class StorageAndRecoveryManager {
 
   public clearAllRecoverySnapshots(): void {
     if (!fs.existsSync(this.recoveryDir)) return;
+    const realRecoveryDir = fs.realpathSync(this.recoveryDir);
     for (const file of fs.readdirSync(this.recoveryDir)) {
-      if (file.endsWith('.json')) {
-        fs.unlinkSync(path.join(this.recoveryDir, file));
+      if (!file.endsWith('.json')) continue;
+      const fullPath = path.join(this.recoveryDir, file);
+      try {
+        if (fs.lstatSync(fullPath).isSymbolicLink()) continue;
+        const realFile = fs.realpathSync(fullPath);
+        if (isPathInsideRoot(realRecoveryDir, realFile)) {
+          fs.unlinkSync(realFile);
+        }
+      } catch {
+        // Ignore individual deletion failure
       }
     }
   }

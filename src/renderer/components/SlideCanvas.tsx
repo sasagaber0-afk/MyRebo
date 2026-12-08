@@ -704,7 +704,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
           pctx.setTransform(1, 0, 0, 1, 0, 0);
           pctx.clearRect(0, 0, targetW, targetH);
+          pdfRenderSerialRef.current += 1;
           lastPdfMetaRef.current = null;
+          if (lastPdfCanvasRef.current) {
+            lastPdfCanvasRef.current.width = 0;
+            lastPdfCanvasRef.current.height = 0;
+            lastPdfCanvasRef.current = null;
+          }
         } else {
           const pageIdx = inp.slide.pdfPageIndex - 1;
           const meta = lastPdfMetaRef.current;
@@ -755,24 +761,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               octx.setTransform(1, 0, 0, 1, 0, 0);
               octx.clearRect(0, 0, targetW, targetH);
               const snapVp = { ...vp };
-              void pdfBundle.renderPageViewport(pageIdx, octx, snapVp.zoom, snapVp.panX, snapVp.panY, dpr).then(() => {
-                if (pdfRenderSerialRef.current !== serial) return;
-                lastPdfMetaRef.current = {
-                  docId: inp.doc.id,
-                  pageIndex: pageIdx,
-                  zoom: snapVp.zoom,
-                  panX: snapVp.panX,
-                  panY: snapVp.panY,
-                  dpr,
-                };
-                const livePdfCanvas = pdfCanvasRef.current;
-                const livePctx = livePdfCanvas?.getContext('2d');
-                if (livePdfCanvas && livePctx && livePdfCanvas.width === targetW && livePdfCanvas.height === targetH) {
-                  livePctx.setTransform(1, 0, 0, 1, 0, 0);
-                  livePctx.clearRect(0, 0, targetW, targetH);
-                  livePctx.drawImage(offscreen, 0, 0);
-                }
-              });
+              void pdfBundle
+                .renderPageViewport(pageIdx, octx, snapVp.zoom, snapVp.panX, snapVp.panY, dpr)
+                .then(() => {
+                  if (pdfRenderSerialRef.current !== serial || pdfBundle.isReleased()) return;
+                  lastPdfMetaRef.current = {
+                    docId: inp.doc.id,
+                    pageIndex: pageIdx,
+                    zoom: snapVp.zoom,
+                    panX: snapVp.panX,
+                    panY: snapVp.panY,
+                    dpr,
+                  };
+                  const livePdfCanvas = pdfCanvasRef.current;
+                  const livePctx = livePdfCanvas?.getContext('2d');
+                  if (livePdfCanvas && livePctx && livePdfCanvas.width === targetW && livePdfCanvas.height === targetH) {
+                    livePctx.setTransform(1, 0, 0, 1, 0, 0);
+                    livePctx.clearRect(0, 0, targetW, targetH);
+                    livePctx.drawImage(offscreen, 0, 0);
+                  }
+                })
+                .catch(() => {
+                  // Ignore cancelled or released PDF render tasks
+                });
             }
           }
         }
@@ -974,6 +985,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Reclaim temporary PDF offscreen snapshot buffer and invalidate pending async draws on unmount
+  useEffect(() => {
+    return () => {
+      pdfRenderSerialRef.current += 1;
+      lastPdfMetaRef.current = null;
+      if (lastPdfCanvasRef.current) {
+        lastPdfCanvasRef.current.width = 0;
+        lastPdfCanvasRef.current.height = 0;
+        lastPdfCanvasRef.current = null;
+      }
     };
   }, []);
 

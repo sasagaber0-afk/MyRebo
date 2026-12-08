@@ -110,6 +110,9 @@ export interface AudienceSyncPayload {
 
 export interface FileOpenResult {
   filePath: string;
+  fileToken?: string;
+  canWrite?: boolean;
+  recentId?: string;
   fileName: string;
   extension: string;
   base64: string;
@@ -120,6 +123,18 @@ export interface SaveFileOptions {
   defaultPath?: string;
   base64: string;
   filters?: Array<{ name: string; extensions: string[] }>;
+}
+
+export interface SaveFileResult {
+  fileToken: string;
+  fileName: string;
+  extension: string;
+  canWrite: boolean;
+  recentId?: string;
+}
+
+export interface SampleFileDescriptor {
+  name: string;
 }
 
 export interface RecoveryEntry {

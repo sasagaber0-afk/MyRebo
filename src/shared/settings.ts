@@ -104,6 +104,7 @@ export interface EditorGridSettings {
 }
 
 export interface RecentFileEntry {
+  id?: string;
   filePath: string;
   title: string;
   openedAt: number;
@@ -411,7 +412,14 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
           ? rawUpdates.dismissedVersion.trim()
           : null,
     },
-    recentFiles: Array.isArray(src.recentFiles) ? (src.recentFiles as RecentFileEntry[]).slice(0, 20) : [],
+    recentFiles: Array.isArray(src.recentFiles)
+      ? (src.recentFiles as unknown[])
+          .filter(
+            (r): r is RecentFileEntry =>
+              Boolean(r && typeof r === 'object' && typeof (r as RecentFileEntry).filePath === 'string')
+          )
+          .slice(0, 20)
+      : [],
   };
 }
 

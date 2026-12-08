@@ -1,0 +1,478 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type {
+  AudienceInputEvent,
+  AudienceMetrics,
+  AudienceSyncPayload,
+  DisplayPreferences,
+  RecoveryEntry,
+  SaveFileOptions,
+} from '../../shared/ipc';
+import { sanitizeSuggestedFileName, validateSingleSegmentName } from './fileCapabilities';
+
+export type IpcWindowRole = 'studio' | 'audience';
+export type IpcRolePolicy = 'studio' | 'audience' | 'any-authorized';
+
+export type IpcAuthorizationErrorCode =
+  | 'DESTROYED_SENDER'
+  | 'UNKNOWN_SENDER'
+  | 'INVALID_FRAME'
+  | 'INVALID_ORIGIN'
+  | 'ROLE_DENIED'
+  | 'INVALID_PAYLOAD';
+
+export class IpcAuthorizationError extends Error {
+  public readonly code: IpcAuthorizationErrorCode;
+
+  constructor(code: IpcAuthorizationErrorCode, message: string) {
+    super(message);
+    this.name = 'IpcAuthorizationError';
+    this.code = code;
+  }
+}
+
+export interface IpcFrameLike {
+  url: string;
+  parent?: unknown | null;
+}
+
+export interface IpcWebContentsLike {
+  id: number;
+  isDestroyed(): boolean;
+  mainFrame: IpcFrameLike | null | undefined;
+}
+
+export interface IpcBrowserWindowLike {
+  id: number;
+  isDestroyed(): boolean;
+  webContents: IpcWebContentsLike;
+}
+
+export interface IpcEventLike {
+  sender?: IpcWebContentsLike | null;
+  senderFrame?: IpcFrameLike | null;
+}
+
+export const MAX_IPC_BINARY_BYTES = 250 * 1024 * 1024;
+export const MAX_RECOVERY_JSON_BYTES = 24 * 1024 * 1024;
+const DOC_ID_IPC_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
+  'dialog:open-presentation': 'studio',
+  'dialog:open-image': 'studio',
+  'dialog:save-file': 'studio',
+  'dialog:confirm-overwrite': 'studio',
+  'file:read-authorized': 'studio',
+  'file:write-authorized': 'studio',
+  'file:revoke-capability': 'studio',
+  'file:open-recent': 'studio',
+  'file:open-sample': 'studio',
+  'samples:list': 'studio',
+  'shell:open-external-safe': 'studio',
+  'displays:list': 'studio',
+  'displays:get-prefs': 'studio',
+  'displays:set-prefs': 'studio',
+  'audience:open': 'studio',
+  'audience:close': 'studio',
+  'audience:sync': 'studio',
+  'settings:save': 'studio',
+  'updater:get-state': 'studio',
+  'updater:check': 'studio',
+  'updater:download': 'studio',
+  'updater:install': 'studio',
+  'updater:dismiss': 'studio',
+  'updater:open-release': 'studio',
+  'updater:set-presentation-active': 'studio',
+  'recovery:write': 'studio',
+  'recovery:clear': 'studio',
+  'recovery:list': 'studio',
+  'recovery:clear-all': 'studio',
+  'app:print': 'studio',
+  'app:consume-pending-file': 'studio',
+  'window:toggle-fullscreen': 'studio',
+  'window:get-fullscreen': 'studio',
+  'audience:ready': 'audience',
+  'audience:metrics': 'audience',
+  'audience:input': 'audience',
+  'settings:load': 'any-authorized',
+  'app:info': 'any-authorized',
+};
+
+export interface RendererOriginOptions {
+  devServerUrl?: string;
+  distIndexPath: string;
+}
+
+function normalizeFilePathname(p: string): string {
+  const decoded = decodeURIComponent(p);
+  return process.platform === 'win32' ? decoded.toLowerCase() : decoded;
+}
+
+export function isAllowedRendererUrl(targetUrl: string, options: RendererOriginOptions): boolean {
+  if (typeof targetUrl !== 'string' || targetUrl.length === 0 || targetUrl.length > 4096) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+
+  if (options.devServerUrl) {
+    try {
+      const devUrl = new URL(options.devServerUrl);
+      if (parsed.origin === devUrl.origin && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+        return true;
+      }
+    } catch {
+      // Ignore invalid devServerUrl
+    }
+  }
+
+  if (parsed.protocol === 'file:') {
+    try {
+      const expectedFileUrl = pathToFileURL(path.resolve(options.distIndexPath));
+      if (normalizeFilePathname(parsed.pathname) === normalizeFilePathname(expectedFileUrl.pathname)) {
+        return true;
+      }
+      // Also allow packaged ASAR resources path matching resolved dist/index.html suffix on Win/Mac
+      const normalizedTarget = normalizeFilePathname(parsed.pathname).replace(/\\/g, '/');
+      if (normalizedTarget.endsWith('/dist/index.html')) {
+        const expectedNorm = normalizeFilePathname(expectedFileUrl.pathname).replace(/\\/g, '/');
+        return normalizedTarget === expectedNorm;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+export function buildRendererCsp(devServerUrl?: string): string {
+  if (devServerUrl) {
+    let devOrigin = '';
+    try {
+      devOrigin = new URL(devServerUrl).origin;
+    } catch {
+      devOrigin = '';
+    }
+    const devToken = devOrigin ? ` ${devOrigin}` : '';
+    return [
+      `default-src 'self'${devToken}`,
+      `script-src 'self' 'unsafe-inline'${devToken}`,
+      `worker-src 'self' blob:${devToken}`,
+      `style-src 'self' 'unsafe-inline'${devToken}`,
+      `img-src 'self' data: blob:${devToken}`,
+      `font-src 'self' data:${devToken}`,
+      `connect-src 'self' data: blob: ws: wss:${devToken}`,
+      `object-src 'none'`,
+      `base-uri 'none'`,
+      `frame-ancestors 'none'`,
+      `form-action 'none'`,
+    ].join('; ');
+  }
+
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' data: blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+  ].join('; ');
+}
+
+export interface IpcAuthorizationContext {
+  role: IpcWindowRole;
+  windowId: number;
+  webContentsId: number;
+}
+
+export class IpcAuthorizationGuard {
+  constructor(private readonly deps: {
+    getStudioWindow: () => IpcBrowserWindowLike | null | undefined;
+    getAudienceWindows: () => Iterable<IpcBrowserWindowLike>;
+    isAllowedUrl: (url: string) => boolean;
+  }) {}
+
+  public authorizeEvent(
+    channel: string,
+    event: IpcEventLike | null | undefined,
+    overridePolicy?: IpcRolePolicy
+  ): IpcAuthorizationContext {
+    const sender = event?.sender;
+    if (!sender) {
+      throw new IpcAuthorizationError('UNKNOWN_SENDER', `Missing IPC sender for "${channel}".`);
+    }
+    if (sender.isDestroyed()) {
+      throw new IpcAuthorizationError('DESTROYED_SENDER', `Rejected IPC from destroyed sender on "${channel}".`);
+    }
+
+    let matchedRole: IpcWindowRole | null = null;
+    let matchedWin: IpcBrowserWindowLike | null = null;
+
+    const studio = this.deps.getStudioWindow();
+    if (studio && !studio.isDestroyed() && studio.webContents === sender) {
+      matchedRole = 'studio';
+      matchedWin = studio;
+    } else {
+      for (const audWin of this.deps.getAudienceWindows()) {
+        if (!audWin.isDestroyed() && audWin.webContents === sender) {
+          matchedRole = 'audience';
+          matchedWin = audWin;
+          break;
+        }
+      }
+    }
+
+    if (!matchedRole || !matchedWin) {
+      throw new IpcAuthorizationError('UNKNOWN_SENDER', `Unauthorized window attempted IPC "${channel}".`);
+    }
+
+    const senderFrame = event?.senderFrame;
+    const mainFrame = matchedWin.webContents.mainFrame;
+    if (!senderFrame || !mainFrame || senderFrame !== mainFrame || senderFrame.parent) {
+      throw new IpcAuthorizationError('INVALID_FRAME', `Rejected non-main-frame IPC on "${channel}".`);
+    }
+
+    if (!this.deps.isAllowedUrl(senderFrame.url)) {
+      throw new IpcAuthorizationError(
+        'INVALID_ORIGIN',
+        `Rejected IPC from untrusted origin "${senderFrame.url}" on "${channel}".`
+      );
+    }
+
+    const policy = overridePolicy ?? CHANNEL_ROLE_POLICIES[channel];
+    if (!policy) {
+      throw new IpcAuthorizationError('ROLE_DENIED', `IPC channel "${channel}" has no authorized policy.`);
+    }
+    if (policy !== 'any-authorized' && policy !== matchedRole) {
+      throw new IpcAuthorizationError(
+        'ROLE_DENIED',
+        `Window role "${matchedRole}" is not permitted to invoke "${channel}".`
+      );
+    }
+
+    return {
+      role: matchedRole,
+      windowId: matchedWin.id,
+      webContentsId: sender.id,
+    };
+  }
+}
+
+export function assertValidBase64Payload(base64: unknown, maxBytes = MAX_IPC_BINARY_BYTES): Buffer {
+  if (typeof base64 !== 'string' || base64.length === 0) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Expected non-empty base64 file payload.');
+  }
+  const normalized = base64.trim();
+  const estimatedBytes = Math.ceil((normalized.length * 3) / 4);
+  if (estimatedBytes > maxBytes) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Payload exceeds maximum allowed byte size.');
+  }
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized) || normalized.length % 4 !== 0) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Malformed base64 payload.');
+  }
+  const buf = Buffer.from(normalized, 'base64');
+  if (buf.byteLength > maxBytes) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Decoded payload exceeds maximum allowed byte size.');
+  }
+  return buf;
+}
+
+export function assertValidSaveFileOptions(options: unknown): {
+  defaultFileName: string;
+  buffer: Buffer;
+  filters: Array<{ name: string; extensions: string[] }>;
+} {
+  if (!options || typeof options !== 'object') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid saveFileDialog options.');
+  }
+  const raw = options as SaveFileOptions;
+  const buffer = assertValidBase64Payload(raw.base64);
+  const defaultFileName = sanitizeSuggestedFileName(raw.defaultPath, 'presentation.pptx');
+
+  const safeFilters: Array<{ name: string; extensions: string[] }> = [];
+  if (Array.isArray(raw.filters)) {
+    for (const f of raw.filters.slice(0, 8)) {
+      if (!f || typeof f !== 'object') continue;
+      const name = typeof f.name === 'string' && f.name.trim() ? f.name.trim().slice(0, 80) : 'Files';
+      const exts = Array.isArray(f.extensions)
+        ? f.extensions
+            .filter((e): e is string => typeof e === 'string' && /^[a-zA-Z0-9]{1,10}$/.test(e))
+            .map((e) => e.toLowerCase())
+        : [];
+      if (exts.length > 0) {
+        safeFilters.push({ name, extensions: exts });
+      }
+    }
+  }
+  if (safeFilters.length === 0) {
+    safeFilters.push({ name: 'PowerPoint Presentation', extensions: ['pptx'] });
+  }
+
+  return { defaultFileName, buffer, filters: safeFilters };
+}
+
+export function assertValidDocId(docId: unknown): string {
+  if (typeof docId !== 'string' || !DOC_ID_IPC_RE.test(docId)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid recovery document identifier.');
+  }
+  return docId;
+}
+
+export function assertValidRecoveryEntry(entry: unknown): RecoveryEntry {
+  if (!entry || typeof entry !== 'object') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid recovery snapshot payload.');
+  }
+  const raw = entry as RecoveryEntry;
+  const docId = assertValidDocId(raw.docId);
+  if (typeof raw.title !== 'string' || raw.title.length > 512) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid recovery entry title.');
+  }
+  if (typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt) || raw.savedAt < 0) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid recovery timestamp.');
+  }
+  if (
+    typeof raw.documentJson !== 'string' ||
+    raw.documentJson.length === 0 ||
+    Buffer.byteLength(raw.documentJson, 'utf8') > MAX_RECOVERY_JSON_BYTES
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid or oversized recovery document JSON.');
+  }
+  const safeFilePath =
+    typeof raw.filePath === 'string' && raw.filePath.length > 0
+      ? sanitizeSuggestedFileName(raw.filePath, '')
+      : undefined;
+
+  return {
+    docId,
+    title: raw.title.replace(/[\x00-\x1f]/g, '').slice(0, 300),
+    ...(safeFilePath ? { filePath: safeFilePath } : {}),
+    savedAt: raw.savedAt,
+    documentJson: raw.documentJson,
+  };
+}
+
+export function assertValidConfirmOverwriteArgs(fileName: unknown, reason: unknown): {
+  fileName: string;
+  reason: string;
+} {
+  if (typeof fileName !== 'string' || typeof reason !== 'string') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid confirmOverwriteOriginal arguments.');
+  }
+  return {
+    fileName: sanitizeSuggestedFileName(fileName, 'presentation.pptx'),
+    reason: reason.replace(/[\x00-\x1f]/g, ' ').slice(0, 1000),
+  };
+}
+
+export function assertValidDisplayPreferencesPatch(prefs: unknown): Partial<DisplayPreferences> {
+  if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Display preferences patch must be a plain object.');
+  }
+  const src = prefs as Partial<DisplayPreferences>;
+  const out: Partial<DisplayPreferences> = {};
+  if (src.presenterDisplayId === null || (typeof src.presenterDisplayId === 'number' && Number.isFinite(src.presenterDisplayId))) {
+    out.presenterDisplayId = src.presenterDisplayId;
+  }
+  if (src.audienceDisplayId === null || (typeof src.audienceDisplayId === 'number' && Number.isFinite(src.audienceDisplayId))) {
+    out.audienceDisplayId = src.audienceDisplayId;
+  }
+  if (Array.isArray(src.audienceDisplayIds)) {
+    out.audienceDisplayIds = src.audienceDisplayIds
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      .slice(0, 16);
+  }
+  if (Array.isArray(src.interactiveDisplayIds)) {
+    out.interactiveDisplayIds = src.interactiveDisplayIds
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      .slice(0, 16);
+  }
+  if (typeof src.windowedAudience === 'boolean') {
+    out.windowedAudience = src.windowedAudience;
+  }
+  if (typeof src.mirrorMode === 'boolean') {
+    out.mirrorMode = src.mirrorMode;
+  }
+  return out;
+}
+
+const AUDIENCE_INPUT_TYPES = new Set([
+  'annotation-add',
+  'annotation-erase',
+  'annotation-replace-slide',
+  'annotation-undo',
+  'annotation-redo',
+  'annotation-clear',
+  'pin-toggle',
+  'viewport',
+  'slide-nav',
+  'slide-jump',
+  'pointer',
+]);
+
+export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {
+  if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience input event.');
+  }
+  const raw = ev as { type?: unknown };
+  if (typeof raw.type !== 'string' || !AUDIENCE_INPUT_TYPES.has(raw.type)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Unsupported audience input event type.');
+  }
+  return ev as AudienceInputEvent;
+}
+
+export function assertValidAudienceMetrics(metrics: unknown): AudienceMetrics {
+  if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience metrics payload.');
+  }
+  const raw = metrics as Partial<AudienceMetrics>;
+  if (
+    typeof raw.displayId !== 'number' ||
+    !Number.isFinite(raw.displayId) ||
+    typeof raw.width !== 'number' ||
+    !Number.isFinite(raw.width) ||
+    raw.width <= 0 ||
+    typeof raw.height !== 'number' ||
+    !Number.isFinite(raw.height) ||
+    raw.height <= 0
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience metrics must contain valid displayId and dimensions.');
+  }
+  return {
+    displayId: raw.displayId,
+    width: Math.min(32768, Math.max(100, raw.width)),
+    height: Math.min(32768, Math.max(100, raw.height)),
+  };
+}
+
+export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPayload {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience sync payload.');
+  }
+  const raw = payload as Partial<AudienceSyncPayload>;
+  if (!raw.presenterState || typeof raw.presenterState !== 'object') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync payload missing presenterState.');
+  }
+  return payload as AudienceSyncPayload;
+}
+
+export function assertValidSampleName(name: unknown): string {
+  try {
+    return validateSingleSegmentName(name);
+  } catch (err) {
+    throw new IpcAuthorizationError(
+      'INVALID_PAYLOAD',
+      err instanceof Error ? err.message : 'Invalid sample file name.'
+    );
+  }
+}

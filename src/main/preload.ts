@@ -8,7 +8,9 @@ import type {
   FileOpenResult,
   InstallUpdateResult,
   RecoveryEntry,
+  SampleFileDescriptor,
   SaveFileOptions,
+  SaveFileResult,
   UpdateStateSnapshot,
 } from '../shared/ipc';
 import type { AppSettings } from '../shared/settings';
@@ -16,12 +18,15 @@ import type { AppSettings } from '../shared/settings';
 export interface SlideFlowBridge {
   openPresentationDialog: () => Promise<FileOpenResult | null>;
   openImageDialog: () => Promise<FileOpenResult | null>;
-  readFileByPath: (filePath: string) => Promise<FileOpenResult>;
-  saveFileDialog: (options: SaveFileOptions) => Promise<string | null>;
-  writeFileDirect: (filePath: string, base64: string) => Promise<boolean>;
+  readAuthorizedFile: (fileToken: string) => Promise<FileOpenResult>;
+  saveFileDialog: (options: SaveFileOptions) => Promise<SaveFileResult | null>;
+  writeAuthorizedFile: (fileToken: string, base64: string) => Promise<boolean>;
+  revokeFileCapability: (fileToken: string) => Promise<boolean>;
+  openRecentFile: (recentId: string) => Promise<FileOpenResult>;
+  openSampleFile: (sampleName: string) => Promise<FileOpenResult>;
   confirmOverwriteOriginal: (fileName: string, reason: string) => Promise<'save-copy' | 'overwrite' | 'cancel'>;
   openExternalSafe: (url: string) => Promise<boolean>;
-  listSampleFiles: () => Promise<Array<{ name: string; path: string }>>;
+  listSampleFiles: () => Promise<SampleFileDescriptor[]>;
   getDisplays: () => Promise<DisplayDescriptor[]>;
   getDisplayPreferences: () => Promise<DisplayPreferences>;
   setDisplayPreferences: (prefs: Partial<DisplayPreferences>) => Promise<DisplayPreferences>;
@@ -60,16 +65,15 @@ export interface SlideFlowBridge {
   getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
 }
 
-const locHash =
-  (globalThis as unknown as { location?: { hash?: string } }).location?.hash ?? '';
-const windowRole: 'studio' | 'audience' = locHash.includes('audience') ? 'audience' : 'studio';
-
 const api: SlideFlowBridge = {
   openPresentationDialog: () => ipcRenderer.invoke('dialog:open-presentation'),
   openImageDialog: () => ipcRenderer.invoke('dialog:open-image'),
-  readFileByPath: (filePath) => ipcRenderer.invoke('file:read-path', filePath),
+  readAuthorizedFile: (fileToken) => ipcRenderer.invoke('file:read-authorized', fileToken),
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),
-  writeFileDirect: (filePath, base64) => ipcRenderer.invoke('file:write-direct', filePath, base64),
+  writeAuthorizedFile: (fileToken, base64) => ipcRenderer.invoke('file:write-authorized', fileToken, base64),
+  revokeFileCapability: (fileToken) => ipcRenderer.invoke('file:revoke-capability', fileToken),
+  openRecentFile: (recentId) => ipcRenderer.invoke('file:open-recent', recentId),
+  openSampleFile: (sampleName) => ipcRenderer.invoke('file:open-sample', sampleName),
   confirmOverwriteOriginal: (fileName, reason) =>
     ipcRenderer.invoke('dialog:confirm-overwrite', fileName, reason),
   openExternalSafe: (url) => ipcRenderer.invoke('shell:open-external-safe', url),
@@ -143,7 +147,7 @@ const api: SlideFlowBridge = {
     return () => ipcRenderer.removeListener('updater:state', handler);
   },
   platform: process.platform,
-  getAppInfo: () => ipcRenderer.invoke('app:info', windowRole),
+  getAppInfo: () => ipcRenderer.invoke('app:info'),
 };
 
 contextBridge.exposeInMainWorld('slideflow', api);

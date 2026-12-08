@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { parsePptxBuffer } from '../src/engine/parser/pptxParser';
-import { parsePdfBuffer } from '../src/engine/parser/pdfParser';
+import { parsePdfBuffer, releasePdfBundle } from '../src/engine/parser/pdfParser';
 import { searchPresentation } from '../src/engine/document/searchEngine';
 
 describe('Sample PPTX Stress & PDF Vector Parsing Integration', () => {
@@ -48,13 +48,17 @@ describe('Sample PPTX Stress & PDF Vector Parsing Integration', () => {
     const pdfBytes = await pdf.save();
 
     const doc = await parsePdfBuffer(pdfBytes, { fileName: 'Presentation.pdf' });
-    expect(doc.sourceFormat).toBe('pdf');
-    expect(doc.slides).toHaveLength(2);
-    expect(doc.slideWidth).toBe(960);
-    expect(doc.slideHeight).toBe(540);
+    try {
+      expect(doc.sourceFormat).toBe('pdf');
+      expect(doc.slides).toHaveLength(2);
+      expect(doc.slideWidth).toBe(960);
+      expect(doc.slideHeight).toBe(540);
 
-    const hits = searchPresentation(doc, 'Vector PDF');
-    expect(hits.length).toBeGreaterThan(0);
-    expect(hits[0].slideIndex).toBe(0);
+      const hits = searchPresentation(doc, 'Vector PDF');
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0].slideIndex).toBe(0);
+    } finally {
+      await releasePdfBundle(doc.id);
+    }
   });
 });

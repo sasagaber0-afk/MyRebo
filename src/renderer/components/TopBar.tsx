@@ -31,6 +31,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { AppMode, ShapeKind, SlideFlowDocument, SlideLayoutKind } from '@shared/documentModel';
+import type { SampleFileDescriptor } from '@shared/ipc';
 import { formatMenuShortcut, isMacPlatform } from '@shared/platform';
 import type { EditorGridSettings, RecentFileEntry } from '@shared/settings';
 import type { AlignMode } from '@engine/editor/selectionEngine';
@@ -58,7 +59,7 @@ interface TopBarProps {
   editTool: EditCanvasTool;
   gridSettings: EditorGridSettings;
   recentFiles: RecentFileEntry[];
-  sampleFiles: Array<{ name: string; path: string }>;
+  sampleFiles: SampleFileDescriptor[];
   hasSelectedElements: boolean;
   canGroup: boolean;
   canUngroup: boolean;
@@ -67,7 +68,8 @@ interface TopBarProps {
   onCloseDocTab: (docId: string) => void;
   onNewDeck: () => void;
   onOpenFile: () => void;
-  onOpenRecentOrSample: (filePath: string) => void;
+  onOpenRecent: (recentId: string) => void;
+  onOpenSample: (sampleName: string) => void;
   onImportSlides: () => void;
   onSave: () => void;
   onSaveAs: () => void;
@@ -143,7 +145,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloseDocTab,
   onNewDeck,
   onOpenFile,
-  onOpenRecentOrSample,
+  onOpenRecent,
+  onOpenSample,
   onImportSlides,
   onSave,
   onSaveAs,
@@ -213,14 +216,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'print', label: 'Print…', shortcut: formatMenuShortcut({ mod: true, key: 'P' }), onSelect: onPrint },
     { id: 'd2', label: '', divider: true },
     { id: 'warn', label: `Compatibility Report (${activeDoc?.warnings.length ?? 0})`, onSelect: onOpenWarnings },
-    ...(recentFiles.length > 0
+    ...(recentFiles.some((r) => Boolean(r.id))
       ? [
           { id: 'd-rec', label: '', divider: true },
-          ...recentFiles.slice(0, 5).map((r, i) => ({
-            id: `rec-${i}`,
-            label: `Recent: ${r.title}`,
-            onSelect: () => onOpenRecentOrSample(r.filePath),
-          })),
+          ...recentFiles
+            .filter((r) => Boolean(r.id))
+            .slice(0, 5)
+            .map((r, i) => ({
+              id: `rec-${i}`,
+              label: `Recent: ${r.title}`,
+              onSelect: () => onOpenRecent(r.id!),
+            })),
         ]
       : []),
     ...(sampleFiles.length > 0
@@ -229,7 +235,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ...sampleFiles.map((s, i) => ({
             id: `smp-${i}`,
             label: `Sample: ${s.name}`,
-            onSelect: () => onOpenRecentOrSample(s.path),
+            onSelect: () => onOpenSample(s.name),
           })),
         ]
       : []),

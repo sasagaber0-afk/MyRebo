@@ -95,8 +95,8 @@ Phase 0 (PDF Lifecycle) ──► Phase 1 (Electron IPC Security & Async I/O)
 
 | Phase | Scope | Key Deliverables & Acceptance Criteria | Status |
 | --- | --- | --- | --- |
-| **Phase 0** | PDF Lifecycle Finalization | Fix A/B/C in `audiencePdfController.ts`, `AudienceView.tsx`, `pdfParser.ts`; 4 new regression tests (`116/116`); smoke clean. | Ready for Closeout Commit |
-| **Phase 1** | Electron IPC Security & Hardening | `FileCapabilityManager`, `IpcAuthorizationGuard`, `sandbox: true`, CSP, removal of arbitrary path IPCs, `25` security tests (`141/141`), async `fs.promises.readFile` in Main handlers. | Async-Read Polish + Commit Next |
+| **Phase 0** | PDF Lifecycle Finalization | Fix A/B/C in `audiencePdfController.ts`, `AudienceView.tsx`, `pdfParser.ts`; 4 new regression tests (`116/116`); smoke clean. | Complete |
+| **Phase 1** | Electron IPC Security & Hardening | `FileCapabilityManager`, `IpcAuthorizationGuard`, `sandbox: true`, CSP, removal of arbitrary path IPCs, async `fs.promises.readFile` in Main handlers, `25` security tests (`141/141`), smoke clean. | Complete |
 | **Phase 2** | PDF, PPTX, Import/Export & Reliability | Preserve hyperlinks (`url`/`slide`), table `colSpan`/`rowSpan`/`hMerge`/`vMerge`, exact Chart + multi-part SmartArt `rId`s, protected fallback XML, `[Content_Types].xml` diagram overrides, and `radiologyFilter` + grouped image preloading in exports. **Gate:** Complex round-trip & filtered export tests pass. | Planned Next |
 | **Phase 3** | Unified Annotations & Teaching Sessions | Separate persistent layer-backed annotations (`Anatomy`, `Pathology`, `Teaching Notes`, `Quiz Answers`, `Live Ink`) from transient overlays (`laser`/temp spotlight); versioned `.sfsession`/recovery format with migration, bookmarks, calibration, W/L, split state, and matching export. | Pending |
 | **Phase 4** | Shared Control & Multi-Display Sync | Deterministic Main-process coordinator supporting `Shared Control`, `Operator Priority`, `Board Priority`; source-tagged delta ops; per-owner Undo; zero viewport tug-of-war; hot-plug recovery. | Pending |
