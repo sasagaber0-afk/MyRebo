@@ -812,6 +812,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               void createImageBitmap(blob)
                 .then((bmp) => {
                   dicomBitmapCacheRef.current.set(bKey, bmp);
+                  const MAX_DICOM_BITMAP_CACHE = 32;
+                  while (dicomBitmapCacheRef.current.size > MAX_DICOM_BITMAP_CACHE) {
+                    const oldestKey = dicomBitmapCacheRef.current.keys().next().value;
+                    if (!oldestKey) break;
+                    const evicted = dicomBitmapCacheRef.current.get(oldestKey);
+                    dicomBitmapCacheRef.current.delete(oldestKey);
+                    evicted?.close?.();
+                  }
                   dicomBitmapPendingRef.current.delete(bKey);
                   setDicomBitmapTick((t) => t + 1);
                 })
@@ -2221,9 +2229,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const dx = screen.x - d.startX;
         const dy = screen.y - d.startY;
         if (d.isDicom && d.initDicomWw !== undefined && d.initDicomWc !== undefined) {
-          const stepScale = Math.max(0.5, d.initDicomWw / 240);
-          const windowWidth = Math.max(1, Math.round(d.initDicomWw + dx * stepScale * 2));
-          const windowCenter = Math.round(d.initDicomWc - dy * stepScale * 2);
+          const isNarrow = d.initDicomWw < 20;
+          const stepScale = isNarrow
+            ? Math.max(1e-5, Math.abs(d.initDicomWw) / 240)
+            : Math.max(0.5, d.initDicomWw / 240);
+          const rawWw = Math.max(1e-6, d.initDicomWw + dx * stepScale * 2);
+          const rawWc = d.initDicomWc - dy * stepScale * 2;
+          const windowWidth = isNarrow ? Math.round(rawWw * 1e4) / 1e4 : Math.max(1, Math.round(rawWw));
+          const windowCenter = isNarrow ? Math.round(rawWc * 1e4) / 1e4 : Math.round(rawWc);
           setDicomWlHud({ windowWidth, windowCenter });
           onDicomWindowLevelChange?.({
             windowWidth,

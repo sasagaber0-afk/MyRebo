@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AnnotationItem, SlideFlowDocument, SlideModel } from '@shared/documentModel';
+import {
+  computeAutoWindowLevel,
+  dicomRuntimeStore,
+  renderDicomSliceToRgba,
+} from '@engine/dicom/dicomPixelPipeline';
+import { fitSlide } from '@engine/zoom/zoomEngine';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import {
   sharedThumbnailService,
@@ -82,6 +88,81 @@ export const SlideThumbnail: React.FC<SlideThumbnailProps> = React.memo(({
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
+      }
+
+      if (doc.sourceFormat === 'dicom' && slide.dicomMeta) {
+        const meta = slide.dicomMeta;
+        const entry = dicomRuntimeStore.getSlice(doc.id, meta.sliceKey);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, targetW, targetH);
+
+        const drawOverlayAnnotations = () => {
+          if (!annotations || annotations.length === 0) return;
+          const vp = fitSlide(targetW, targetH, doc.slideWidth, doc.slideHeight, 0);
+          renderer.renderSlideToCanvas(
+            ctx,
+            doc,
+            slide,
+            vp,
+            1,
+            { skipBaseBackdrop: true, preserveCanvas: true },
+            annotations
+          );
+        };
+
+        if (entry?.pixels) {
+          const cols = Math.max(1, entry.meta.columns);
+          const rows = Math.max(1, entry.meta.rows);
+          const autoWl = computeAutoWindowLevel(entry.pixels, entry.meta);
+          const rgba = renderDicomSliceToRgba(entry, autoWl);
+          const off = document.createElement('canvas');
+          off.width = cols;
+          off.height = rows;
+          const octx = off.getContext('2d');
+          if (octx) {
+            octx.putImageData(new ImageData(new Uint8ClampedArray(rgba), cols, rows), 0, 0);
+            const scale = Math.min(targetW / cols, targetH / rows);
+            const dw = Math.max(1, cols * scale);
+            const dh = Math.max(1, rows * scale);
+            const dx = (targetW - dw) / 2;
+            const dy = (targetH - dh) / 2;
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(off, dx, dy, dw, dh);
+            drawOverlayAnnotations();
+          }
+          off.width = 0;
+          off.height = 0;
+          return;
+        }
+
+        if (entry?.encodedFrameBytes && entry.encodedFrameBytes.byteLength > 0 && typeof createImageBitmap === 'function') {
+          const blob = new Blob([entry.encodedFrameBytes as unknown as BlobPart], {
+            type: entry.encodedMimeType || 'image/jpeg',
+          });
+          void createImageBitmap(blob)
+            .then((bmp) => {
+              if (!cancelled && canvasRef.current) {
+                const c2 = canvasRef.current.getContext('2d');
+                if (c2) {
+                  const scale = Math.min(targetW / Math.max(1, bmp.width), targetH / Math.max(1, bmp.height));
+                  const dw = Math.max(1, bmp.width * scale);
+                  const dh = Math.max(1, bmp.height * scale);
+                  c2.imageSmoothingEnabled = true;
+                  c2.drawImage(bmp, (targetW - dw) / 2, (targetH - dh) / 2, dw, dh);
+                  drawOverlayAnnotations();
+                }
+              }
+              bmp.close?.();
+            })
+            .catch(() => {});
+          return;
+        }
+
+        drawOverlayAnnotations();
+        return;
       }
 
       void thumbnailService

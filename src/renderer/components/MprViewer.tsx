@@ -248,9 +248,12 @@ const MprPlanePane: React.FC<MprPlanePaneProps> = ({
         if (d.kind === 'crosshair') {
           updateCursorFromPointer(e.clientX, e.clientY);
         } else if (d.kind === 'wl') {
-          const stepScale = Math.max(0.5, d.initWw / 240);
-          const windowWidth = Math.max(1, Math.round(d.initWw + (e.clientX - d.startX) * stepScale * 2));
-          const windowCenter = Math.round(d.initWc - (e.clientY - d.startY) * stepScale * 2);
+          const isNarrow = d.initWw < 20;
+          const stepScale = isNarrow ? Math.max(1e-5, Math.abs(d.initWw) / 240) : Math.max(0.5, d.initWw / 240);
+          const rawWw = Math.max(1e-6, d.initWw + (e.clientX - d.startX) * stepScale * 2);
+          const rawWc = d.initWc - (e.clientY - d.startY) * stepScale * 2;
+          const windowWidth = isNarrow ? Math.round(rawWw * 1e4) / 1e4 : Math.max(1, Math.round(rawWw));
+          const windowCenter = isNarrow ? Math.round(rawWc * 1e4) / 1e4 : Math.round(rawWc);
           onChangeWindowLevel({
             windowWidth,
             windowCenter,

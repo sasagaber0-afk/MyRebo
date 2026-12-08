@@ -1266,5 +1266,33 @@ describe('Clinical DICOM & MPR Reliability Hardening Regression Suite', () => {
       ]);
       expect(parseDicomPart10(malformedDsIpp).frames[0].meta.imagePositionPatient).toBeUndefined();
     });
+
+    it('[QA Phase 8] treats RescaleType="US" as Unspecified and supports 267-slice 512x512 MPR bounds within 512 MiB cap', () => {
+      expect(resolveDicomValueUnit({ modality: 'CT', rescaleType: 'US', samplesPerPixel: 1 })).toEqual({
+        unit: 'HU',
+        isHounsfield: true,
+      });
+      expect(resolveDicomValueUnit({ modality: 'MR', rescaleType: 'US', samplesPerPixel: 1 })).toEqual({
+        unit: 'SI',
+        isHounsfield: false,
+      });
+      expect(resolveDicomValueUnit({ modality: 'MR', rescaleType: 'normalized', samplesPerPixel: 1 })).toEqual({
+        unit: 'normalized',
+        isHounsfield: false,
+      });
+
+      const sharedTinyPx = new Int16Array(4);
+      const clinical267: MprSliceInput[] = Array.from({ length: 267 }, (_, i) => ({
+        meta: makeSliceMeta(i, {
+          rows: 512,
+          columns: 512,
+          pixelSpacing: [0.8, 0.8],
+          imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+          imagePositionPatient: [0, 0, i * 3.27],
+        }),
+        pixels: { length: 512 * 512 } as unknown as Int16Array,
+      }));
+      expect(validateSeriesForMpr(clinical267).compatible).toBe(true);
+    });
   });
 });

@@ -11,7 +11,7 @@ export type MprPlane = 'axial' | 'coronal' | 'sagittal';
 export type MprAcquisitionPlane = 'axial' | 'coronal' | 'sagittal';
 export type MprSlabMode = 'slice' | 'mip' | 'minip' | 'avg';
 
-export const MAX_MPR_VOLUME_BYTES = 256 * 1024 * 1024;
+export const MAX_MPR_VOLUME_BYTES = 512 * 1024 * 1024;
 
 export const MPR_GEOMETRY_TOLERANCES = {
   /** Allowed deviation of direction cosine vector norm from 1.0 */

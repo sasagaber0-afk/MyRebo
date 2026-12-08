@@ -109,6 +109,7 @@ import {
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
 import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { isDicomMagic } from '@engine/dicom/dicomParser';
 import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
 import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
 import { acquirePdfLease, getPdfBase64, releasePdfBundle } from '@engine/parser/pdfParser';
@@ -3157,10 +3158,15 @@ export const App: React.FC = () => {
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const files = [...e.dataTransfer.files];
+      const dicomBatch: Array<{ fileName: string; bytes: Uint8Array }> = [];
       for (const f of files) {
         const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
         const buf = new Uint8Array(await f.arrayBuffer());
-        if (['pptx', 'pptm', 'ppsx', 'ppt', 'pdf'].includes(ext)) {
+        if (['dcm', 'dicom', 'ima'].includes(ext) || (!ext && isDicomMagic(buf)) || isDicomMagic(buf)) {
+          dicomBatch.push({ fileName: f.name, bytes: buf });
+          continue;
+        }
+        if (['pptx', 'pptm', 'ppsx', 'ppt', 'pdf'].includes(ext) || Boolean(inferMediaMimeType(ext))) {
           const parsed = await loadDocumentFromBytes(buf, { fileName: f.name, extension: ext });
           setSessions((prev) => [
             ...prev,
@@ -3189,8 +3195,35 @@ export const App: React.FC = () => {
           });
         }
       }
+      if (dicomBatch.length > 0) {
+        try {
+          const parsed = loadDicomFilesIntoDocument(dicomBatch, {
+            title: dicomBatch.length === 1 ? dicomBatch[0].fileName : `DICOM Drop (${dicomBatch.length} files)`,
+          });
+          setSessions((prev) => [
+            ...prev,
+            {
+              doc: parsed,
+              history: new HistoryManager(),
+              activeSlideIndex: 0,
+              selectedSlideIds: parsed.slides[0] ? [parsed.slides[0].id] : [],
+              selectedElementIds: [],
+            },
+          ]);
+          setActiveDocId(parsed.id);
+          syncSessionSwitch(parsed, 0);
+          setViewport((vp) => {
+            const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
+            liveViewportLatestRef.current = next;
+            return next;
+          });
+          showToast(`Loaded DICOM ${parsed.slides.length} slice(s)`);
+        } catch (err) {
+          showToast(`Failed to open dropped DICOM: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     },
-    [mode, handleInsertImageFile, syncSessionSwitch]
+    [mode, handleInsertImageFile, syncSessionSwitch, showToast]
   );
 
   // Export handler
@@ -4622,10 +4655,10 @@ export const App: React.FC = () => {
 
             {/* Optional Ergonomic Dockable Quick Dock (default OFF) */}
             {mode !== 'edit' && controlsModes.smartBoard.quickDockEnabled && (() => {
-              const cmpIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
+              const cmpIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
               const isCmpActive = splitCompare.active && activeSplitPane === 'compare';
               const targetInkSlideId = isCmpActive
-                ? activeDoc.slides[cmpIdx]?.id ?? activeSlide.id
+                ? compareDoc.slides[cmpIdx]?.id ?? activeSlide.id
                 : whiteboard.active
                 ? '__whiteboard__'
                 : activeSlide.id;
@@ -4645,7 +4678,7 @@ export const App: React.FC = () => {
                   }
                   canNextSlide={
                     isCmpActive
-                      ? cmpIdx < activeDoc.slides.length - 1
+                      ? cmpIdx < compareDoc.slides.length - 1
                       : activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
                   }
                   onPrevSlide={() => {
@@ -4658,7 +4691,7 @@ export const App: React.FC = () => {
                   onNextSlide={() => {
                     if (isCmpActive) {
                       updateSplitCompare({
-                        compareSlideIndex: Math.min(activeDoc.slides.length - 1, cmpIdx + 1),
+                        compareSlideIndex: Math.min(compareDoc.slides.length - 1, cmpIdx + 1),
                       });
                     } else {
                       stepSlideRelative(1);

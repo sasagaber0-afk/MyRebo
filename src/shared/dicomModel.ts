@@ -98,14 +98,15 @@ export function resolveDicomValueUnit(
   const rtUpper = rt.toUpperCase();
 
   if (mod === 'CT') {
-    if (!rt || rtUpper === 'HU' || rtUpper === 'H') {
+    if (!rt || rtUpper === 'US' || rtUpper === 'HU' || rtUpper === 'H') {
       return { unit: 'HU', isHounsfield: true };
     }
     return { unit: rt, isHounsfield: false };
   }
 
   // Non-CT modalities (e.g. MR, US, PT, NM) must never mislabel raw/rescaled intensity values as CT Hounsfield Units.
-  if (rt && rtUpper !== 'HU' && rtUpper !== 'H' && rtUpper !== 'HOUNSFIELD') {
+  // DICOM PS3.3 C.11.1.1.2 defines RescaleType "US" as "Unspecified"; fall back to modality defaults instead of "US".
+  if (rt && rtUpper !== 'US' && rtUpper !== 'HU' && rtUpper !== 'H' && rtUpper !== 'HOUNSFIELD') {
     return { unit: rt, isHounsfield: false };
   }
   if (mod === 'MR') {
