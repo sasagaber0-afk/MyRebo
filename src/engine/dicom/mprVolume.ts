@@ -1,12 +1,36 @@
 import {
   getEffectivePixelSpacing,
+  resolveDicomValueUnit,
   type DicomSliceMeta,
   type DicomWindowLevel,
 } from '@shared/dicomModel';
+import { DICOM_LIMITS } from './dicomParser';
 import { computeAutoWindowLevel } from './dicomPixelPipeline';
 
 export type MprPlane = 'axial' | 'coronal' | 'sagittal';
+export type MprAcquisitionPlane = 'axial' | 'coronal' | 'sagittal';
 export type MprSlabMode = 'slice' | 'mip' | 'minip' | 'avg';
+
+export const MAX_MPR_VOLUME_BYTES = 256 * 1024 * 1024;
+
+export const MPR_GEOMETRY_TOLERANCES = {
+  /** Allowed deviation of direction cosine vector norm from 1.0 */
+  COSINE_NORM_TOLERANCE: 1e-3,
+  /** Allowed dot-product deviation from 0 between row and column vectors */
+  ORTHOGONALITY_TOLERANCE: 1e-3,
+  /** Minimum signed dot product between reference and slice row/column cosines (rejects flips & tilts) */
+  MIN_SIGNED_PARALLEL_DOT: 0.999,
+  /** Minimum dominant LPS axis component to map to orthogonal Axial/Coronal/Sagittal grid */
+  MIN_AXIS_ALIGNED_COMPONENT: 0.9,
+  /** Minimum normal projection distance between consecutive slices (mm) to reject duplicates */
+  MIN_SLICE_STEP_MM: 1e-3,
+  /** Fractional tolerance on uniform inter-slice spacing (with 0.05 mm floor) */
+  SPACING_REL_TOLERANCE: 0.05,
+  SPACING_ABS_FLOOR_MM: 0.05,
+  /** Fractional tolerance on consistent in-plane PixelSpacing across slices */
+  PIXEL_SPACING_REL_TOLERANCE: 0.01,
+  PIXEL_SPACING_ABS_FLOOR_MM: 0.01,
+} as const;
 
 export interface MprCursor3D {
   x: number;
@@ -34,9 +58,15 @@ export interface DicomMprVolume {
   uncalibratedSpacing: boolean;
   modality: string;
   rescaleType: string;
+  valueUnit: string;
+  isHounsfield: boolean;
+  acquisitionPlane: MprAcquisitionPlane;
+  orientation: [number, number, number, number, number, number];
+  normal: [number, number, number];
+  stackAxisVector: [number, number, number];
   photometricInterpretation: string;
   defaultWindowLevel: DicomWindowLevel;
-  voxelsHu: Int16Array;
+  voxels: Float32Array;
   byteLength: number;
 }
 
@@ -57,31 +87,152 @@ export interface MprSliceInput {
   pixels?: ArrayLike<number>;
 }
 
+interface AxisOrientationInfo {
+  lpsAxis: 0 | 1 | 2; // 0 = X (L/R), 1 = Y (A/P), 2 = Z (S/I)
+  sign: 1 | -1;
+}
+
+interface PlaneAxisSpec {
+  uAxis: 0 | 1 | 2;
+  vAxis: 0 | 1 | 2;
+  wAxis: 0 | 1 | 2;
+  flipU: boolean;
+  flipV: boolean;
+}
+
 function clampInt(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
-function medianPositive(nums: number[]): number | null {
-  const valid = nums.filter((n) => Number.isFinite(n) && n > 1e-4).sort((a, b) => a - b);
-  if (valid.length === 0) return null;
-  const mid = Math.floor(valid.length / 2);
-  return valid.length % 2 === 1 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
+function normalizeVec3(x: number, y: number, z: number): [number, number, number] | null {
+  const mag = Math.hypot(x, y, z);
+  if (!Number.isFinite(mag) || mag < 1e-6) return null;
+  return [x / mag, y / mag, z / mag];
 }
 
-function computeSliceNormal(iop?: [number, number, number, number, number, number]): [number, number, number] {
-  if (!iop) return [0, 0, 1];
-  const nx = iop[1] * iop[5] - iop[2] * iop[4];
-  const ny = iop[2] * iop[3] - iop[0] * iop[5];
-  const nz = iop[0] * iop[4] - iop[1] * iop[3];
-  const mag = Math.hypot(nx, ny, nz);
-  if (mag < 1e-6) return [0, 0, 1];
-  return [nx / mag, ny / mag, nz / mag];
+function validateAndNormalizeIop(
+  iop: [number, number, number, number, number, number] | undefined,
+  sliceLabel: string
+):
+  | {
+      ok: true;
+      r: [number, number, number];
+      c: [number, number, number];
+      n: [number, number, number];
+    }
+  | { ok: false; reason: string } {
+  if (!iop || iop.length !== 6 || !iop.every((v) => Number.isFinite(v))) {
+    return {
+      ok: false,
+      reason: `${sliceLabel} is missing valid ImageOrientationPatient (0020,0037) cosines required for 3D MPR.`,
+    };
+  }
+  const rMag = Math.hypot(iop[0], iop[1], iop[2]);
+  const cMag = Math.hypot(iop[3], iop[4], iop[5]);
+  if (
+    Math.abs(rMag - 1) > MPR_GEOMETRY_TOLERANCES.COSINE_NORM_TOLERANCE ||
+    Math.abs(cMag - 1) > MPR_GEOMETRY_TOLERANCES.COSINE_NORM_TOLERANCE
+  ) {
+    return {
+      ok: false,
+      reason: `${sliceLabel} has non-unit ImageOrientationPatient direction cosine norm (||r||=${rMag.toFixed(4)}, ||c||=${cMag.toFixed(4)}).`,
+    };
+  }
+  const r: [number, number, number] = [iop[0] / rMag, iop[1] / rMag, iop[2] / rMag];
+  const c: [number, number, number] = [iop[3] / cMag, iop[4] / cMag, iop[5] / cMag];
+  const rcDot = r[0] * c[0] + r[1] * c[1] + r[2] * c[2];
+  if (Math.abs(rcDot) > MPR_GEOMETRY_TOLERANCES.ORTHOGONALITY_TOLERANCE) {
+    return {
+      ok: false,
+      reason: `${sliceLabel} has non-orthogonal row and column direction cosines (r·c=${rcDot.toFixed(4)}).`,
+    };
+  }
+  const n = normalizeVec3(
+    r[1] * c[2] - r[2] * c[1],
+    r[2] * c[0] - r[0] * c[2],
+    r[0] * c[1] - r[1] * c[0]
+  );
+  if (!n) {
+    return {
+      ok: false,
+      reason: `${sliceLabel} has degenerate slice normal vector.`,
+    };
+  }
+  return { ok: true, r, c, n };
 }
 
-export function validateSeriesForMpr(slices: MprSliceInput[]): MprCompatibilityResult {
+function classifyDominantAxis(v: [number, number, number]): AxisOrientationInfo | null {
+  const ax = Math.abs(v[0]);
+  const ay = Math.abs(v[1]);
+  const az = Math.abs(v[2]);
+  let lpsAxis: 0 | 1 | 2 = 0;
+  let maxVal = ax;
+  if (ay > maxVal) {
+    lpsAxis = 1;
+    maxVal = ay;
+  }
+  if (az > maxVal) {
+    lpsAxis = 2;
+    maxVal = az;
+  }
+  if (maxVal < MPR_GEOMETRY_TOLERANCES.MIN_AXIS_ALIGNED_COMPONENT) {
+    return null;
+  }
+  return {
+    lpsAxis,
+    sign: v[lpsAxis] >= 0 ? 1 : -1,
+  };
+}
+
+function resolveAxisAlignedGeometry(
+  r: [number, number, number],
+  c: [number, number, number],
+  n: [number, number, number]
+):
+  | {
+      ok: true;
+      acquisitionPlane: MprAcquisitionPlane;
+    }
+  | { ok: false; reason: string } {
+  const rAxis = classifyDominantAxis(r);
+  const cAxis = classifyDominantAxis(c);
+  const nAxis = classifyDominantAxis(n);
+  if (!rAxis || !cAxis || !nAxis) {
+    return {
+      ok: false,
+      reason:
+        'Oblique or double-oblique image plane orientation is not supported for orthogonal 3D MPR grid reconstruction without oblique resampling.',
+    };
+  }
+  if (
+    rAxis.lpsAxis === cAxis.lpsAxis ||
+    rAxis.lpsAxis === nAxis.lpsAxis ||
+    cAxis.lpsAxis === nAxis.lpsAxis
+  ) {
+    return {
+      ok: false,
+      reason: 'ImageOrientationPatient axes do not span distinct 3D patient axes.',
+    };
+  }
+  const acquisitionPlane: MprAcquisitionPlane =
+    nAxis.lpsAxis === 2 ? 'axial' : nAxis.lpsAxis === 1 ? 'coronal' : 'sagittal';
+  return { ok: true, acquisitionPlane };
+}
+
+interface AnalyzedMprGeometry {
+  spacingMm: [number, number, number];
+  acquisitionPlane: MprAcquisitionPlane;
+  orientation: [number, number, number, number, number, number];
+  normal: [number, number, number];
+  stackAxisVector: [number, number, number];
+}
+
+function validateAndAnalyzeSeriesGeometry(
+  slices: MprSliceInput[]
+): { ok: true; geometry: AnalyzedMprGeometry } | { ok: false; reason: string } {
   if (slices.length < 4) {
     return {
-      compatible: false,
+      ok: false,
       reason: `MPR requires at least 4 slices in the active series (found ${slices.length}).`,
     };
   }
@@ -89,90 +240,303 @@ export function validateSeriesForMpr(slices: MprSliceInput[]): MprCompatibilityR
   const first = slices[0];
   const rows = first.meta.rows;
   const cols = first.meta.columns;
-  if (rows <= 0 || cols <= 0) {
-    return { compatible: false, reason: 'Invalid slice matrix dimensions for MPR.' };
+  if (
+    !Number.isInteger(rows) ||
+    !Number.isInteger(cols) ||
+    rows <= 0 ||
+    cols <= 0 ||
+    rows > DICOM_LIMITS.MAX_ROWS ||
+    cols > DICOM_LIMITS.MAX_COLUMNS
+  ) {
+    return { ok: false, reason: 'Invalid slice matrix dimensions for MPR.' };
   }
 
-  const refIop = first.meta.imageOrientationPatient;
+  if (cols > Math.floor(DICOM_LIMITS.MAX_PIXELS_PER_FRAME / rows)) {
+    return { ok: false, reason: 'MPR slice pixel count exceeds safety limit.' };
+  }
+  const slicePixels = rows * cols;
+  if (
+    slices.length > DICOM_LIMITS.MAX_FRAMES ||
+    slicePixels * slices.length > Math.floor(MAX_MPR_VOLUME_BYTES / 4)
+  ) {
+    return {
+      ok: false,
+      reason: `MPR 3D volume allocation (${cols}×${rows}×${slices.length}×4 bytes) exceeds ${Math.round(
+        MAX_MPR_VOLUME_BYTES / (1024 * 1024)
+      )} MB limit.`,
+    };
+  }
+
+  const refOriRes = validateAndNormalizeIop(first.meta.imageOrientationPatient, 'Slice 1');
+  if (!refOriRes.ok) {
+    return refOriRes;
+  }
+  const alignedRes = resolveAxisAlignedGeometry(refOriRes.r, refOriRes.c, refOriRes.n);
+  if (!alignedRes.ok) {
+    return alignedRes;
+  }
+
+  const refXySpacing = getEffectivePixelSpacing(first.meta);
+  if (!refXySpacing) {
+    return {
+      ok: false,
+      reason:
+        'Missing or invalid PixelSpacing (0028,0030) / ImagerPixelSpacing required for calibrated 3D MPR.',
+    };
+  }
+  const spacingY = refXySpacing[0];
+  const spacingX = refXySpacing[1];
+
+  const projectedPositions: number[] = [];
+  const ipps: [number, number, number][] = [];
+
   for (let i = 0; i < slices.length; i++) {
     const s = slices[i];
-    if (s.meta.samplesPerPixel !== 1) {
+    const label = `Slice ${i + 1}`;
+    if (s.meta.unsupportedCodecReason) {
       return {
-        compatible: false,
-        reason: `MPR supports monochrome grayscale CT/MR datasets only (${s.meta.samplesPerPixel}-channel RGB unsupported).`,
+        ok: false,
+        reason: `${label} cannot enter 3D MPR: ${s.meta.unsupportedCodecReason}`,
       };
     }
-    if (!s.pixels || s.pixels.length < rows * cols) {
+    if (
+      s.meta.multiFrameGeometryStatus === 'missing-per-frame' ||
+      s.meta.multiFrameGeometryStatus === 'malformed-functional-groups'
+    ) {
       return {
-        compatible: false,
-        reason: `Slice ${i + 1} has no decoded 16-bit/8-bit pixel buffer (unsupported codec or unloaded frame).`,
+        ok: false,
+        reason: `${label} belongs to a multi-frame object without valid per-frame Functional Group geometry (${s.meta.multiFrameGeometryStatus}).`,
+      };
+    }
+    if (s.meta.samplesPerPixel !== 1) {
+      return {
+        ok: false,
+        reason: `MPR supports monochrome grayscale datasets only (${s.meta.samplesPerPixel}-channel RGB unsupported).`,
+      };
+    }
+    if (!s.pixels || s.pixels.length < slicePixels) {
+      return {
+        ok: false,
+        reason: `${label} has no decoded pixel buffer (unsupported codec or unloaded frame).`,
       };
     }
     if (s.meta.rows !== rows || s.meta.columns !== cols) {
       return {
-        compatible: false,
+        ok: false,
         reason: `Inconsistent matrix dimensions in series (${cols}×${rows} vs ${s.meta.columns}×${s.meta.rows}).`,
       };
     }
-    if (refIop && s.meta.imageOrientationPatient) {
-      const o = s.meta.imageOrientationPatient;
-      const rDot = Math.abs(refIop[0] * o[0] + refIop[1] * o[1] + refIop[2] * o[2]);
-      const cDot = Math.abs(refIop[3] * o[3] + refIop[4] * o[4] + refIop[5] * o[5]);
-      if (rDot < 0.995 || cDot < 0.995) {
-        return {
-          compatible: false,
-          reason: 'Slices do not share parallel image plane orientation cosines for 3D reconstruction.',
-        };
-      }
+
+    const sp = getEffectivePixelSpacing(s.meta);
+    if (!sp) {
+      return {
+        ok: false,
+        reason: `${label} is missing calibrated PixelSpacing (0028,0030).`,
+      };
     }
-  }
+    const yTol = Math.max(
+      MPR_GEOMETRY_TOLERANCES.PIXEL_SPACING_ABS_FLOOR_MM,
+      MPR_GEOMETRY_TOLERANCES.PIXEL_SPACING_REL_TOLERANCE * spacingY
+    );
+    const xTol = Math.max(
+      MPR_GEOMETRY_TOLERANCES.PIXEL_SPACING_ABS_FLOOR_MM,
+      MPR_GEOMETRY_TOLERANCES.PIXEL_SPACING_REL_TOLERANCE * spacingX
+    );
+    if (Math.abs(sp[0] - spacingY) > yTol || Math.abs(sp[1] - spacingX) > xTol) {
+      return {
+        ok: false,
+        reason: `Inconsistent PixelSpacing across series at ${label} ([${sp[0]}, ${sp[1]}] vs [${spacingY}, ${spacingX}] mm).`,
+      };
+    }
 
-  const xySpacing = getEffectivePixelSpacing(first.meta);
-  let uncalibratedSpacing = !xySpacing;
-  const spacingY = xySpacing ? xySpacing[0] : 1.0;
-  const spacingX = xySpacing ? xySpacing[1] : 1.0;
-
-  const normal = computeSliceNormal(refIop);
-  const ipps = slices.map((s) => s.meta.imagePositionPatient);
-  const zGaps: number[] = [];
-  for (let i = 0; i + 1 < ipps.length; i++) {
-    const a = ipps[i];
-    const b = ipps[i + 1];
-    if (a && b) {
-      const gap = Math.abs((b[0] - a[0]) * normal[0] + (b[1] - a[1]) * normal[1] + (b[2] - a[2]) * normal[2]);
-      zGaps.push(gap);
-    } else if (
-      slices[i].meta.sliceLocation !== undefined &&
-      slices[i + 1].meta.sliceLocation !== undefined
+    const ori = validateAndNormalizeIop(s.meta.imageOrientationPatient, label);
+    if (!ori.ok) {
+      return ori;
+    }
+    const rSignedDot = refOriRes.r[0] * ori.r[0] + refOriRes.r[1] * ori.r[1] + refOriRes.r[2] * ori.r[2];
+    const cSignedDot = refOriRes.c[0] * ori.c[0] + refOriRes.c[1] * ori.c[1] + refOriRes.c[2] * ori.c[2];
+    if (
+      rSignedDot < MPR_GEOMETRY_TOLERANCES.MIN_SIGNED_PARALLEL_DOT ||
+      cSignedDot < MPR_GEOMETRY_TOLERANCES.MIN_SIGNED_PARALLEL_DOT
     ) {
-      zGaps.push(Math.abs(slices[i + 1].meta.sliceLocation! - slices[i].meta.sliceLocation!));
+      return {
+        ok: false,
+        reason: `Incompatible image orientation cosines at ${label} (r·r_ref=${rSignedDot.toFixed(
+          4
+        )}, c·c_ref=${cSignedDot.toFixed(4)}): flipped or tilted planes cannot be stacked without reorientation.`,
+      };
+    }
+
+    const ipp = s.meta.imagePositionPatient;
+    if (!ipp || ipp.length !== 3 || !ipp.every((v) => Number.isFinite(v))) {
+      return {
+        ok: false,
+        reason: `${label} is missing ImagePositionPatient (0020,0032); cannot reconstruct 3D geometry from SliceThickness alone.`,
+      };
+    }
+    ipps.push(ipp);
+    projectedPositions.push(
+      ipp[0] * refOriRes.n[0] + ipp[1] * refOriRes.n[1] + ipp[2] * refOriRes.n[2]
+    );
+  }
+
+  const deltas: number[] = [];
+  for (let i = 0; i + 1 < projectedPositions.length; i++) {
+    const diff = projectedPositions[i + 1] - projectedPositions[i];
+    if (Math.abs(diff) <= MPR_GEOMETRY_TOLERANCES.MIN_SLICE_STEP_MM) {
+      return {
+        ok: false,
+        reason: `Duplicate or coincident slice positions detected between slices ${i + 1} and ${i + 2}.`,
+      };
+    }
+    deltas.push(diff);
+  }
+
+  const directionSign = deltas[0] > 0 ? 1 : -1;
+  for (let i = 1; i < deltas.length; i++) {
+    if ((deltas[i] > 0 ? 1 : -1) !== directionSign) {
+      return {
+        ok: false,
+        reason: 'Non-monotonic slice positions along slice normal (out-of-order or overlapping stack).',
+      };
     }
   }
 
-  let spacingZ = medianPositive(zGaps);
-  if (spacingZ === null) {
-    const thicks = slices
-      .map((s) => s.meta.sliceThicknessMm ?? 0)
-      .filter((n) => Number.isFinite(n) && n > 0);
-    spacingZ = medianPositive(thicks);
+  const absGaps = deltas.map((d) => Math.abs(d));
+  const meanGap = absGaps.reduce((sum, g) => sum + g, 0) / absGaps.length;
+  const gapTol = Math.max(
+    MPR_GEOMETRY_TOLERANCES.SPACING_ABS_FLOOR_MM,
+    MPR_GEOMETRY_TOLERANCES.SPACING_REL_TOLERANCE * meanGap
+  );
+  for (let i = 0; i < absGaps.length; i++) {
+    if (Math.abs(absGaps[i] - meanGap) > gapTol) {
+      return {
+        ok: false,
+        reason: `Irregular slice spacing or missing slice gap detected between slices ${i + 1} and ${
+          i + 2
+        } (${absGaps[i].toFixed(3)} mm vs expected ${meanGap.toFixed(3)} mm).`,
+      };
+    }
   }
-  if (spacingZ === null) {
-    spacingZ = 1.0;
-    uncalibratedSpacing = true;
+
+  // Reject gantry-tilted / sheared stacks where IPP translates in-plane instead of strictly along slice normal
+  const p0 = ipps[0];
+  const nRef = refOriRes.n;
+  const lateralTol = Math.max(0.5, 0.5 * Math.min(spacingX, spacingY));
+  for (let i = 1; i < ipps.length; i++) {
+    const dx = ipps[i][0] - p0[0];
+    const dy = ipps[i][1] - p0[1];
+    const dz = ipps[i][2] - p0[2];
+    const alongN = dx * nRef[0] + dy * nRef[1] + dz * nRef[2];
+    const px = dx - alongN * nRef[0];
+    const py = dy - alongN * nRef[1];
+    const pz = dz - alongN * nRef[2];
+    const lateralShift = Math.hypot(px, py, pz);
+    if (lateralShift > lateralTol) {
+      return {
+        ok: false,
+        reason: `Non-collinear / gantry-tilted slice origin shift (${lateralShift.toFixed(
+          2
+        )} mm) at Slice ${i + 1} cannot form an orthogonal 3D grid.`,
+      };
+    }
   }
+
+  const stackAxisVector: [number, number, number] = [
+    nRef[0] * directionSign,
+    nRef[1] * directionSign,
+    nRef[2] * directionSign,
+  ];
 
   return {
+    ok: true,
+    geometry: {
+      spacingMm: [spacingX, spacingY, meanGap],
+      acquisitionPlane: alignedRes.acquisitionPlane,
+      orientation: [
+        refOriRes.r[0],
+        refOriRes.r[1],
+        refOriRes.r[2],
+        refOriRes.c[0],
+        refOriRes.c[1],
+        refOriRes.c[2],
+      ],
+      normal: nRef,
+      stackAxisVector,
+    },
+  };
+}
+
+function getPlaneAxisSpec(volume: DicomMprVolume, viewerPlane: MprPlane): PlaneAxisSpec {
+  const r: [number, number, number] = [
+    volume.orientation[0],
+    volume.orientation[1],
+    volume.orientation[2],
+  ];
+  const c: [number, number, number] = [
+    volume.orientation[3],
+    volume.orientation[4],
+    volume.orientation[5],
+  ];
+  const w = volume.stackAxisVector;
+  const vecs: [[number, number, number], [number, number, number], [number, number, number]] = [
+    r,
+    c,
+    w,
+  ];
+  const classified: [AxisOrientationInfo, AxisOrientationInfo, AxisOrientationInfo] = [
+    classifyDominantAxis(vecs[0]) ?? { lpsAxis: 0, sign: 1 },
+    classifyDominantAxis(vecs[1]) ?? { lpsAxis: 1, sign: 1 },
+    classifyDominantAxis(vecs[2]) ?? { lpsAxis: 2, sign: 1 },
+  ];
+
+  const findAxisForLps = (targetLps: 0 | 1 | 2): 0 | 1 | 2 => {
+    if (classified[0].lpsAxis === targetLps) return 0;
+    if (classified[1].lpsAxis === targetLps) return 1;
+    return 2;
+  };
+
+  // Standard radiological orientation conventions:
+  // - Axial viewer pane:   U = +X (R->L), V = +Y (A->P), W = Z
+  // - Coronal viewer pane: U = +X (R->L), V = -Z (S->I), W = Y
+  // - Sagittal viewer pane: U = +Y (A->P), V = -Z (S->I), W = X
+  const target: { uLps: 0 | 1 | 2; uSign: 1 | -1; vLps: 0 | 1 | 2; vSign: 1 | -1; wLps: 0 | 1 | 2 } =
+    viewerPlane === 'axial'
+      ? { uLps: 0, uSign: 1, vLps: 1, vSign: 1, wLps: 2 }
+      : viewerPlane === 'coronal'
+      ? { uLps: 0, uSign: 1, vLps: 2, vSign: -1, wLps: 1 }
+      : { uLps: 1, uSign: 1, vLps: 2, vSign: -1, wLps: 0 };
+
+  const uAxis = findAxisForLps(target.uLps);
+  const vAxis = findAxisForLps(target.vLps);
+  const wAxis = findAxisForLps(target.wLps);
+
+  return {
+    uAxis,
+    vAxis,
+    wAxis,
+    flipU: classified[uAxis].sign !== target.uSign,
+    flipV: classified[vAxis].sign !== target.vSign,
+  };
+}
+
+export function validateSeriesForMpr(slices: MprSliceInput[]): MprCompatibilityResult {
+  const analysis = validateAndAnalyzeSeriesGeometry(slices);
+  if (!analysis.ok) {
+    return { compatible: false, reason: analysis.reason };
+  }
+  return {
     compatible: true,
-    spacingMm: [spacingX, spacingY, spacingZ],
-    uncalibratedSpacing,
+    spacingMm: analysis.geometry.spacingMm,
+    uncalibratedSpacing: false,
     sliceCount: slices.length,
   };
 }
 
 export function buildMprVolumeFromSlices(docId: string, slices: MprSliceInput[]): DicomMprVolume {
-  const compat = validateSeriesForMpr(slices);
-  if (!compat.compatible) {
-    throw new Error(compat.reason);
+  const analysis = validateAndAnalyzeSeriesGeometry(slices);
+  if (!analysis.ok) {
+    throw new Error(analysis.reason);
   }
 
   const first = slices[0];
@@ -180,7 +544,7 @@ export function buildMprVolumeFromSlices(docId: string, slices: MprSliceInput[])
   const rows = first.meta.rows;
   const depth = slices.length;
   const sliceSize = cols * rows;
-  const voxelsHu = new Int16Array(sliceSize * depth);
+  const voxels = new Float32Array(sliceSize * depth);
 
   for (let z = 0; z < depth; z++) {
     const s = slices[z];
@@ -189,39 +553,69 @@ export function buildMprVolumeFromSlices(docId: string, slices: MprSliceInput[])
     const intercept = s.meta.rescaleIntercept || 0;
     const zOffset = z * sliceSize;
     for (let i = 0; i < sliceSize; i++) {
-      const hu = Math.round(px[i] * slope + intercept);
-      voxelsHu[zOffset + i] = hu < -32768 ? -32768 : hu > 32767 ? 32767 : hu;
+      voxels[zOffset + i] = px[i] * slope + intercept;
     }
   }
 
   const midIdx = Math.floor(depth / 2);
   const midSlice = slices[midIdx];
   const midAuto = computeAutoWindowLevel(
-    midSlice.pixels as Uint8Array | Uint16Array | Int16Array | undefined,
+    midSlice.pixels as Uint8Array | Int8Array | Uint16Array | Int16Array | undefined,
     midSlice.meta
   );
+  const unitInfo = resolveDicomValueUnit(first.meta);
 
   return {
     docId,
     seriesInstanceUid: first.meta.seriesInstanceUid,
     dims: [cols, rows, depth],
-    spacingMm: compat.spacingMm,
-    uncalibratedSpacing: compat.uncalibratedSpacing,
+    spacingMm: analysis.geometry.spacingMm,
+    uncalibratedSpacing: false,
     modality: first.meta.modality || 'CT',
-    rescaleType: first.meta.rescaleType || (first.meta.modality === 'CT' ? 'HU' : 'val'),
+    rescaleType: unitInfo.unit,
+    valueUnit: unitInfo.unit,
+    isHounsfield: unitInfo.isHounsfield,
+    acquisitionPlane: analysis.geometry.acquisitionPlane,
+    orientation: analysis.geometry.orientation,
+    normal: analysis.geometry.normal,
+    stackAxisVector: analysis.geometry.stackAxisVector,
     photometricInterpretation: first.meta.photometricInterpretation || 'MONOCHROME2',
     defaultWindowLevel: midAuto,
-    voxelsHu,
-    byteLength: voxelsHu.byteLength,
+    voxels,
+    byteLength: voxels.byteLength,
   };
 }
 
-export function sampleMprCursorHu(volume: DicomMprVolume, cursor: MprCursor3D): number {
+export function sampleMprCursorValue(
+  volume: DicomMprVolume,
+  cursor: MprCursor3D
+): { value: number; unit: string; isHounsfield: boolean } {
   const [cols, rows, depth] = volume.dims;
   const x = clampInt(cursor.x, 0, cols - 1);
   const y = clampInt(cursor.y, 0, rows - 1);
   const z = clampInt(cursor.z, 0, depth - 1);
-  return volume.voxelsHu[(z * rows + y) * cols + x];
+  return {
+    value: volume.voxels[(z * rows + y) * cols + x],
+    unit: volume.valueUnit,
+    isHounsfield: volume.isHounsfield,
+  };
+}
+
+export function sampleMprCursorHu(volume: DicomMprVolume, cursor: MprCursor3D): number {
+  return sampleMprCursorValue(volume, cursor).value;
+}
+
+export function stepMprCursorAlongPlane(
+  volume: DicomMprVolume,
+  plane: MprPlane,
+  cursor: MprCursor3D,
+  delta: number
+): MprCursor3D {
+  const spec = getPlaneAxisSpec(volume, plane);
+  const next: [number, number, number] = [cursor.x, cursor.y, cursor.z];
+  const maxVal = volume.dims[spec.wAxis] - 1;
+  next[spec.wAxis] = Math.max(0, Math.min(maxVal, next[spec.wAxis] + delta));
+  return { x: next[0], y: next[1], z: next[2] };
 }
 
 export function extractMprPlaneRgba(
@@ -235,86 +629,90 @@ export function extractMprPlaneRgba(
   }
 ): MprPlaneRenderResult {
   const [cols, rows, depth] = volume.dims;
-  const [sx, sy, sz] = volume.spacingMm;
+  const dimsArr: [number, number, number] = [cols, rows, depth];
   const { plane } = params;
   const slabMode = params.slabMode ?? 'slice';
   const slabThicknessMm = Math.max(0, params.slabThicknessMm ?? 0);
 
-  const cx = clampInt(params.cursor.x, 0, cols - 1);
-  const cy = clampInt(params.cursor.y, 0, rows - 1);
-  const cz = clampInt(params.cursor.z, 0, depth - 1);
+  const curArr: [number, number, number] = [
+    clampInt(params.cursor.x, 0, cols - 1),
+    clampInt(params.cursor.y, 0, rows - 1),
+    clampInt(params.cursor.z, 0, depth - 1),
+  ];
 
-  const axisSpacingMm = plane === 'axial' ? sz : plane === 'coronal' ? sy : sx;
-  const centerIdx = plane === 'axial' ? cz : plane === 'coronal' ? cy : cx;
-  const maxIdx = plane === 'axial' ? depth - 1 : plane === 'coronal' ? rows - 1 : cols - 1;
+  const spec = getPlaneAxisSpec(volume, plane);
+  const width = dimsArr[spec.uAxis];
+  const height = dimsArr[spec.vAxis];
+  const maxW = dimsArr[spec.wAxis] - 1;
+  const centerIdx = curArr[spec.wAxis];
+  const uSpacing = volume.spacingMm[spec.uAxis];
+  const vSpacing = volume.spacingMm[spec.vAxis];
+  const wSpacing = volume.spacingMm[spec.wAxis];
+
   const halfSlab =
     slabMode === 'slice' || slabThicknessMm <= 0
       ? 0
-      : Math.max(0, Math.round((slabThicknessMm / Math.max(0.05, axisSpacingMm) - 1) / 2));
+      : Math.max(0, Math.round((slabThicknessMm / Math.max(0.05, wSpacing) - 1) / 2));
   const kMin = Math.max(0, centerIdx - halfSlab);
-  const kMax = Math.min(maxIdx, centerIdx + halfSlab);
+  const kMax = Math.min(maxW, centerIdx + halfSlab);
   const slabVoxelCount = kMax - kMin + 1;
 
-  const width = plane === 'sagittal' ? rows : cols;
-  const height = plane === 'axial' ? rows : depth;
-  const aspectRatio =
-    plane === 'axial'
-      ? (cols * sx) / Math.max(1e-4, rows * sy)
-      : plane === 'coronal'
-      ? (cols * sx) / Math.max(1e-4, depth * sz)
-      : (rows * sy) / Math.max(1e-4, depth * sz);
-
-  const crosshairNorm =
-    plane === 'axial'
-      ? { u: (cx + 0.5) / cols, v: (cy + 0.5) / rows }
-      : plane === 'coronal'
-      ? { u: (cx + 0.5) / cols, v: (depth - 1 - cz + 0.5) / depth }
-      : { u: (cy + 0.5) / rows, v: (depth - 1 - cz + 0.5) / depth };
+  const aspectRatio = (width * uSpacing) / Math.max(1e-4, height * vSpacing);
+  const uPos = spec.flipU ? width - 1 - curArr[spec.uAxis] : curArr[spec.uAxis];
+  const vPos = spec.flipV ? height - 1 - curArr[spec.vAxis] : curArr[spec.vAxis];
+  const crosshairNorm = {
+    u: (uPos + 0.5) / width,
+    v: (vPos + 0.5) / height,
+  };
 
   const wl =
     params.windowLevel && params.windowLevel.windowWidth > 0
       ? params.windowLevel
       : volume.defaultWindowLevel;
-  const ww = Math.max(1, wl.windowWidth);
+  const ww = Math.max(1e-3, wl.windowWidth);
   const wc = wl.windowCenter;
   const isMonochrome1 = volume.photometricInterpretation.trim().toUpperCase() === 'MONOCHROME1';
   const invertOutput = isMonochrome1 !== Boolean(wl.invert);
 
-  const halfLow = wc - 0.5 - (ww - 1) / 2;
-  const invDenom = ww > 1 ? 255 / (ww - 1) : 255;
+  const isBinaryUnitWindow = ww <= 1 && volume.isHounsfield;
+  const halfLow = ww > 1 ? wc - 0.5 - (ww - 1) / 2 : wc - ww / 2;
+  const invDenom = ww > 1 ? 255 / (ww - 1) : 255 / ww;
 
   const rgba = new Uint8ClampedArray(width * height * 4);
-  const voxels = volume.voxelsHu;
+  const voxels = volume.voxels;
   const sliceStride = cols * rows;
+  const strides: [number, number, number] = [1, cols, sliceStride];
+  const uStride = strides[spec.uAxis];
+  const vStride = strides[spec.vAxis];
+  const wStride = strides[spec.wAxis];
 
   for (let outRow = 0; outRow < height; outRow++) {
+    const vCoord = spec.flipV ? height - 1 - outRow : outRow;
+    const vOffset = vCoord * vStride;
     for (let outCol = 0; outCol < width; outCol++) {
+      const uCoord = spec.flipU ? width - 1 - outCol : outCol;
+      const baseOffset = vOffset + uCoord * uStride;
+
       let val: number;
       if (slabVoxelCount === 1 || slabMode === 'slice') {
-        const vx = plane === 'sagittal' ? centerIdx : outCol;
-        const vy = plane === 'axial' ? outRow : plane === 'coronal' ? centerIdx : outCol;
-        const vz = plane === 'axial' ? centerIdx : depth - 1 - outRow;
-        val = voxels[vz * sliceStride + vy * cols + vx];
+        val = voxels[baseOffset + centerIdx * wStride];
       } else {
         let acc = slabMode === 'minip' ? Infinity : slabMode === 'mip' ? -Infinity : 0;
         for (let k = kMin; k <= kMax; k++) {
-          const vx = plane === 'sagittal' ? k : outCol;
-          const vy = plane === 'axial' ? outRow : plane === 'coronal' ? k : outCol;
-          const vz = plane === 'axial' ? k : depth - 1 - outRow;
-          const hu = voxels[vz * sliceStride + vy * cols + vx];
+          const sample = voxels[baseOffset + k * wStride];
           if (slabMode === 'mip') {
-            if (hu > acc) acc = hu;
+            if (sample > acc) acc = sample;
           } else if (slabMode === 'minip') {
-            if (hu < acc) acc = hu;
+            if (sample < acc) acc = sample;
           } else {
-            acc += hu;
+            acc += sample;
           }
         }
         val = slabMode === 'avg' ? acc / slabVoxelCount : acc;
       }
 
       let gray: number;
-      if (ww <= 1) {
+      if (isBinaryUnitWindow) {
         gray = val <= wc - 0.5 ? 0 : 255;
       } else {
         const scaled = (val - halfLow) * invDenom;
@@ -338,7 +736,7 @@ export function extractMprPlaneRgba(
     rgba,
     crosshairNorm,
     sliceIndex: centerIdx,
-    sliceCount: maxIdx + 1,
+    sliceCount: maxW + 1,
     slabVoxelCount,
   };
 }
@@ -351,31 +749,28 @@ export function mapPlaneClickToCursor(
   prevCursor: MprCursor3D
 ): MprCursor3D {
   const [cols, rows, depth] = volume.dims;
+  const dimsArr: [number, number, number] = [cols, rows, depth];
+  const spec = getPlaneAxisSpec(volume, plane);
+  const width = dimsArr[spec.uAxis];
+  const height = dimsArr[spec.vAxis];
+
   const u = Math.max(0, Math.min(0.999999, normU));
   const v = Math.max(0, Math.min(0.999999, normV));
+  const outCol = Math.floor(u * width);
+  const outRow = Math.floor(v * height);
+  const uVal = clampInt(spec.flipU ? width - 1 - outCol : outCol, 0, width - 1);
+  const vVal = clampInt(spec.flipV ? height - 1 - outRow : outRow, 0, height - 1);
 
-  if (plane === 'axial') {
-    return {
-      x: clampInt(Math.floor(u * cols), 0, cols - 1),
-      y: clampInt(Math.floor(v * rows), 0, rows - 1),
-      z: clampInt(prevCursor.z, 0, depth - 1),
-    };
-  }
-  if (plane === 'coronal') {
-    return {
-      x: clampInt(Math.floor(u * cols), 0, cols - 1),
-      y: clampInt(prevCursor.y, 0, rows - 1),
-      z: clampInt(depth - 1 - Math.floor(v * depth), 0, depth - 1),
-    };
-  }
-  return {
-    x: clampInt(prevCursor.x, 0, cols - 1),
-    y: clampInt(Math.floor(u * rows), 0, rows - 1),
-    z: clampInt(depth - 1 - Math.floor(v * depth), 0, depth - 1),
-  };
+  const next: [number, number, number] = [
+    clampInt(prevCursor.x, 0, cols - 1),
+    clampInt(prevCursor.y, 0, rows - 1),
+    clampInt(prevCursor.z, 0, depth - 1),
+  ];
+  next[spec.uAxis] = uVal;
+  next[spec.vAxis] = vVal;
+  return { x: next[0], y: next[1], z: next[2] };
 }
 
-const MAX_VOLUME_CACHE_BYTES = 256 * 1024 * 1024;
 const volumeCache = new Map<string, DicomMprVolume>();
 let volumeCacheBytesTotal = 0;
 
@@ -396,7 +791,7 @@ export function getOrBuildMprVolume(
   volumeCache.set(key, built);
   volumeCacheBytesTotal += built.byteLength;
 
-  while (volumeCacheBytesTotal > MAX_VOLUME_CACHE_BYTES && volumeCache.size > 1) {
+  while (volumeCacheBytesTotal > MAX_MPR_VOLUME_BYTES && volumeCache.size > 1) {
     const oldestKey = volumeCache.keys().next().value;
     if (!oldestKey) break;
     const victim = volumeCache.get(oldestKey);

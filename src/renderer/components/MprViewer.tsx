@@ -7,7 +7,8 @@ import {
   extractMprPlaneRgba,
   getOrBuildMprVolume,
   mapPlaneClickToCursor,
-  sampleMprCursorHu,
+  sampleMprCursorValue,
+  stepMprCursorAlongPlane,
   validateSeriesForMpr,
   type DicomMprVolume,
   type MprCursor3D,
@@ -272,14 +273,7 @@ const MprPlanePane: React.FC<MprPlanePaneProps> = ({
         e.preventDefault();
         const delta = e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
         if (delta === 0) return;
-        const [cols, rows, depth] = volume.dims;
-        if (plane === 'axial') {
-          onChangeCursor({ ...cursor, z: Math.max(0, Math.min(depth - 1, cursor.z + delta)) });
-        } else if (plane === 'coronal') {
-          onChangeCursor({ ...cursor, y: Math.max(0, Math.min(rows - 1, cursor.y + delta)) });
-        } else {
-          onChangeCursor({ ...cursor, x: Math.max(0, Math.min(cols - 1, cursor.x + delta)) });
-        }
+        onChangeCursor(stepMprCursorAlongPlane(volume, plane, cursor, delta));
       }}
       style={{
         position: 'relative',
@@ -418,7 +412,10 @@ export const MprViewer: React.FC<MprViewerProps> = ({
   }
 
   const vol = seriesData.volume;
-  const cursorHu = sampleMprCursorHu(vol, cursor);
+  const cursorSample = sampleMprCursorValue(vol, cursor);
+  const formattedSampleValue = Number.isInteger(cursorSample.value)
+    ? String(cursorSample.value)
+    : cursorSample.value.toFixed(1);
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#020617' }}>
@@ -444,7 +441,7 @@ export const MprViewer: React.FC<MprViewerProps> = ({
             {vol.uncalibratedSpacing ? ' (uncalibrated)' : ''}
           </span>
           <span className="sf-tabular" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-            Cursor ({cursor.x}, {cursor.y}, {cursor.z}) · {cursorHu} {vol.rescaleType}
+            Cursor ({cursor.x}, {cursor.y}, {cursor.z}) · {formattedSampleValue} {cursorSample.unit}
           </span>
         </div>
 

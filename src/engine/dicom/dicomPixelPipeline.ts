@@ -1,6 +1,6 @@
-import type { DicomSliceMeta, DicomWindowLevel } from '@shared/dicomModel';
+import { resolveDicomValueUnit, type DicomSliceMeta, type DicomWindowLevel } from '@shared/dicomModel';
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
-import { parseDicomPart10, type DicomTypedPixels, type ParsedDicomFrame } from './dicomParser';
+import { DICOM_LIMITS, parseDicomPart10, type DicomTypedPixels, type ParsedDicomFrame } from './dicomParser';
 
 export interface StoredDicomSlice extends ParsedDicomFrame {
   docId: string;
@@ -55,10 +55,10 @@ export function computeAutoWindowLevel(
   if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
     return { windowWidth: 400, windowCenter: 40, invert: false, presetId: 'auto' };
   }
-  const span = Math.max(1, maxVal - minVal);
+  const span = maxVal - minVal;
   return {
-    windowWidth: Math.round(span),
-    windowCenter: Math.round((minVal + maxVal) / 2),
+    windowWidth: span >= 1 ? Math.round(span) : Math.max(1e-3, span),
+    windowCenter: span >= 1 ? Math.round((minVal + maxVal) / 2) : (minVal + maxVal) / 2,
     invert: false,
     presetId: 'auto',
   };
@@ -69,7 +69,16 @@ export function renderDicomSliceToRgba(
   wl?: DicomWindowLevel | null
 ): Uint8ClampedArray {
   const { meta, pixels } = slice;
-  const pixelCount = Math.max(1, meta.rows * meta.columns);
+  if (
+    !Number.isInteger(meta.rows) ||
+    !Number.isInteger(meta.columns) ||
+    meta.rows < 1 ||
+    meta.columns < 1 ||
+    meta.columns > Math.floor(DICOM_LIMITS.MAX_PIXELS_PER_FRAME / meta.rows)
+  ) {
+    throw new Error(`Invalid DICOM render dimensions (${meta.columns}×${meta.rows}).`);
+  }
+  const pixelCount = meta.rows * meta.columns;
   const rgba = new Uint8ClampedArray(pixelCount * 4);
   if (!pixels || pixels.length === 0) {
     for (let i = 0; i < pixelCount; i++) {
@@ -127,17 +136,19 @@ export function renderDicomSliceToRgba(
   const isMonochrome1 = meta.photometricInterpretation.trim().toUpperCase() === 'MONOCHROME1';
   const invertOutput = isMonochrome1 !== invertUser;
 
-  const halfLow = wc - 0.5 - (ww - 1) / 2;
-  const invDenom = ww > 1 ? 255 / (ww - 1) : 255;
+  const unitInfo = resolveDicomValueUnit(meta);
+  const isBinaryUnitWindow = ww <= 1 && unitInfo.isHounsfield;
+  const halfLow = ww > 1 ? wc - 0.5 - (ww - 1) / 2 : wc - ww / 2;
+  const invDenom = ww > 1 ? 255 / (ww - 1) : 255 / Math.max(1e-3, ww);
   const len = Math.min(pixelCount, pixels.length);
 
   for (let i = 0; i < len; i++) {
-    const hu = pixels[i] * slope + intercept;
+    const val = pixels[i] * slope + intercept;
     let gray: number;
-    if (ww <= 1) {
-      gray = hu <= wc - 0.5 ? 0 : 255;
+    if (isBinaryUnitWindow) {
+      gray = val <= wc - 0.5 ? 0 : 255;
     } else {
-      const scaled = (hu - halfLow) * invDenom;
+      const scaled = (val - halfLow) * invDenom;
       gray = scaled <= 0 ? 0 : scaled >= 255 ? 255 : Math.round(scaled);
     }
     if (invertOutput) {
@@ -153,11 +164,11 @@ export function renderDicomSliceToRgba(
   return rgba;
 }
 
-export function samplePixelValueAt(
+export function sampleDicomIntensityAt(
   slice: Pick<ParsedDicomFrame, 'meta' | 'pixels'>,
   col: number,
   row: number
-): { raw: number; hu: number; unit: string } | null {
+): { raw: number; value: number; unit: string; isHounsfield: boolean } | null {
   const { meta, pixels } = slice;
   if (!pixels || col < 0 || row < 0 || col >= meta.columns || row >= meta.rows) {
     return null;
@@ -167,15 +178,25 @@ export function samplePixelValueAt(
   const idx = r * meta.columns + c;
   if (meta.samplesPerPixel === 3) {
     const raw = pixels[idx * 3] ?? 0;
-    return { raw, hu: raw, unit: 'RGB' };
+    return { raw, value: raw, unit: 'RGB', isHounsfield: false };
   }
   const raw = pixels[idx];
   if (raw === undefined) return null;
   const slope = meta.rescaleSlope || 1;
   const intercept = meta.rescaleIntercept || 0;
-  const hu = raw * slope + intercept;
-  const unit = meta.rescaleType || (meta.modality === 'CT' ? 'HU' : 'val');
-  return { raw, hu, unit };
+  const value = raw * slope + intercept;
+  const { unit, isHounsfield } = resolveDicomValueUnit(meta);
+  return { raw, value, unit, isHounsfield };
+}
+
+export function samplePixelValueAt(
+  slice: Pick<ParsedDicomFrame, 'meta' | 'pixels'>,
+  col: number,
+  row: number
+): { raw: number; hu: number; unit: string } | null {
+  const sampled = sampleDicomIntensityAt(slice, col, row);
+  if (!sampled) return null;
+  return { raw: sampled.raw, hu: sampled.value, unit: sampled.unit };
 }
 
 export class DicomSliceStore {

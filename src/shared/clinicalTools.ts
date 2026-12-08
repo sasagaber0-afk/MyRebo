@@ -1,4 +1,4 @@
-import type { DicomSliceMeta, DicomWindowLevel } from './dicomModel';
+import { resolveDicomValueUnit, type DicomSliceMeta, type DicomWindowLevel } from './dicomModel';
 import type { AnnotationPoint, SlideModel } from './documentModel';
 
 export interface RoiStatsSummary {
@@ -235,7 +235,7 @@ export function computeDicomRoiStats(params: {
   const spp = slice.meta.samplesPerPixel || 1;
   const slope = spp === 1 ? slice.meta.rescaleSlope || 1 : 1;
   const intercept = spp === 1 ? slice.meta.rescaleIntercept || 0 : 0;
-  const unit = spp === 1 ? slice.meta.rescaleType || (slice.meta.modality === 'CT' ? 'HU' : 'val') : 'RGB';
+  const unit = resolveDicomValueUnit(slice.meta).unit;
 
   let minX = Infinity;
   let minY = Infinity;
