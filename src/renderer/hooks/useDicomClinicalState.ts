@@ -120,8 +120,18 @@ export function useDicomClinicalState({
       showToast('Original DICOM bytes unavailable for header scrubbing.');
       return;
     }
-    const { bytes, scrubbedTags, burnedInWarning } = scrubDicomMetadataBytes(raw);
-    const baseName = activeSlide.dicomMeta.fileName.split('/').pop() || 'slice.dcm';
+    let scrubbed: ReturnType<typeof scrubDicomMetadataBytes>;
+    try {
+      scrubbed = scrubDicomMetadataBytes(raw);
+    } catch (err) {
+      showToast(
+        `Cannot export anonymized DICOM: ${err instanceof Error ? err.message : String(err)}`,
+        5500
+      );
+      return;
+    }
+    const { bytes, scrubbedTags, burnedInWarning } = scrubbed;
+    const baseName = activeSlide.dicomMeta.fileName.split(/[/\\]/).pop() || 'slice.dcm';
     const outName = baseName.toLowerCase().endsWith('.dcm') ? `anon_${baseName}` : `anon_${baseName}.dcm`;
     const saved = await window.slideflow.saveFileDialog({
       defaultPath: outName,

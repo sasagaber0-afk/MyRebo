@@ -5,6 +5,9 @@ import { parseDicomPart10, type ParsedDicomFrame } from './dicomParser';
 import { dicomRuntimeStore, DicomSliceStore } from './dicomPixelPipeline';
 
 function resolveSeriesReferenceNormal(group: Array<{ meta: DicomSliceMeta }>): [number, number, number] {
+  const candidates: Array<{ normal: [number, number, number]; count: number; key: string }> = [];
+  const byKey = new Map<string, number>();
+
   for (const entry of group) {
     const iop = entry.meta.imageOrientationPatient;
     if (!iop || iop.length < 6) continue;
@@ -21,11 +24,21 @@ function resolveSeriesReferenceNormal(group: Array<{ meta: DicomSliceMeta }>): [
       const nz = iop[0] * iop[4] - iop[1] * iop[3];
       const mag = Math.hypot(nx, ny, nz);
       if (mag > 1e-6) {
-        return [nx / mag, ny / mag, nz / mag];
+        const unit: [number, number, number] = [nx / mag, ny / mag, nz / mag];
+        const key = `${Math.round(unit[0] * 1000)},${Math.round(unit[1] * 1000)},${Math.round(unit[2] * 1000)}`;
+        const existingIdx = byKey.get(key);
+        if (existingIdx !== undefined) {
+          candidates[existingIdx].count += 1;
+        } else {
+          byKey.set(key, candidates.length);
+          candidates.push({ normal: unit, count: 1, key });
+        }
       }
     }
   }
-  return [0, 0, 1];
+  if (candidates.length === 0) return [0, 0, 1];
+  candidates.sort((a, b) => b.count - a.count);
+  return candidates[0].normal;
 }
 
 function computeNormalDotDistance(meta: DicomSliceMeta, seriesNormal: [number, number, number]): number | null {
@@ -56,25 +69,36 @@ export function sortDicomSlicesInPatientSpace<T extends { meta: DicomSliceMeta }
     group.sort((a, b) => {
       const ma = a.meta;
       const mb = b.meta;
+
+      // Strictly partition slices with valid IPP projection ahead of those without IPP (preserving transitivity)
       const na = computeNormalDotDistance(ma, seriesNormal);
       const nb = computeNormalDotDistance(mb, seriesNormal);
+      if (na !== null && nb === null) return -1;
+      if (na === null && nb !== null) return 1;
       if (na !== null && nb !== null && Math.abs(na - nb) > 1e-4) {
         return na - nb;
       }
-      if (
-        ma.sliceLocation !== undefined &&
-        mb.sliceLocation !== undefined &&
-        Math.abs(ma.sliceLocation - mb.sliceLocation) > 1e-4
-      ) {
-        return ma.sliceLocation - mb.sliceLocation;
+
+      const hasSa = ma.sliceLocation !== undefined && Number.isFinite(ma.sliceLocation);
+      const hasSb = mb.sliceLocation !== undefined && Number.isFinite(mb.sliceLocation);
+      if (hasSa && !hasSb) return -1;
+      if (!hasSa && hasSb) return 1;
+      if (hasSa && hasSb && Math.abs(ma.sliceLocation! - mb.sliceLocation!) > 1e-4) {
+        return ma.sliceLocation! - mb.sliceLocation!;
       }
+
       if (ma.instanceNumber !== mb.instanceNumber) {
         return ma.instanceNumber - mb.instanceNumber;
       }
-      if (ma.frameIndex !== mb.frameIndex) {
-        return ma.frameIndex - mb.frameIndex;
+      const sopCmp = ma.sopInstanceUid.localeCompare(mb.sopInstanceUid);
+      if (sopCmp !== 0) {
+        return sopCmp;
       }
-      return ma.fileName.localeCompare(mb.fileName);
+      const fileCmp = ma.fileName.localeCompare(mb.fileName);
+      if (fileCmp !== 0) {
+        return fileCmp;
+      }
+      return ma.frameIndex - mb.frameIndex;
     });
     sortedAll.push(...group);
   }

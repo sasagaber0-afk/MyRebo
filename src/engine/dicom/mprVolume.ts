@@ -5,7 +5,7 @@ import {
   type DicomWindowLevel,
 } from '@shared/dicomModel';
 import { DICOM_LIMITS } from './dicomParser';
-import { computeAutoWindowLevel } from './dicomPixelPipeline';
+import { computeAutoWindowLevel, computeDicomVoiLutParams } from './dicomPixelPipeline';
 
 export type MprPlane = 'axial' | 'coronal' | 'sagittal';
 export type MprAcquisitionPlane = 'axial' | 'coronal' | 'sagittal';
@@ -20,8 +20,8 @@ export const MPR_GEOMETRY_TOLERANCES = {
   ORTHOGONALITY_TOLERANCE: 1e-3,
   /** Minimum signed dot product between reference and slice row/column cosines (rejects flips & tilts) */
   MIN_SIGNED_PARALLEL_DOT: 0.999,
-  /** Minimum dominant LPS axis component to map to orthogonal Axial/Coronal/Sagittal grid */
-  MIN_AXIS_ALIGNED_COMPONENT: 0.9,
+  /** Minimum dominant LPS axis component to map to orthogonal Axial/Coronal/Sagittal grid (~5.1° max angulation) */
+  MIN_AXIS_ALIGNED_COMPONENT: 0.996,
   /** Minimum normal projection distance between consecutive slices (mm) to reject duplicates */
   MIN_SLICE_STEP_MM: 1e-3,
   /** Fractional tolerance on uniform inter-slice spacing (with 0.05 mm floor) */
@@ -571,7 +571,7 @@ export function buildMprVolumeFromSlices(docId: string, slices: MprSliceInput[])
     dims: [cols, rows, depth],
     spacingMm: analysis.geometry.spacingMm,
     uncalibratedSpacing: false,
-    modality: first.meta.modality || 'CT',
+    modality: first.meta.modality || 'OT',
     rescaleType: unitInfo.unit,
     valueUnit: unitInfo.unit,
     isHounsfield: unitInfo.isHounsfield,
@@ -669,14 +669,16 @@ export function extractMprPlaneRgba(
     params.windowLevel && params.windowLevel.windowWidth > 0
       ? params.windowLevel
       : volume.defaultWindowLevel;
-  const ww = Math.max(1e-3, wl.windowWidth);
+  const ww = Math.max(1e-6, wl.windowWidth);
   const wc = wl.windowCenter;
   const isMonochrome1 = volume.photometricInterpretation.trim().toUpperCase() === 'MONOCHROME1';
   const invertOutput = isMonochrome1 !== Boolean(wl.invert);
 
-  const isBinaryUnitWindow = ww <= 1 && volume.isHounsfield;
-  const halfLow = ww > 1 ? wc - 0.5 - (ww - 1) / 2 : wc - ww / 2;
-  const invDenom = ww > 1 ? 255 / (ww - 1) : 255 / ww;
+  const { binaryThreshold, halfLow, invDenom } = computeDicomVoiLutParams(
+    ww,
+    wc,
+    volume.isHounsfield
+  );
 
   const rgba = new Uint8ClampedArray(width * height * 4);
   const voxels = volume.voxels;
@@ -712,8 +714,8 @@ export function extractMprPlaneRgba(
       }
 
       let gray: number;
-      if (isBinaryUnitWindow) {
-        gray = val <= wc - 0.5 ? 0 : 255;
+      if (binaryThreshold) {
+        gray = val <= halfLow ? 0 : 255;
       } else {
         const scaled = (val - halfLow) * invDenom;
         gray = scaled <= 0 ? 0 : scaled >= 255 ? 255 : Math.round(scaled);

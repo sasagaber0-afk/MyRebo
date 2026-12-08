@@ -350,7 +350,9 @@ function readNumberArray(bytes: Uint8Array, rec?: RawElementRecord): number[] {
   if (!s) return [];
   return s
     .split('\\')
-    .map((p) => Number(p.trim()))
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+    .map((p) => Number(p))
     .filter((n) => Number.isFinite(n));
 }
 
@@ -735,6 +737,22 @@ function parseDatasetRange(
     pos = nextPos;
   }
 
+  if (!metaSwitched && (hasMetaTransferSyntaxTag || hasPreamble)) {
+    transferSyntaxUid = metaTransferSyntaxUid;
+    const desc = onMetaTransferSyntax
+      ? onMetaTransferSyntax(transferSyntaxUid)
+      : describeTransferSyntax(transferSyntaxUid);
+    if (!desc.metadataReadable) {
+      return {
+        elements,
+        allRecords,
+        nextOffset: pos,
+        transferSyntaxUid,
+        stoppedUnreadableMeta: desc,
+      };
+    }
+  }
+
   return { elements, allRecords, nextOffset: pos, transferSyntaxUid };
 }
 
@@ -783,7 +801,8 @@ export function decodeDicomRleFrame(
   bitsAllocated: number,
   bitsStored: number,
   pixelRepresentation: 0 | 1,
-  samplesPerPixel: number
+  samplesPerPixel: number,
+  highBit = bitsStored - 1
 ): DicomTypedPixels {
   if (rows <= 0 || columns <= 0 || rows > DICOM_LIMITS.MAX_ROWS || columns > DICOM_LIMITS.MAX_COLUMNS) {
     throw new Error(`Invalid DICOM RLE dimensions: ${columns}×${rows}.`);
@@ -794,8 +813,14 @@ export function decodeDicomRleFrame(
   if (bitsStored < 1 || bitsStored > bitsAllocated) {
     throw new Error(`Invalid DICOM RLE BitsStored (${bitsStored}) for BitsAllocated=${bitsAllocated}.`);
   }
+  if (highBit < bitsStored - 1 || highBit >= bitsAllocated) {
+    throw new Error(`Invalid DICOM RLE HighBit (${highBit}) for BitsStored=${bitsStored}, BitsAllocated=${bitsAllocated}.`);
+  }
   if (samplesPerPixel !== 1 && samplesPerPixel !== 3) {
     throw new Error(`Unsupported DICOM RLE SamplesPerPixel (${samplesPerPixel}).`);
+  }
+  if (samplesPerPixel === 3 && bitsAllocated !== 8) {
+    throw new Error(`Unsupported 16-bit 3-channel RGB RLE DICOM (${bitsAllocated}-bit); only 8-bit color RLE is supported.`);
   }
   if (frameBytes.byteLength < 64) {
     throw new Error('Invalid DICOM RLE header (< 64 bytes).');
@@ -838,24 +863,25 @@ export function decodeDicomRleFrame(
     return out;
   }
 
+  const shift = Math.max(0, highBit + 1 - bitsStored);
+
   if (bitsAllocated <= 8) {
     const seg = decodedSegments[0];
+    const mask = bitsStored >= 8 ? 0xff : (1 << bitsStored) - 1;
     if (pixelRepresentation === 1) {
-      const mask = bitsStored >= 8 ? 0xff : (1 << bitsStored) - 1;
       const signBit = 1 << (bitsStored - 1);
       const signExtendBase = 1 << bitsStored;
       const out = new Int8Array(pixelCount);
       for (let i = 0; i < pixelCount; i++) {
-        let val = seg[i] & mask;
+        let val = (seg[i] >> shift) & mask;
         if (val & signBit) val -= signExtendBase;
         out[i] = val;
       }
       return out;
     }
-    if (bitsStored < 8) {
-      const mask = (1 << bitsStored) - 1;
+    if (bitsStored < 8 || shift > 0) {
       const out = new Uint8Array(pixelCount);
-      for (let i = 0; i < pixelCount; i++) out[i] = seg[i] & mask;
+      for (let i = 0; i < pixelCount; i++) out[i] = (seg[i] >> shift) & mask;
       return out;
     }
     return seg;
@@ -871,7 +897,7 @@ export function decodeDicomRleFrame(
   if (pixelRepresentation === 1) {
     const out = new Int16Array(pixelCount);
     for (let i = 0; i < pixelCount; i++) {
-      let val = ((msbSeg[i] << 8) | lsbSeg[i]) & mask;
+      let val = (((msbSeg[i] << 8) | lsbSeg[i]) >> shift) & mask;
       if (val & signBit) val -= signExtendBase;
       out[i] = val;
     }
@@ -880,7 +906,7 @@ export function decodeDicomRleFrame(
 
   const out = new Uint16Array(pixelCount);
   for (let i = 0; i < pixelCount; i++) {
-    out[i] = ((msbSeg[i] << 8) | lsbSeg[i]) & mask;
+    out[i] = (((msbSeg[i] << 8) | lsbSeg[i]) >> shift) & mask;
   }
   return out;
 }
@@ -1038,6 +1064,11 @@ function parseExtendedOffsetTable(rec: RawElementRecord | undefined, bytes: Uint
   if (rec.length % 8 !== 0) {
     throw new Error(`Malformed Extended Offset Table (7FE0,0001) length ${rec.length}; must be multiple of 8.`);
   }
+  if (rec.length / 8 > DICOM_LIMITS.MAX_FRAMES) {
+    throw new Error(
+      `Extended Offset Table entry count (${rec.length / 8}) exceeds MAX_FRAMES (${DICOM_LIMITS.MAX_FRAMES}).`
+    );
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset + rec.valueOffset, rec.length);
   const offsets: number[] = [];
   for (let i = 0; i < rec.length; i += 8) {
@@ -1081,6 +1112,9 @@ function resolveEncapsulatedFrames(
   }
   if (enc.truncated) {
     throw new Error(enc.malformedReason ?? 'Truncated encapsulated DICOM pixel data.');
+  }
+  if (enc.malformedReason) {
+    throw new Error(enc.malformedReason);
   }
   if (enc.fragments.length === 0) {
     throw new Error('Encapsulated DICOM Pixel Data contains zero fragments.');
@@ -1279,6 +1313,11 @@ export function parseDicomPart10(
   if (bitsAllocated !== 8 && bitsAllocated !== 16) {
     throw new Error(`Unsupported DICOM BitsAllocated (${bitsAllocated}). Only 8 and 16 are supported.`);
   }
+  if (samplesPerPixel === 3 && bitsAllocated !== 8) {
+    throw new Error(
+      `Unsupported 16-bit 3-channel RGB/YBR DICOM (${bitsAllocated}-bit); only 8-bit 3-channel color is supported.`
+    );
+  }
   const bitsStored = readUint16Val(view, bytes, els.get('0028,0101'), tsInfo.littleEndian, bitsAllocated);
   if (!Number.isInteger(bitsStored) || bitsStored < 1 || bitsStored > bitsAllocated) {
     throw new Error(`Invalid DICOM BitsStored (${bitsStored}) for BitsAllocated=${bitsAllocated}.`);
@@ -1297,7 +1336,7 @@ export function parseDicomPart10(
   const numFramesRec = els.get('0028,0008');
   if (numFramesRec) {
     const rawNfStr = readStringVal(bytes, numFramesRec);
-    if (!/^\d+$/.test(rawNfStr)) {
+    if (!/^\+?\d+$/.test(rawNfStr)) {
       throw new Error(`Invalid DICOM NumberOfFrames ("${rawNfStr}").`);
     }
     const parsedNf = Number(rawNfStr);
@@ -1386,17 +1425,31 @@ export function parseDicomPart10(
   const buildFrameMeta = (frameIndex: number): DicomSliceMeta => {
     const sliceKey = `${sopInstanceUid}#${frameIndex}`;
     if (numFrames <= 1) {
+      const pf0Attrs = extractFunctionalGroupAttrs(perFrameItems?.[0], bytes);
+      const spSingle = pf0Attrs.pixelSpacing ?? sharedFgAttrs.pixelSpacing ?? baseMeta.pixelSpacing;
+      const thkSingle = pf0Attrs.sliceThicknessMm ?? sharedFgAttrs.sliceThicknessMm ?? baseMeta.sliceThicknessMm;
+      const iopSingle =
+        pf0Attrs.imageOrientationPatient ?? sharedFgAttrs.imageOrientationPatient ?? baseMeta.imageOrientationPatient;
+      const ippSingle =
+        pf0Attrs.imagePositionPatient ?? sharedFgAttrs.imagePositionPatient ?? baseMeta.imagePositionPatient;
+      const riSingle = pf0Attrs.rescaleIntercept ?? sharedFgAttrs.rescaleIntercept ?? baseMeta.rescaleIntercept;
+      const rsSingle = pf0Attrs.rescaleSlope ?? sharedFgAttrs.rescaleSlope ?? baseMeta.rescaleSlope;
+      const rtSingle = pf0Attrs.rescaleType ?? sharedFgAttrs.rescaleType ?? baseMeta.rescaleType;
+      const wcSingle =
+        pf0Attrs.defaultWindowCenter ?? sharedFgAttrs.defaultWindowCenter ?? baseMeta.defaultWindowCenter;
+      const wwSingle =
+        pf0Attrs.defaultWindowWidth ?? sharedFgAttrs.defaultWindowWidth ?? baseMeta.defaultWindowWidth;
       return {
         ...baseMeta,
-        ...(sharedFgAttrs.pixelSpacing ? { pixelSpacing: sharedFgAttrs.pixelSpacing } : {}),
-        ...(sharedFgAttrs.sliceThicknessMm !== undefined ? { sliceThicknessMm: sharedFgAttrs.sliceThicknessMm } : {}),
-        ...(sharedFgAttrs.imageOrientationPatient ? { imageOrientationPatient: sharedFgAttrs.imageOrientationPatient } : {}),
-        ...(sharedFgAttrs.imagePositionPatient ? { imagePositionPatient: sharedFgAttrs.imagePositionPatient } : {}),
-        ...(sharedFgAttrs.rescaleIntercept !== undefined ? { rescaleIntercept: sharedFgAttrs.rescaleIntercept } : {}),
-        ...(sharedFgAttrs.rescaleSlope !== undefined ? { rescaleSlope: sharedFgAttrs.rescaleSlope } : {}),
-        ...(sharedFgAttrs.rescaleType ? { rescaleType: sharedFgAttrs.rescaleType } : {}),
-        ...(sharedFgAttrs.defaultWindowCenter !== undefined ? { defaultWindowCenter: sharedFgAttrs.defaultWindowCenter } : {}),
-        ...(sharedFgAttrs.defaultWindowWidth !== undefined ? { defaultWindowWidth: sharedFgAttrs.defaultWindowWidth } : {}),
+        ...(spSingle ? { pixelSpacing: spSingle } : {}),
+        ...(thkSingle !== undefined ? { sliceThicknessMm: thkSingle } : {}),
+        ...(iopSingle ? { imageOrientationPatient: iopSingle } : {}),
+        ...(ippSingle ? { imagePositionPatient: ippSingle } : {}),
+        rescaleIntercept: riSingle,
+        rescaleSlope: rsSingle,
+        ...(rtSingle ? { rescaleType: rtSingle } : {}),
+        ...(wcSingle !== undefined ? { defaultWindowCenter: wcSingle } : {}),
+        ...(wwSingle !== undefined ? { defaultWindowWidth: wwSingle } : {}),
         sliceKey,
         frameIndex,
       };
@@ -1419,16 +1472,19 @@ export function parseDicomPart10(
     }
 
     if (!perFrameItems) {
+      const sharedWc = sharedFgAttrs.defaultWindowCenter ?? baseMeta.defaultWindowCenter;
+      const sharedWw = sharedFgAttrs.defaultWindowWidth ?? baseMeta.defaultWindowWidth;
+      const sharedThk = sharedFgAttrs.sliceThicknessMm ?? baseMeta.sliceThicknessMm;
       return {
         ...baseWithoutPlaceholderPos,
         ...(sharedFgAttrs.pixelSpacing ? { pixelSpacing: sharedFgAttrs.pixelSpacing } : {}),
-        ...(sharedFgAttrs.sliceThicknessMm !== undefined ? { sliceThicknessMm: sharedFgAttrs.sliceThicknessMm } : {}),
+        ...(sharedThk !== undefined ? { sliceThicknessMm: sharedThk } : {}),
         ...(sharedFgAttrs.imageOrientationPatient ? { imageOrientationPatient: sharedFgAttrs.imageOrientationPatient } : {}),
         ...(sharedFgAttrs.rescaleIntercept !== undefined ? { rescaleIntercept: sharedFgAttrs.rescaleIntercept } : {}),
         ...(sharedFgAttrs.rescaleSlope !== undefined ? { rescaleSlope: sharedFgAttrs.rescaleSlope } : {}),
         ...(sharedFgAttrs.rescaleType ? { rescaleType: sharedFgAttrs.rescaleType } : {}),
-        ...(sharedFgAttrs.defaultWindowCenter !== undefined ? { defaultWindowCenter: sharedFgAttrs.defaultWindowCenter } : {}),
-        ...(sharedFgAttrs.defaultWindowWidth !== undefined ? { defaultWindowWidth: sharedFgAttrs.defaultWindowWidth } : {}),
+        ...(sharedWc !== undefined ? { defaultWindowCenter: sharedWc } : {}),
+        ...(sharedWw !== undefined ? { defaultWindowWidth: sharedWw } : {}),
         multiFrameGeometryStatus: 'missing-per-frame',
         sliceKey,
         frameIndex,
@@ -1438,27 +1494,22 @@ export function parseDicomPart10(
     const pfAttrs = extractFunctionalGroupAttrs(perFrameItems[frameIndex], bytes);
     const frameIpp = pfAttrs.imagePositionPatient;
     const frameIop = pfAttrs.imageOrientationPatient ?? sharedFgAttrs.imageOrientationPatient ?? baseMeta.imageOrientationPatient;
+    const resolvedSp = pfAttrs.pixelSpacing ?? sharedFgAttrs.pixelSpacing ?? baseMeta.pixelSpacing;
+    const resolvedThk = pfAttrs.sliceThicknessMm ?? sharedFgAttrs.sliceThicknessMm ?? baseMeta.sliceThicknessMm;
+    const resolvedRt = pfAttrs.rescaleType ?? sharedFgAttrs.rescaleType ?? baseMeta.rescaleType;
+    const resolvedWc = pfAttrs.defaultWindowCenter ?? sharedFgAttrs.defaultWindowCenter ?? baseMeta.defaultWindowCenter;
+    const resolvedWw = pfAttrs.defaultWindowWidth ?? sharedFgAttrs.defaultWindowWidth ?? baseMeta.defaultWindowWidth;
     return {
       ...baseWithoutPlaceholderPos,
-      ...(pfAttrs.pixelSpacing ?? sharedFgAttrs.pixelSpacing ?? baseMeta.pixelSpacing
-        ? { pixelSpacing: pfAttrs.pixelSpacing ?? sharedFgAttrs.pixelSpacing ?? baseMeta.pixelSpacing }
-        : {}),
-      ...(pfAttrs.sliceThicknessMm ?? sharedFgAttrs.sliceThicknessMm ?? baseMeta.sliceThicknessMm !== undefined
-        ? { sliceThicknessMm: pfAttrs.sliceThicknessMm ?? sharedFgAttrs.sliceThicknessMm ?? baseMeta.sliceThicknessMm }
-        : {}),
+      ...(resolvedSp ? { pixelSpacing: resolvedSp } : {}),
+      ...(resolvedThk !== undefined ? { sliceThicknessMm: resolvedThk } : {}),
       ...(frameIop ? { imageOrientationPatient: frameIop } : {}),
       ...(frameIpp ? { imagePositionPatient: frameIpp } : {}),
       rescaleIntercept: pfAttrs.rescaleIntercept ?? sharedFgAttrs.rescaleIntercept ?? baseMeta.rescaleIntercept,
       rescaleSlope: pfAttrs.rescaleSlope ?? sharedFgAttrs.rescaleSlope ?? baseMeta.rescaleSlope,
-      ...(pfAttrs.rescaleType ?? sharedFgAttrs.rescaleType ?? baseMeta.rescaleType
-        ? { rescaleType: pfAttrs.rescaleType ?? sharedFgAttrs.rescaleType ?? baseMeta.rescaleType }
-        : {}),
-      ...(pfAttrs.defaultWindowCenter ?? sharedFgAttrs.defaultWindowCenter ?? baseMeta.defaultWindowCenter !== undefined
-        ? { defaultWindowCenter: pfAttrs.defaultWindowCenter ?? sharedFgAttrs.defaultWindowCenter ?? baseMeta.defaultWindowCenter }
-        : {}),
-      ...(pfAttrs.defaultWindowWidth ?? sharedFgAttrs.defaultWindowWidth ?? baseMeta.defaultWindowWidth !== undefined
-        ? { defaultWindowWidth: pfAttrs.defaultWindowWidth ?? sharedFgAttrs.defaultWindowWidth ?? baseMeta.defaultWindowWidth }
-        : {}),
+      ...(resolvedRt ? { rescaleType: resolvedRt } : {}),
+      ...(resolvedWc !== undefined ? { defaultWindowCenter: resolvedWc } : {}),
+      ...(resolvedWw !== undefined ? { defaultWindowWidth: resolvedWw } : {}),
       multiFrameGeometryStatus: frameIpp && frameIop ? 'per-frame' : 'missing-per-frame',
       sliceKey,
       frameIndex,
@@ -1540,7 +1591,8 @@ export function parseDicomPart10(
           bitsAllocated,
           bitsStored,
           pixelRepresentation,
-          samplesPerPixel
+          samplesPerPixel,
+          highBit
         ),
       });
     } else {
@@ -1596,9 +1648,9 @@ export function scrubDicomMetadataBytes(bytes: Uint8Array): {
     (ts) => describeTransferSyntax(ts),
     hasPreamble
   );
-  if (parsed.stoppedUnreadableMeta) {
+  if (parsed.stoppedUnreadableMeta || !describeTransferSyntax(parsed.transferSyntaxUid).metadataReadable) {
     throw new Error(
-      parsed.stoppedUnreadableMeta.unsupportedReason ??
+      parsed.stoppedUnreadableMeta?.unsupportedReason ??
         'Cannot scrub DICOM headers on unsupported/unknown Transfer Syntax.'
     );
   }

@@ -13,11 +13,16 @@ import {
   scrubDicomMetadataBytes,
 } from '../src/engine/dicom/dicomParser';
 import {
+  computeAutoWindowLevel,
+  computeDicomVoiLutParams,
   renderDicomSliceToRgba,
   sampleDicomIntensityAt,
   samplePixelValueAt,
 } from '../src/engine/dicom/dicomPixelPipeline';
-import { loadDicomFilesIntoDocument } from '../src/engine/dicom/dicomSeries';
+import {
+  loadDicomFilesIntoDocument,
+  sortDicomSlicesInPatientSpace,
+} from '../src/engine/dicom/dicomSeries';
 import {
   buildMprVolumeFromSlices,
   extractMprPlaneRgba,
@@ -1032,6 +1037,234 @@ describe('Clinical DICOM & MPR Reliability Hardening Regression Suite', () => {
       expect(() =>
         renderDicomSliceToRgba({ meta: makeSliceMeta(0, { rows: 10000, columns: 10000 }), pixels: sharedTinyPx })
       ).toThrow(/Invalid DICOM render dimensions/);
+    });
+  });
+
+  describe('Phase 5 Independent Audit Remediations (H1-H3, M1-M5, L1-L4)', () => {
+    it('[H1] preserves narrow/fractional WindowWidth (e.g. ADC 0.003 and 1.001) identically in 2D and 3D MPR LUTs without 1/(ww-1) collapse', () => {
+      const adcSlices: MprSliceInput[] = [];
+      for (let z = 0; z < 4; z++) {
+        const px = new Uint16Array(6 * 8).fill(1);
+        px[0] = 0;
+        px[1] = 3; // rescaled 0.000 .. 0.003
+        adcSlices.push({
+          meta: makeSliceMeta(z, {
+            modality: 'MR',
+            pixelRepresentation: 0,
+            rescaleSlope: 0.001,
+            rescaleIntercept: 0,
+            rescaleType: 'mm2/s',
+            defaultWindowCenter: undefined,
+            defaultWindowWidth: undefined,
+          }),
+          pixels: px,
+        });
+      }
+
+      const pxFrame = adcSlices[0].pixels as Uint16Array;
+      const autoWl = computeAutoWindowLevel(pxFrame, adcSlices[0].meta);
+      expect(autoWl.windowWidth).toBeCloseTo(0.003, 6);
+      expect(autoWl.windowCenter).toBeCloseTo(0.0015, 6);
+
+      const rgba2d = renderDicomSliceToRgba({ meta: adcSlices[0].meta, pixels: pxFrame }, autoWl);
+      expect(rgba2d[0]).toBe(0);
+      expect(rgba2d[4]).toBe(255);
+
+      const adcVol = buildMprVolumeFromSlices('adc_frac', adcSlices);
+      const axialMpr = extractMprPlaneRgba(adcVol, {
+        plane: 'axial',
+        cursor: { x: 0, y: 0, z: 0 },
+        windowLevel: autoWl,
+      });
+      expect(axialMpr.rgba[0]).toBe(0);
+      expect(axialMpr.rgba[4]).toBe(255);
+
+      // Verify ww = 1.001 does not suffer 1 / (ww - 1) = 1000x step singularity
+      const narrowLut = computeDicomVoiLutParams(1.001, 0.5, false);
+      expect(narrowLut.invDenom).toBeCloseTo(255 / 1.001, 2);
+      const midPixel = Math.round((0.5 - narrowLut.halfLow) * narrowLut.invDenom);
+      expect(midPixel).toBeGreaterThanOrEqual(127);
+      expect(midPixel).toBeLessThanOrEqual(128);
+    });
+
+    it('[H2 & M3] preserves defaultWindowCenter = 0 across Functional Groups and reads single-frame (5200,9230)[0]', () => {
+      // Multi-frame with WindowCenter = 0 in Per-Frame VOI LUT sequence
+      const perFrame0 = Array.from({ length: 4 }, (_, f) =>
+        concatBytes([
+          makeSq(0x0020, 0x9113, [makeTag(0x0020, 0x0032, 'DS', enc.encode(`0\\0\\${f * 2}`))]),
+          makeSq(0x0028, 0x9132, [
+            concatBytes([
+              makeTag(0x0028, 0x1050, 'DS', enc.encode('0')),
+              makeTag(0x0028, 0x1051, 'DS', enc.encode('1000')),
+            ]),
+          ]),
+        ])
+      );
+      const enhZeroWc = concatBytes([
+        buildMetaHeader(TS_EXPLICIT_VR_LE),
+        makeTag(0x0008, 0x0018, 'UI', enc.encode('1.2.840.888.20')),
+        makeTag(0x0008, 0x0060, 'CS', enc.encode('CT')),
+        makeTag(0x0028, 0x0002, 'US', us(1)),
+        makeTag(0x0028, 0x0004, 'CS', enc.encode('MONOCHROME2')),
+        makeTag(0x0028, 0x0008, 'IS', enc.encode('+4')), // [L4] also verifies leading '+' IS syntax
+        makeTag(0x0028, 0x0010, 'US', us(2)),
+        makeTag(0x0028, 0x0011, 'US', us(2)),
+        makeTag(0x0028, 0x0100, 'US', us(16)),
+        makeTag(0x0028, 0x0101, 'US', us(16)),
+        makeTag(0x0028, 0x0102, 'US', us(15)),
+        makeTag(0x0028, 0x0103, 'US', us(1)),
+        makeSq(0x5200, 0x9230, perFrame0),
+        makeTag(0x7fe0, 0x0010, 'OW', new Uint8Array(4 * 2 * 2 * 2)),
+      ]);
+      const parsedMf = parseDicomPart10(enhZeroWc);
+      expect(parsedMf.frames[0].meta.defaultWindowCenter).toBe(0);
+      expect(parsedMf.frames[0].meta.defaultWindowWidth).toBe(1000);
+
+      // Single-frame Enhanced DICOM with geometry only in (5200,9230)[0]
+      const singleEnh = concatBytes([
+        buildMetaHeader(TS_EXPLICIT_VR_LE),
+        makeTag(0x0008, 0x0018, 'UI', enc.encode('1.2.840.888.21')),
+        makeTag(0x0008, 0x0060, 'CS', enc.encode('MR')),
+        makeTag(0x0028, 0x0002, 'US', us(1)),
+        makeTag(0x0028, 0x0004, 'CS', enc.encode('MONOCHROME2')),
+        makeTag(0x0028, 0x0008, 'IS', enc.encode('1')),
+        makeTag(0x0028, 0x0010, 'US', us(2)),
+        makeTag(0x0028, 0x0011, 'US', us(2)),
+        makeTag(0x0028, 0x0100, 'US', us(16)),
+        makeTag(0x0028, 0x0101, 'US', us(16)),
+        makeTag(0x0028, 0x0102, 'US', us(15)),
+        makeTag(0x0028, 0x0103, 'US', us(0)),
+        makeSq(0x5200, 0x9230, [
+          concatBytes([
+            makeSq(0x0020, 0x9113, [makeTag(0x0020, 0x0032, 'DS', enc.encode('1\\2\\15'))]),
+            makeSq(0x0020, 0x9116, [makeTag(0x0020, 0x0037, 'DS', enc.encode('1\\0\\0\\0\\1\\0'))]),
+            makeSq(0x0028, 0x9132, [makeTag(0x0028, 0x1050, 'DS', enc.encode('0'))]),
+          ]),
+        ]),
+        makeTag(0x7fe0, 0x0010, 'OW', new Uint8Array(8)),
+      ]);
+      const parsedSf = parseDicomPart10(singleEnh);
+      expect(parsedSf.frames[0].meta.imagePositionPatient).toEqual([1, 2, 15]);
+      expect(parsedSf.frames[0].meta.imageOrientationPatient).toEqual([1, 0, 0, 0, 1, 0]);
+      expect(parsedSf.frames[0].meta.defaultWindowCenter).toBe(0);
+    });
+
+    it('[H3] rejects 20-degree AC-PC angulated oblique stacks rather than silently constructing sheared MPR grids', () => {
+      const cos20 = Math.cos((20 * Math.PI) / 180); // ~0.9397 (>= 0.9, < 0.996)
+      const sin20 = Math.sin((20 * Math.PI) / 180); // ~0.3420
+      const tiltedBrain = makeSliceStack(4, 6, 8, (z) => ({
+        modality: 'MR',
+        imageOrientationPatient: [1, 0, 0, 0, cos20, sin20],
+        imagePositionPatient: [0, -z * 3 * sin20, z * 3 * cos20],
+        pixelSpacing: [1, 1],
+      }));
+      const res = validateSeriesForMpr(tiltedBrain);
+      expect(res.compatible).toBe(false);
+      if (!res.compatible) expect(res.reason).toContain('Oblique');
+    });
+
+    it('[M1] preserves comparator transitivity on mixed-IPP series, keeps multi-frame instances contiguous, and resists first-slice flip bias', () => {
+      const mixed = [
+        { meta: makeSliceMeta(0, { fileName: 'b.dcm', sopInstanceUid: 'sopB', instanceNumber: 1, imagePositionPatient: [0, 0, 30] }) },
+        { meta: makeSliceMeta(1, { fileName: 'no_ipp.dcm', sopInstanceUid: 'sopX', instanceNumber: 2, imagePositionPatient: undefined }) },
+        { meta: makeSliceMeta(2, { fileName: 'a.dcm', sopInstanceUid: 'sopA', instanceNumber: 3, imagePositionPatient: [0, 0, 10] }) },
+      ];
+      // Regardless of input permutation, valid IPP slices (10, 30) sort ahead of missing-IPP slice
+      const sorted = sortDicomSlicesInPatientSpace(mixed);
+      expect(sorted.map((s) => s.meta.sopInstanceUid)).toEqual(['sopA', 'sopB', 'sopX']);
+
+      // Two distinct 2-frame instances without IPP and identical instanceNumber must NOT interleave (#0/#0/#1/#1)
+      const twoCines = [
+        { meta: makeSliceMeta(0, { sopInstanceUid: 'cineB', fileName: 'cineB.dcm', instanceNumber: 1, frameIndex: 0, imagePositionPatient: undefined }) },
+        { meta: makeSliceMeta(1, { sopInstanceUid: 'cineA', fileName: 'cineA.dcm', instanceNumber: 1, frameIndex: 0, imagePositionPatient: undefined }) },
+        { meta: makeSliceMeta(2, { sopInstanceUid: 'cineB', fileName: 'cineB.dcm', instanceNumber: 1, frameIndex: 1, imagePositionPatient: undefined }) },
+        { meta: makeSliceMeta(3, { sopInstanceUid: 'cineA', fileName: 'cineA.dcm', instanceNumber: 1, frameIndex: 1, imagePositionPatient: undefined }) },
+      ];
+      const sortedCines = sortDicomSlicesInPatientSpace(twoCines);
+      expect(sortedCines.map((s) => `${s.meta.sopInstanceUid}#${s.meta.frameIndex}`)).toEqual([
+        'cineA#0',
+        'cineA#1',
+        'cineB#0',
+        'cineB#1',
+      ]);
+
+      // Majority IOP voting prevents single flipped slice at index 0 from inverting stack order
+      const flipFirst = [
+        { meta: makeSliceMeta(0, { sopInstanceUid: 's2', imagePositionPatient: [0, 0, 20], imageOrientationPatient: [-1, 0, 0, 0, 1, 0] }) },
+        { meta: makeSliceMeta(1, { sopInstanceUid: 's0', imagePositionPatient: [0, 0, 0], imageOrientationPatient: [1, 0, 0, 0, 1, 0] }) },
+        { meta: makeSliceMeta(2, { sopInstanceUid: 's1', imagePositionPatient: [0, 0, 10], imageOrientationPatient: [1, 0, 0, 0, 1, 0] }) },
+        { meta: makeSliceMeta(3, { sopInstanceUid: 's3', imagePositionPatient: [0, 0, 30], imageOrientationPatient: [1, 0, 0, 0, 1, 0] }) },
+      ];
+      expect(sortDicomSlicesInPatientSpace(flipFirst).map((s) => s.meta.sopInstanceUid)).toEqual([
+        's0',
+        's1',
+        's2',
+        's3',
+      ]);
+    });
+
+    it('[M4 & M5 & L1 & L2] rejects 16-bit 3-channel RGB, applies RLE highBit shift, rejects non-zero E0DD & empty DS, and guards short unknown-TS tails', () => {
+      // [M4] Reject 16-bit 3-channel RGB
+      const rgb16 = concatBytes([
+        buildMetaHeader(TS_EXPLICIT_VR_LE),
+        makeTag(0x0028, 0x0002, 'US', us(3)),
+        makeTag(0x0028, 0x0004, 'CS', enc.encode('RGB')),
+        makeTag(0x0028, 0x0010, 'US', us(2)),
+        makeTag(0x0028, 0x0011, 'US', us(2)),
+        makeTag(0x0028, 0x0100, 'US', us(16)),
+        makeTag(0x7fe0, 0x0010, 'OW', new Uint8Array(2 * 2 * 3 * 2)),
+      ]);
+      expect(() => parseDicomPart10(rgb16)).toThrow(/16-bit 3-channel RGB/);
+
+      // [M4] RLE 12-bit left-justified (BitsAllocated=16, BitsStored=12, HighBit=15 -> shift=4): raw 0x1000 >> 4 = 0x0100 = 256
+      const rleLeftJustified = encodeRle16SignedFrame([0x1000, 0x2000, 0xf000, 0x0010]);
+      const decodedRle12 = decodeDicomRleFrame(rleLeftJustified, 2, 2, 16, 12, 1, 1, 15);
+      expect(Array.from(decodedRle12)).toEqual([256, 512, -256, 1]);
+
+      // [M5] Non-zero length on Sequence Delimitation Item (FFFE,E0DD) must fail closed
+      const badDelim = new Uint8Array(8);
+      new DataView(badDelim.buffer).setUint16(0, 0xfffe, true);
+      new DataView(badDelim.buffer).setUint16(2, 0xe0dd, true);
+      new DataView(badDelim.buffer).setUint32(4, 4, true); // invalid non-zero length
+      const f0 = encodeRle16SignedFrame([1, 2, 3, 4]);
+      const pixHdr = new Uint8Array(12);
+      const pdv = new DataView(pixHdr.buffer);
+      pdv.setUint16(0, 0x7fe0, true);
+      pdv.setUint16(2, 0x0010, true);
+      pixHdr[4] = 'O'.charCodeAt(0);
+      pixHdr[5] = 'B'.charCodeAt(0);
+      pdv.setUint32(8, 0xffffffff, true);
+      const nonZeroDelimDcm = concatBytes([
+        buildMetaHeader(TS_RLE_LOSSLESS),
+        makeTag(0x0028, 0x0002, 'US', us(1)),
+        makeTag(0x0028, 0x0004, 'CS', enc.encode('MONOCHROME2')),
+        makeTag(0x0028, 0x0010, 'US', us(2)),
+        makeTag(0x0028, 0x0011, 'US', us(2)),
+        makeTag(0x0028, 0x0100, 'US', us(16)),
+        makeTag(0x0028, 0x0101, 'US', us(16)),
+        makeTag(0x0028, 0x0102, 'US', us(15)),
+        makeTag(0x0028, 0x0103, 'US', us(1)),
+        pixHdr,
+        makeItem(0xe000, new Uint8Array(0)),
+        makeItem(0xe000, f0),
+        badDelim,
+      ]);
+      expect(() => parseDicomPart10(nonZeroDelimDcm)).toThrow(/non-zero length on Sequence Delimitation Item/);
+
+      // [L1] < 8 bytes trailing after Group 0002 unknown TS must still reject in scrubDicomMetadataBytes
+      const shortUnknownTail = concatBytes([buildMetaHeader('1.2.999.77.88'), new Uint8Array([1, 2, 3, 4])]);
+      expect(() => scrubDicomMetadataBytes(shortUnknownTail)).toThrow(/Unsupported or unknown/);
+
+      // [L2] Empty DS component "0\\10" ("0\\\\10") must NOT turn empty slot into 0 for IPP
+      const malformedDsIpp = concatBytes([
+        buildMetaHeader(TS_EXPLICIT_VR_LE),
+        makeTag(0x0008, 0x0018, 'UI', enc.encode('1.2.840.111')),
+        makeTag(0x0020, 0x0032, 'DS', enc.encode('0\\\\10')),
+        makeTag(0x0028, 0x0010, 'US', us(2)),
+        makeTag(0x0028, 0x0011, 'US', us(2)),
+        makeTag(0x7fe0, 0x0010, 'OW', new Uint8Array(8)),
+      ]);
+      expect(parseDicomPart10(malformedDsIpp).frames[0].meta.imagePositionPatient).toBeUndefined();
     });
   });
 });

@@ -42,8 +42,18 @@ export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
   const burnInWarning = resolveDicomBurnInWarning(meta);
   const currentInvert = Boolean(windowLevel?.invert);
   const activePresetId = windowLevel?.presetId ?? 'auto';
-  const displayWw = Math.round(windowLevel?.windowWidth ?? meta.defaultWindowWidth ?? 400);
-  const displayWc = Math.round(windowLevel?.windowCenter ?? meta.defaultWindowCenter ?? 40);
+  const effectiveWw =
+    windowLevel && windowLevel.windowWidth > 0
+      ? windowLevel.windowWidth
+      : meta.defaultWindowWidth && meta.defaultWindowWidth > 0
+      ? meta.defaultWindowWidth
+      : 400;
+  const effectiveWc =
+    windowLevel && windowLevel.windowWidth > 0
+      ? windowLevel.windowCenter
+      : meta.defaultWindowCenter ?? 40;
+  const fmtWl = (n: number) =>
+    Math.abs(n) >= 10 || Number.isInteger(n) ? String(Math.round(n)) : Number(n.toFixed(3)).toString();
 
   const handlePresetClick = (presetId: string, ww: number, wc: number) => {
     if (presetId === 'auto' || ww <= 0) {
@@ -128,8 +138,8 @@ export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
           aria-pressed={currentInvert}
           onClick={() =>
             onChangeWindowLevel({
-              windowWidth: displayWw,
-              windowCenter: displayWc,
+              windowWidth: effectiveWw,
+              windowCenter: effectiveWc,
               invert: !currentInvert,
               presetId: windowLevel?.presetId ?? 'custom',
             })
@@ -144,7 +154,7 @@ export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
           Invert
         </button>
         <span className="sf-tabular" style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
-          W:{displayWw} L:{displayWc}
+          W:{fmtWl(effectiveWw)} L:{fmtWl(effectiveWc)}
         </span>
       </div>
 

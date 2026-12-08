@@ -57,10 +57,38 @@ export function computeAutoWindowLevel(
   }
   const span = maxVal - minVal;
   return {
-    windowWidth: span >= 1 ? Math.round(span) : Math.max(1e-3, span),
+    windowWidth: span >= 1 ? Math.round(span) : Math.max(1e-6, span),
     windowCenter: span >= 1 ? Math.round((minVal + maxVal) / 2) : (minVal + maxVal) / 2,
     invert: false,
     presetId: 'auto',
+  };
+}
+
+export function computeDicomVoiLutParams(
+  windowWidth: number,
+  windowCenter: number,
+  isHounsfield: boolean
+): { binaryThreshold: boolean; halfLow: number; invDenom: number } {
+  const ww = Math.max(1e-6, windowWidth);
+  if (ww === 1 && isHounsfield) {
+    return {
+      binaryThreshold: true,
+      halfLow: windowCenter - 0.5,
+      invDenom: 255,
+    };
+  }
+  if (ww >= 2) {
+    return {
+      binaryThreshold: false,
+      halfLow: windowCenter - 0.5 - (ww - 1) / 2,
+      invDenom: 255 / (ww - 1),
+    };
+  }
+  // Fractional / narrow windows (0 < ww < 2): DICOM LINEAR_EXACT avoids 1/(ww - 1) singularity
+  return {
+    binaryThreshold: false,
+    halfLow: windowCenter - ww / 2,
+    invDenom: 255 / ww,
   };
 }
 
@@ -124,7 +152,7 @@ export function renderDicomSliceToRgba(
   }
 
   const ww = Math.max(
-    1,
+    1e-6,
     wl && wl.windowWidth > 0 ? wl.windowWidth : meta.defaultWindowWidth ?? 400
   );
   const wc =
@@ -137,16 +165,18 @@ export function renderDicomSliceToRgba(
   const invertOutput = isMonochrome1 !== invertUser;
 
   const unitInfo = resolveDicomValueUnit(meta);
-  const isBinaryUnitWindow = ww <= 1 && unitInfo.isHounsfield;
-  const halfLow = ww > 1 ? wc - 0.5 - (ww - 1) / 2 : wc - ww / 2;
-  const invDenom = ww > 1 ? 255 / (ww - 1) : 255 / Math.max(1e-3, ww);
+  const { binaryThreshold, halfLow, invDenom } = computeDicomVoiLutParams(
+    ww,
+    wc,
+    unitInfo.isHounsfield
+  );
   const len = Math.min(pixelCount, pixels.length);
 
   for (let i = 0; i < len; i++) {
     const val = pixels[i] * slope + intercept;
     let gray: number;
-    if (isBinaryUnitWindow) {
-      gray = val <= wc - 0.5 ? 0 : 255;
+    if (binaryThreshold) {
+      gray = val <= halfLow ? 0 : 255;
     } else {
       const scaled = (val - halfLow) * invDenom;
       gray = scaled <= 0 ? 0 : scaled >= 255 ? 255 : Math.round(scaled);
