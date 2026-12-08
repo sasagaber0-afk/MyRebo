@@ -60,6 +60,7 @@ const DOC_ID_IPC_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'dialog:open-presentation': 'studio',
   'dialog:open-image': 'studio',
+  'file:open-session-dialog': 'studio',
   'dialog:save-file': 'studio',
   'dialog:confirm-overwrite': 'studio',
   'file:read-authorized': 'studio',
@@ -353,12 +354,25 @@ export function assertValidRecoveryEntry(entry: unknown): RecoveryEntry {
       ? sanitizeSuggestedFileName(raw.filePath, '')
       : undefined;
 
+  let safeSessionJson: string | undefined;
+  if (raw.sessionJson !== undefined) {
+    if (
+      typeof raw.sessionJson !== 'string' ||
+      raw.sessionJson.length === 0 ||
+      Buffer.byteLength(raw.sessionJson, 'utf8') > MAX_RECOVERY_JSON_BYTES
+    ) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid or oversized recovery session JSON.');
+    }
+    safeSessionJson = raw.sessionJson;
+  }
+
   return {
     docId,
     title: raw.title.replace(/[\x00-\x1f]/g, '').slice(0, 300),
     ...(safeFilePath ? { filePath: safeFilePath } : {}),
     savedAt: raw.savedAt,
     documentJson: raw.documentJson,
+    ...(safeSessionJson ? { sessionJson: safeSessionJson } : {}),
   };
 }
 

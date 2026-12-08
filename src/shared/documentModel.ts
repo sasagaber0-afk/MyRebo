@@ -395,6 +395,33 @@ export type AnnotationTool =
   | 'text'
   | 'eraser';
 
+export type AnnotationLayerId =
+  | 'anatomy'
+  | 'pathology'
+  | 'teaching-notes'
+  | 'quiz-answers'
+  | 'live-ink';
+
+export interface AnnotationLayerState {
+  id: AnnotationLayerId;
+  name: string;
+  color: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export const DEFAULT_ANNOTATION_LAYER_ID: AnnotationLayerId = 'live-ink';
+
+export function createDefaultAnnotationLayers(): AnnotationLayerState[] {
+  return [
+    { id: 'anatomy', name: 'Anatomy', color: '#38BDF8', visible: true, locked: false },
+    { id: 'pathology', name: 'Pathology', color: '#EF4444', visible: true, locked: false },
+    { id: 'teaching-notes', name: 'Teaching Notes', color: '#F59E0B', visible: true, locked: false },
+    { id: 'quiz-answers', name: 'Quiz Answers', color: '#10B981', visible: true, locked: false },
+    { id: 'live-ink', name: 'Live Ink', color: '#A855F7', visible: true, locked: false },
+  ];
+}
+
 export interface AnnotationPoint {
   x: number; // canonical slide pt
   y: number; // canonical slide pt
@@ -404,6 +431,8 @@ export interface AnnotationPoint {
 export interface AnnotationItem {
   id: string;
   slideId: string;
+  layerId?: AnnotationLayerId;
+  author?: 'operator' | 'board' | 'imported';
   kind:
     | 'pen'
     | 'highlighter'
@@ -431,6 +460,13 @@ export interface AnnotationItem {
   points: AnnotationPoint[];
   text?: string;
   createdAt: number;
+}
+
+export function resolveAnnotationLayerId(
+  item: Pick<AnnotationItem, 'layerId' | 'kind'>
+): AnnotationLayerId {
+  if (item.layerId) return item.layerId;
+  return item.kind === 'pin' ? 'quiz-answers' : DEFAULT_ANNOTATION_LAYER_ID;
 }
 
 export type AppMode = 'reading' | 'presenter' | 'smartboard' | 'edit';

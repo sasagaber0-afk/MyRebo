@@ -507,11 +507,13 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
         'audience:close',
         'audience:sync',
         'shell:open-external-safe',
+        'file:open-session-dialog',
         'app:print',
       ];
       for (const ch of studioAdminChannels) {
         expectIpcErrorCode(() => guard.authorizeEvent(ch, audience.event), 'ROLE_DENIED');
       }
+      expect(guard.authorizeEvent('file:open-session-dialog', studio.event).role).toBe('studio');
     });
 
     it('16. allows Audience on Audience/shared channels and enforces role isolation for Audience-only channels', () => {
@@ -634,8 +636,23 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
           filePath: '/Users/secret/folder/CT Case.pptx',
           savedAt: 100,
           documentJson: '{"id":"doc_1"}',
-        }).filePath
-      ).toBe('CT Case.pptx');
+          sessionJson: '{"schemaVersion":1}',
+        })
+      ).toMatchObject({
+        filePath: 'CT Case.pptx',
+        sessionJson: '{"schemaVersion":1}',
+      });
+      expectIpcErrorCode(
+        () =>
+          assertValidRecoveryEntry({
+            docId: 'doc_1',
+            title: 'Oversized Session',
+            savedAt: 100,
+            documentJson: '{"id":"doc_1"}',
+            sessionJson: 'x'.repeat(25 * 1024 * 1024),
+          }),
+        'INVALID_PAYLOAD'
+      );
 
       expectIpcErrorCode(() => assertValidAudienceInput({ type: 'exec-shell' }), 'INVALID_PAYLOAD');
       expectIpcErrorCode(() => assertValidAudienceMetrics({ displayId: 1, width: 0, height: 100 }), 'INVALID_PAYLOAD');

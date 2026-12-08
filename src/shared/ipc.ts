@@ -143,6 +143,12 @@ export interface SaveFileResult {
   recentId?: string;
 }
 
+export interface SessionFileOpenResult {
+  fileName: string;
+  json: string;
+  sizeBytes: number;
+}
+
 export interface SampleFileDescriptor {
   name: string;
 }
@@ -153,6 +159,7 @@ export interface RecoveryEntry {
   filePath?: string;
   savedAt: number;
   documentJson: string;
+  sessionJson?: string;
 }
 
 export interface DisplayPreferences {

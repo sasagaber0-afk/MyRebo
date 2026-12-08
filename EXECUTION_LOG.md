@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phase 0 (commit `0120f84`), Phase 1 (commit `0120f84`), and Phase 2 (PPTX Round-Trip & Filtered Export Fidelity) Complete → Executing Phase 3 (Unified Annotations & Persistent Teaching Sessions)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), and 3 (Unified Annotations & Versioned Teaching Sessions) Complete → Planning Phase 4 (Shared Control & Multi-Display Sync)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,13 +12,27 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–1) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–2 completely. Future DICOM library ADR will be recorded before Phase 7. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–3) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–3 completely. Future DICOM library ADR will be recorded before Phase 7. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 2 — PPTX Round-Trip Fidelity & Filtered Export — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 3 — Unified Annotation Layers & Versioned Teaching Sessions — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Added 5-layer annotation architecture (`Anatomy`, `Pathology`, `Teaching Notes`, `Quiz Answers`, `Live Ink`) in `src/shared/documentModel.ts` and `AnnotationStore` in `src/engine/annotations/annotationEngine.ts` with visibility filtering (`getVisibleForSlide`, `getVisibleAll`), lock enforcement across `addItem`, `eraseAlongSegment`, `eraseAtPoint`, `deleteItemsById`, `updateItemsById`, `togglePinRevealed`, `setAllPinsRevealed`, `clearSlide`, `clearLayerOnSlide`, and lock-preserving `undo`/`redo`, plus `getPersistentAll` / `loadPersistentState` separating persistent layers from `temporary: true` overlays.
+  - Created `src/shared/teachingSession.ts` implementing versioned `.sfsession` schema v1 serialization, v0→v1 migration with clamping/validation, transient exclusion, and positional/ID `remapSessionAnnotationsToDocument` across restarts.
+  - Added `SessionFileOpenResult`, `RecoveryEntry.sessionJson`, studio-only `'file:open-session-dialog'` handler + preload `openSessionDialog`, `.sfsession` save support in `dialog:save-file`, and `sessionJson` size validation in `src/main/index.ts`, `src/main/preload.ts`, `src/main/security/ipcAuthorization.ts`, and `src/shared/ipc.ts`.
+  - Updated `src/engine/export/exportEngine.ts` (`filterExportAnnotations` + `visibleLayerIds`), `AnnotationToolbar.tsx` (compact **Layers** popover), `TopBar.tsx` (`Save Teaching Session (.sfsession)…` / `Load Teaching Session (.sfsession)…`), `SlideCanvas.tsx` (locked-layer guard callbacks), `PresenterDashboard.tsx`, `SmartBoardWorkspace.tsx`, and `App.tsx` (visible-layer sync, session save/load, annotation-aware autosave & recovery hydration).
+  - Added 6 tests in `tests/teachingSession.test.ts` and expanded `tests/ipcSecurity.test.ts` for `sessionJson` and `file:open-session-dialog`.
+- **Independent Review & Verification Results:**
+  - Verified clean `git diff --check`, unchanged `package.json`/`package-lock.json`, and consistent selection/eraser lock behavior across `SlideCanvas.tsx` and `AnnotationStore`.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`18 / 18` test files passed · `151 / 151` tests passed** (2.27s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 414`).
+
+### [2026-12-08] Phase 2 — PPTX Round-Trip Fidelity & Filtered Export — Completed, Reviewed & Checkpointed (`4660b13`)
 - **Completed Work:**
   - Extended `src/shared/documentModel.ts` with `PptxRelEntry`, `TableCell.fontSize`/`hMerge`/`vMerge`, and `SlideModel.pptxLayoutPath`/`pptxRelEntries`; shared `buildRadiologyCssFilter` in `src/shared/ipc.ts` (reused by `SlideCanvas.tsx` and `exportEngine.ts`).
   - Hardened `src/engine/parser/pptxParser.ts` to capture full relationship entries (`parseRelEntries`), table spans/merges (`gridSpan`, `rowSpan`, `hMerge`, `vMerge`, `fontSize`), fallback `UnsupportedElement` raw XML for unparsed charts, and non-destructive `MediaElement` raw XML for `<a:videoFile>` / `<a:audioFile>`.
@@ -67,4 +81,4 @@
 ---
 
 ## Exact Next Action
-1. Execute Phase 3 (Unified Annotations, Persistent Layers & Versioned `.sfsession` Teaching Sessions) and validate layer locks, migration, remapping, recovery, and export parity tests.
+1. Plan and execute Phase 4 (Deterministic Main-Process Multi-Display Coordinator, `Shared Control` / `Operator Priority` / `Board Priority` modes, source-tagged delta ops, per-owner Undo, and hot-plug recovery).

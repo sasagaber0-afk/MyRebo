@@ -1,5 +1,13 @@
 import { PDFDocument } from 'pdf-lib';
-import type { AnnotationItem, MediaAsset, SlideElement, SlideFlowDocument, SlideModel } from '@shared/documentModel';
+import {
+  resolveAnnotationLayerId,
+  type AnnotationItem,
+  type AnnotationLayerId,
+  type MediaAsset,
+  type SlideElement,
+  type SlideFlowDocument,
+  type SlideModel,
+} from '@shared/documentModel';
 import { buildRadiologyCssFilter, type RadiologyFilter } from '@shared/ipc';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { fitSlide } from '@engine/zoom/zoomEngine';
@@ -11,8 +19,20 @@ export interface ExportOptions {
   scaleFactor: number; // 1, 2, 3, 4
   includeAnnotations: boolean;
   annotationsBySlide: Record<string, AnnotationItem[]>;
+  visibleLayerIds?: AnnotationLayerId[];
   layout?: 'standard' | 'handout';
   radiologyFilter?: RadiologyFilter;
+}
+
+export function filterExportAnnotations(
+  annotations?: AnnotationItem[],
+  visibleLayerIds?: AnnotationLayerId[]
+): AnnotationItem[] | undefined {
+  if (!annotations) return undefined;
+  const layerSet = visibleLayerIds ? new Set<AnnotationLayerId>(visibleLayerIds) : null;
+  return annotations.filter(
+    (item) => !item.temporary && (!layerSet || layerSet.has(resolveAnnotationLayerId(item)))
+  );
 }
 
 function collectSlideAssetsToPreload(doc: SlideFlowDocument, slide: SlideModel): MediaAsset[] {
@@ -289,7 +309,8 @@ export async function exportSlidesToPdfBytes(
     for (const idx of indices) {
       const slide = doc.slides[idx];
       if (!slide) continue;
-      const annotations = options.includeAnnotations ? options.annotationsBySlide[slide.id] : undefined;
+      const rawAnnotations = options.includeAnnotations ? options.annotationsBySlide[slide.id] : undefined;
+      const annotations = filterExportAnnotations(rawAnnotations, options.visibleLayerIds);
       if (options.layout === 'handout') {
         const { bytes, pageW, pageH } = await renderHandoutPageToPngBytes(
           renderer,
@@ -338,7 +359,7 @@ export async function exportSlideToImageBytes(
   format: 'png' | 'jpeg',
   scaleFactor: number,
   annotations?: AnnotationItem[],
-  options?: { pdfBundle?: ParsedPdfBundle; radiologyFilter?: RadiologyFilter }
+  options?: { pdfBundle?: ParsedPdfBundle; radiologyFilter?: RadiologyFilter; visibleLayerIds?: AnnotationLayerId[] }
 ): Promise<Uint8Array> {
   const slide = doc.slides[slideIndex];
   if (!slide) throw new Error(`Slide index ${slideIndex} out of range`);
@@ -353,13 +374,14 @@ export async function exportSlideToImageBytes(
   const renderer = new SlideRenderer();
   try {
     const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const filteredAnnotations = filterExportAnnotations(annotations, options?.visibleLayerIds);
     const { bytes } = await renderSlideToDataUrl(
       renderer,
       doc,
       slide,
       scaleFactor,
       mime,
-      annotations,
+      filteredAnnotations,
       activeBundle,
       options?.radiologyFilter
     );

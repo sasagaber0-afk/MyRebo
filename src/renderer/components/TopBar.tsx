@@ -73,6 +73,8 @@ interface TopBarProps {
   onImportSlides: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onSaveTeachingSession?: () => void;
+  onLoadTeachingSession?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onChangeMode: (mode: AppMode) => void;
@@ -150,6 +152,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onImportSlides,
   onSave,
   onSaveAs,
+  onSaveTeachingSession,
+  onLoadTeachingSession,
   onUndo,
   onRedo,
   onChangeMode,
@@ -212,6 +216,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       shortcut: formatMenuShortcut({ mod: true, shift: true, key: 'S' }),
       onSelect: onSaveAs,
     },
+    ...(onSaveTeachingSession
+      ? [{ id: 'save-session', label: 'Save Teaching Session (.sfsession)…', onSelect: onSaveTeachingSession }]
+      : []),
+    ...(onLoadTeachingSession
+      ? [{ id: 'load-session', label: 'Load Teaching Session (.sfsession)…', onSelect: onLoadTeachingSession }]
+      : []),
     { id: 'export', label: 'Export PDF / PNG / JPEG…', onSelect: onOpenExport },
     { id: 'print', label: 'Print…', shortcut: formatMenuShortcut({ mod: true, key: 'P' }), onSelect: onPrint },
     { id: 'd2', label: '', divider: true },

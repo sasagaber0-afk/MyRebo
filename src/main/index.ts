@@ -9,6 +9,7 @@ import type {
   FileOpenResult,
   SampleFileDescriptor,
   SaveFileResult,
+  SessionFileOpenResult,
 } from '../shared/ipc';
 import { migrateAndValidateSettings, type AppSettings } from '../shared/settings';
 import { validateUpdateSourceUrl } from '../shared/updater';
@@ -689,6 +690,7 @@ function registerIpcHandlers(): void {
       'png',
       'jpg',
       'jpeg',
+      'sfsession',
     ]);
     if (!allowedExportExts.has(ext)) {
       throw new Error(`Unsupported save extension: .${ext}`);
@@ -765,6 +767,39 @@ function registerIpcHandlers(): void {
       recordRecent: false,
       allowedRoot: samplesDir,
     });
+  });
+
+  handleAuthorized('file:open-session-dialog', async (): Promise<SessionFileOpenResult | null> => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Load Teaching Session',
+      properties: ['openFile'],
+      filters: [{ name: 'SlideFlow Teaching Session', extensions: ['sfsession'] }],
+    };
+    const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const validatedPath = validateRawFilePath(result.filePaths[0]);
+    const canonicalPath = await fs.promises.realpath(validatedPath);
+    const stat = await fs.promises.stat(canonicalPath);
+    if (!stat.isFile()) {
+      throw new Error('Selected session target is not a regular file.');
+    }
+    const ext = path.extname(canonicalPath).replace('.', '').toLowerCase();
+    if (ext !== 'sfsession') {
+      throw new Error(`Unsupported teaching session extension: .${ext || 'none'}`);
+    }
+    const MAX_SESSION_BYTES = 15 * 1024 * 1024;
+    if (stat.size > MAX_SESSION_BYTES) {
+      throw new Error(`Teaching session file exceeds maximum size (${MAX_SESSION_BYTES} bytes).`);
+    }
+    const json = await fs.promises.readFile(canonicalPath, 'utf8');
+    if (Buffer.byteLength(json, 'utf8') > MAX_SESSION_BYTES) {
+      throw new Error(`Teaching session file exceeds maximum size (${MAX_SESSION_BYTES} bytes).`);
+    }
+    return {
+      fileName: path.basename(canonicalPath),
+      json,
+      sizeBytes: stat.size,
+    };
   });
 
   handleAuthorized('dialog:confirm-overwrite', async (_auth, _e, fileName: unknown, reason: unknown) => {

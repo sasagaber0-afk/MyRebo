@@ -17,6 +17,7 @@ import {
   Hand,
   Highlighter,
   Lasso,
+  Layers,
   Lock,
   MapPin,
   Maximize2,
@@ -40,7 +41,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { AnnotationTool } from '@shared/documentModel';
+import type { AnnotationLayerId, AnnotationLayerState, AnnotationTool } from '@shared/documentModel';
 import {
   DEFAULT_RADIOLOGY_FILTER,
   type CameraBookmark,
@@ -102,6 +103,12 @@ interface AnnotationToolbarProps {
   cameraBookmarks?: CameraBookmark[];
   onSaveCameraBookmark?: (slot: 1 | 2 | 3 | 4) => void;
   onJumpCameraBookmark?: (slot: 1 | 2 | 3 | 4) => void;
+  layers?: AnnotationLayerState[];
+  activeLayerId?: AnnotationLayerId;
+  onSelectLayer?: (id: AnnotationLayerId) => void;
+  onToggleLayerVisible?: (id: AnnotationLayerId) => void;
+  onToggleLayerLocked?: (id: AnnotationLayerId) => void;
+  onClearActiveLayer?: () => void;
   boxWidth?: number | null;
   boxHeight?: number | null;
   flipBelow?: boolean;
@@ -167,6 +174,12 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   cameraBookmarks = [],
   onSaveCameraBookmark,
   onJumpCameraBookmark,
+  layers,
+  activeLayerId,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLocked,
+  onClearActiveLayer,
   boxWidth = null,
   boxHeight = null,
   flipBelow = false,
@@ -180,7 +193,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 }) => {
   const [ctOpen, setCtOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [contextDismissed, setContextDismissed] = useState(false);
+
+  const effectiveActiveLayerId = activeLayerId ?? settings.activeLayerId;
+  const activeLayerObj = layers?.find((l) => l.id === effectiveActiveLayerId);
 
   useEffect(() => {
     setContextDismissed(false);
@@ -681,6 +698,141 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       )}
 
       {/* Studio Extras Popover (Cine Loop & Camera Bookmarks) */}
+      {layersOpen && layers && (
+        <div
+          className="sf-popover"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            ...(flipBelow ? { top: 'calc(100% + 8px)' } : { bottom: 'calc(100% + 8px)' }),
+            right: 84,
+            width: 268,
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            zIndex: 52,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="sf-section-title">Annotation Layers</span>
+            <button
+              type="button"
+              className="sf-btn sf-icon-btn"
+              style={{ minWidth: 22, minHeight: 22 }}
+              onClick={() => setLayersOpen(false)}
+              aria-label="Close annotation layers"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {layers.map((layer) => {
+              const isActive = layer.id === effectiveActiveLayerId;
+              return (
+                <div
+                  key={layer.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 6px',
+                    borderRadius: 6,
+                    background: isActive ? 'var(--accent-soft, rgba(59,130,246,0.16))' : 'transparent',
+                    border: isActive ? '1px solid var(--accent)' : '1px solid transparent',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectLayer?.(layer.id);
+                    }}
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-primary)',
+                      fontSize: 12,
+                      fontWeight: isActive ? 600 : 400,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      padding: 0,
+                      opacity: layer.visible ? 1 : 0.55,
+                    }}
+                    title={`Draw on "${layer.name}" layer`}
+                  >
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 99,
+                        background: layer.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {layer.name}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-btn sf-icon-btn"
+                    style={{ minWidth: 24, minHeight: 24 }}
+                    aria-pressed={!layer.visible}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleLayerVisible?.(layer.id);
+                    }}
+                    title={layer.visible ? `Hide "${layer.name}"` : `Show "${layer.name}"`}
+                    aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                  >
+                    {layer.visible ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-btn sf-icon-btn"
+                    style={{ minWidth: 24, minHeight: 24 }}
+                    aria-pressed={layer.locked}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleLayerLocked?.(layer.id);
+                    }}
+                    title={layer.locked ? `Unlock "${layer.name}"` : `Lock "${layer.name}"`}
+                    aria-label={layer.locked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                  >
+                    {layer.locked ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {onClearActiveLayer && (
+            <button
+              type="button"
+              className="sf-btn sf-btn-danger"
+              disabled={Boolean(activeLayerObj?.locked)}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onClearActiveLayer();
+              }}
+              style={{ width: '100%', minHeight: 26, fontSize: 11 }}
+              title={
+                activeLayerObj?.locked
+                  ? `Layer "${activeLayerObj.name}" is locked`
+                  : `Clear "${activeLayerObj?.name ?? effectiveActiveLayerId}" items on current slide`
+              }
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              <span>Clear {activeLayerObj?.name ?? 'Active Layer'} on Slide</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {studioOpen && (
         <div
           className="sf-popover"
@@ -993,6 +1145,36 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 
         <span className="sf-divider-v" style={{ margin: '0 1px' }} />
 
+        {/* Layers Popover Toggle */}
+        {layers && layers.length > 0 && (
+          <button
+            type="button"
+            className="sf-btn"
+            aria-pressed={layersOpen}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setLayersOpen((v) => !v);
+              setCtOpen(false);
+              setStudioOpen(false);
+            }}
+            title={`Active Layer: ${activeLayerObj?.name ?? effectiveActiveLayerId}${activeLayerObj?.locked ? ' (Locked)' : ''}`}
+            style={smartBoardMode ? { gap: 4 } : { gap: 4, padding: '2px 6px', fontSize: 11.5 }}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 99,
+                background: activeLayerObj?.color ?? '#A855F7',
+                flexShrink: 0,
+              }}
+            />
+            <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Layers</span>
+            {activeLayerObj?.locked && <Lock size={10} aria-hidden="true" />}
+          </button>
+        )}
+
         {/* Before / After Toggle */}
         {onToggleAnnotationsVisible && (
           <button
@@ -1121,6 +1303,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             e.currentTarget.blur();
             setStudioOpen((v) => !v);
             setCtOpen(false);
+            setLayersOpen(false);
           }}
           title="Cine Loop & Camera Bookmarks"
           style={smartBoardMode ? undefined : { gap: 4, padding: '2px 6px', fontSize: 11.5 }}
@@ -1138,6 +1321,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               e.currentTarget.blur();
               setCtOpen((v) => !v);
               setStudioOpen(false);
+              setLayersOpen(false);
             }}
             title="CT / MRI Window, Level, Invert & Grayscale"
             style={smartBoardMode ? undefined : { gap: 4, padding: '2px 6px', fontSize: 11.5 }}

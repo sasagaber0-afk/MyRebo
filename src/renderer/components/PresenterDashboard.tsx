@@ -30,7 +30,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { AnnotationItem, AnnotationLayerId, AnnotationLayerState, SlideFlowDocument } from '@shared/documentModel';
 import type { ControlsModesState, QuickInkStroke } from '@shared/controlsModes';
 import type {
   CameraBookmark,
@@ -147,6 +147,12 @@ interface PresenterDashboardProps {
   onAddQuickOverlayStroke?: (slideId: string, stroke: QuickInkStroke) => void;
   activeSplitPane?: 'primary' | 'compare';
   onPaneFocus?: (pane: 'primary' | 'compare') => void;
+  annotationLayers?: AnnotationLayerState[];
+  onSelectLayer?: (id: AnnotationLayerId) => void;
+  onToggleLayerVisible?: (id: AnnotationLayerId) => void;
+  onToggleLayerLocked?: (id: AnnotationLayerId) => void;
+  onClearActiveLayer?: () => void;
+  onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -250,6 +256,12 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   compareQuickOverlayStrokes,
   onAddQuickOverlayStroke,
   onPaneFocus,
+  annotationLayers,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLocked,
+  onClearActiveLayer,
+  onBlockedLockedLayer,
 }) => {
   const [notesFontSize, setNotesFontSize] = useState(15);
   const [localLeftOpen, setLocalLeftOpen] = useState(true);
@@ -1025,6 +1037,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 magnifierPoint={presenterState.showPointer ? presenterState.magnifierPoint : null}
                 onPointerActivity={onPointerActivity}
                 onAdjustPointerSize={onAdjustPointerSize}
+                onBlockedLockedLayer={onBlockedLockedLayer}
                 onTogglePin={onTogglePin}
                 calibratingRuler={calibratingRuler}
                 onCompleteCalibrationLine={onCompleteCalibrationLine}
@@ -1079,6 +1092,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     radiologyFilter={radiologyFilter}
                     onRadiologyFilterChange={onRadiologyFilterChange}
                     hideAnnotations={!annotationsVisible}
+                    onBlockedLockedLayer={onBlockedLockedLayer}
                     cineScrollMode={cineScrollMode}
                     onTogglePin={onTogglePin}
                     onNextSlide={() =>
@@ -1157,6 +1171,12 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               cameraBookmarks={cameraBookmarks}
               onSaveCameraBookmark={onSaveCameraBookmark}
               onJumpCameraBookmark={onJumpCameraBookmark}
+              layers={annotationLayers}
+              activeLayerId={annotationSettings.activeLayerId}
+              onSelectLayer={onSelectLayer}
+              onToggleLayerVisible={onToggleLayerVisible}
+              onToggleLayerLocked={onToggleLayerLocked}
+              onClearActiveLayer={onClearActiveLayer}
             />
           </div>
 

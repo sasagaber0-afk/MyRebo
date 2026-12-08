@@ -13,6 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AnnotationItem,
+  AnnotationLayerId,
+  AnnotationLayerState,
   AppMode,
   ImageElement,
   ShapeKind,
@@ -58,6 +61,12 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@s
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
+import {
+  parseTeachingSessionJson,
+  remapSessionAnnotationsToDocument,
+  serializeTeachingSession,
+  type TeachingSessionV1,
+} from '@shared/teachingSession';
 import { AnnotationStore, DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   cloneElementWithNewIds,
@@ -270,7 +279,16 @@ export const App: React.FC = () => {
   const [editTool, setEditTool] = useState<EditCanvasTool>('select');
 
   const [annotationSettings, setAnnotationSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
+  const [annotationLayers, setAnnotationLayers] = useState<AnnotationLayerState[]>(() => annotationStore.getLayers());
   const [annotationsVersion, setAnnotationsVersion] = useState(0);
+  const visibleAnnotationsBySlide = useMemo(
+    () => annotationStore.getVisibleAll(),
+    [annotationStore, annotationsVersion, annotationLayers]
+  );
+  const visibleLayerIds = useMemo(
+    () => annotationLayers.filter((l) => l.visible).map((l) => l.id),
+    [annotationLayers]
+  );
 
   const [elementClipboard, setElementClipboard] = useState<SlideElement[]>([]);
   const [slideClipboard, setSlideClipboard] = useState<{ slides: SlideModel[]; sourceDoc: SlideFlowDocument } | null>(null);
@@ -328,6 +346,8 @@ export const App: React.FC = () => {
     primary: null,
     compare: null,
   });
+  const cameraBookmarksBySlideRef = useRef(cameraBookmarksBySlide);
+  cameraBookmarksBySlideRef.current = cameraBookmarksBySlide;
   const controlsModesRef = useRef(controlsModes);
   controlsModesRef.current = controlsModes;
 
@@ -558,13 +578,51 @@ export const App: React.FC = () => {
     };
   }, [liveAudiencePdfDocId]);
 
-  // Autosave recovery snapshot for dirty documents
+  const buildTeachingSessionSnapshot = useCallback(
+    (sess: OpenDocSession): string => {
+      const persistentAll = annotationStore.getPersistentAll();
+      const slideIds = new Set(sess.doc.slides.map((s) => s.id));
+      const docAnnotations: Record<string, AnnotationItem[]> = {};
+      for (const [sid, list] of Object.entries(persistentAll)) {
+        if (slideIds.has(sid) || (sid === '__whiteboard__' && sess.doc.id === activeDocRef.current.id)) {
+          docAnnotations[sid] = list;
+        }
+      }
+      const docCamBookmarks: Record<string, CameraBookmark[]> = {};
+      for (const [sid, list] of Object.entries(cameraBookmarksBySlideRef.current)) {
+        if (slideIds.has(sid)) {
+          docCamBookmarks[sid] = list;
+        }
+      }
+      return serializeTeachingSession({
+        doc: sess.doc,
+        activeSlideIndex: sess.activeSlideIndex,
+        cameraBookmarks: docCamBookmarks,
+        mmPerPt: annotationSettingsRef.current.mmPerPt,
+        radiologyFilter: radiologyFilterRef.current,
+        splitCompare: splitCompareRef.current,
+        whiteboard: whiteboardRef.current,
+        annotationsVisible: annotationsVisibleRef.current,
+        activeLayerId: annotationSettingsRef.current.activeLayerId,
+        layers: annotationStore.getLayers(),
+        annotationsBySlide: docAnnotations,
+      });
+    },
+    [annotationStore]
+  );
+
+  // Autosave recovery snapshot for dirty documents or documents with persistent teaching annotations
   useEffect(() => {
     if (!settings.autosaveEnabled || !window.slideflow) return;
     const intervalMs = Math.max(10, settings.autosaveIntervalSec) * 1000;
     const id = window.setInterval(() => {
+      const persistentAll = annotationStore.getPersistentAll();
       for (const s of sessions) {
-        if (s.doc.dirty) {
+        const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
+        const hasPersistentAnns = Object.keys(persistentAll).some(
+          (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && s.doc.id === activeDocRef.current.id)
+        );
+        if (s.doc.dirty || hasPersistentAnns) {
           // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
           const lightweight: SlideFlowDocument = {
             ...s.doc,
@@ -577,12 +635,13 @@ export const App: React.FC = () => {
             filePath: s.doc.filePath,
             savedAt: Date.now(),
             documentJson: JSON.stringify(lightweight),
+            sessionJson: buildTeachingSessionSnapshot(s),
           });
         }
       }
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [sessions, settings.autosaveEnabled, settings.autosaveIntervalSec]);
+  }, [annotationStore, buildTeachingSessionSnapshot, sessions, settings.autosaveEnabled, settings.autosaveIntervalSec]);
 
   const otherOpenDocs = useMemo(
     () => sessions.filter((s) => s.doc.id !== activeDoc.id).map((s) => s.doc),
@@ -921,7 +980,7 @@ export const App: React.FC = () => {
       lastSentDocRef.current = lightweightAudienceDoc;
     }
     if (justConnected || annChanged) {
-      payload.annotations = annotationStore.getAll();
+      payload.annotations = annotationStore.getVisibleAll();
       lastSentAnnVersionRef.current = annotationsVersion;
     }
 
@@ -941,6 +1000,7 @@ export const App: React.FC = () => {
     splitCompare,
     compareViewport,
     annotationSettings.mmPerPt,
+    annotationLayers,
   ]);
 
   const updateActiveSession = useCallback(
@@ -1079,6 +1139,139 @@ export const App: React.FC = () => {
       showToast(formatFileWriteErrorMessage(err, { action: 'save', fileName: targetName }), 6500);
     }
   }, [activeDoc, handleSaveAs, updateActiveSession, showToast]);
+
+  const applyTeachingSession = useCallback(
+    (parsedSession: TeachingSessionV1, targetDoc: SlideFlowDocument) => {
+      const remapped = remapSessionAnnotationsToDocument(parsedSession, targetDoc);
+      const existingPersistent = annotationStore.getPersistentAll();
+      const targetSlideIds = new Set(targetDoc.slides.map((s) => s.id));
+      const mergedBySlide: Record<string, AnnotationItem[]> = {};
+      for (const [sid, list] of Object.entries(existingPersistent)) {
+        if (!targetSlideIds.has(sid) && sid !== '__whiteboard__') {
+          mergedBySlide[sid] = list;
+        }
+      }
+      for (const [sid, list] of Object.entries(remapped.annotationsBySlide)) {
+        mergedBySlide[sid] = list;
+      }
+
+      annotationStore.loadPersistentState(mergedBySlide, parsedSession.layers);
+      setAnnotationLayers(annotationStore.getLayers());
+      setAnnotationSettings((prev) => ({
+        ...prev,
+        activeLayerId: parsedSession.activeLayerId,
+        mmPerPt: parsedSession.mmPerPt,
+      }));
+      setRadiologyFilter(parsedSession.radiologyFilter);
+      setSplitCompare(parsedSession.splitCompare);
+      setWhiteboard(parsedSession.whiteboard);
+      setAnnotationsVisible(parsedSession.annotationsVisible);
+      setCameraBookmarksBySlide((prev) => ({ ...prev, ...remapped.cameraBookmarks }));
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.doc.id === targetDoc.id
+            ? {
+                ...s,
+                doc: { ...s.doc, bookmarks: remapped.bookmarks },
+                activeSlideIndex: remapped.activeSlideIndex,
+                selectedSlideIds: targetDoc.slides[remapped.activeSlideIndex]
+                  ? [targetDoc.slides[remapped.activeSlideIndex].id]
+                  : [],
+              }
+            : s
+        )
+      );
+      setAnnotationsVersion((v) => v + 1);
+      return remapped;
+    },
+    [annotationStore]
+  );
+
+  const handleSaveTeachingSession = useCallback(async () => {
+    if (!window.slideflow) return;
+    try {
+      const json = buildTeachingSessionSnapshot(activeSession);
+      const base64 = uint8ArrayToBase64(new TextEncoder().encode(json));
+      const saved = await window.slideflow.saveFileDialog({
+        defaultPath: `${activeDoc.title}.sfsession`,
+        base64,
+        filters: [{ name: 'SlideFlow Teaching Session', extensions: ['sfsession'] }],
+      });
+      if (saved) {
+        showToast(`Saved teaching session "${saved.fileName}"`);
+      }
+    } catch (err) {
+      showToast(
+        formatFileWriteErrorMessage(err, {
+          action: 'save',
+          fileName: `${activeDoc.title}.sfsession`,
+        }),
+        6500
+      );
+    }
+  }, [activeDoc.title, activeSession, buildTeachingSessionSnapshot, showToast]);
+
+  const handleLoadTeachingSession = useCallback(async () => {
+    if (!window.slideflow) return;
+    try {
+      const opened = await window.slideflow.openSessionDialog();
+      if (!opened) return;
+      const parsed = parseTeachingSessionJson(opened.json);
+      const remapped = applyTeachingSession(parsed.session, activeDoc);
+      const suffix =
+        remapped.remappedSlides > 0
+          ? ` (${remapped.remappedSlides} slide IDs matched by position)`
+          : '';
+      showToast(`Loaded teaching session "${opened.fileName}"${suffix}`);
+    } catch (err) {
+      showToast(`Failed to load teaching session: ${err instanceof Error ? err.message : String(err)}`, 6500);
+    }
+  }, [activeDoc, applyTeachingSession, showToast]);
+
+  const handleSelectLayer = useCallback((layerId: AnnotationLayerId) => {
+    setAnnotationSettings((prev) => ({ ...prev, activeLayerId: layerId }));
+  }, []);
+
+  const handleToggleLayerVisible = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const updated = annotationStore.toggleLayerVisible(layerId);
+      setAnnotationLayers(updated);
+      setAnnotationsVersion((v) => v + 1);
+    },
+    [annotationStore]
+  );
+
+  const handleToggleLayerLocked = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const updated = annotationStore.toggleLayerLocked(layerId);
+      setAnnotationLayers(updated);
+    },
+    [annotationStore]
+  );
+
+  const handleClearActiveLayer = useCallback(() => {
+    const targetId = whiteboardRef.current.active ? '__whiteboard__' : activeSlide.id;
+    const layerId = annotationSettingsRef.current.activeLayerId;
+    const layerName = annotationLayers.find((l) => l.id === layerId)?.name ?? layerId;
+    if (annotationStore.isLayerLocked(layerId)) {
+      showToast(`Layer "${layerName}" is locked`);
+      return;
+    }
+    if (annotationStore.clearLayerOnSlide(targetId, layerId)) {
+      setAnnotationsVersion((v) => v + 1);
+      showToast(`Cleared "${layerName}" on current slide`);
+    } else {
+      showToast(`No "${layerName}" annotations on this slide`);
+    }
+  }, [activeSlide.id, annotationLayers, annotationStore, showToast]);
+
+  const handleBlockedLockedLayer = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const layerName = annotationLayers.find((l) => l.id === layerId)?.name ?? layerId;
+      showToast(`Layer "${layerName}" is locked — unlock it in Layers to draw`);
+    },
+    [annotationLayers, showToast]
+  );
 
   const handleUndo = useCallback(() => {
     updateActiveSession((sess) => {
@@ -2825,7 +3018,8 @@ export const App: React.FC = () => {
             slideIndices: indices,
             scaleFactor: opts.scaleFactor,
             includeAnnotations: opts.includeAnnotations,
-            annotationsBySlide: annotationStore.getAll(),
+            annotationsBySlide: annotationStore.getVisibleAll(),
+            visibleLayerIds,
             layout: opts.layout ?? 'standard',
             radiologyFilter,
           });
@@ -2858,8 +3052,8 @@ export const App: React.FC = () => {
                 idx,
                 opts.format,
                 opts.scaleFactor,
-                opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined,
-                { pdfBundle: batchPdfLease?.bundle, radiologyFilter }
+                opts.includeAnnotations ? annotationStore.getVisibleForSlide(slide.id) : undefined,
+                { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds }
               );
               if (window.slideflow) {
                 const out = await window.slideflow.saveFileDialog({
@@ -2881,7 +3075,7 @@ export const App: React.FC = () => {
         showToast(formatFileWriteErrorMessage(err, { action: 'export', fileName: activeDoc.title }), 6500);
       }
     },
-    [activeDoc, activeSession, annotationStore, radiologyFilter, showToast]
+    [activeDoc, activeSession, annotationStore, radiologyFilter, showToast, visibleLayerIds]
   );
 
   return (
@@ -2995,6 +3189,8 @@ export const App: React.FC = () => {
         }}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
+        onSaveTeachingSession={() => void handleSaveTeachingSession()}
+        onLoadTeachingSession={() => void handleLoadTeachingSession()}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onChangeMode={handleChangeMode}
@@ -3238,8 +3434,14 @@ export const App: React.FC = () => {
             viewport={viewport}
             onViewportChange={handlePrimaryViewportChange}
             onLiveViewportChange={sendLiveViewportToAudience}
-            annotationsBySlide={annotationStore.getAll()}
+            annotationsBySlide={visibleAnnotationsBySlide}
             annotationStore={annotationStore}
+            annotationLayers={annotationLayers}
+            onSelectLayer={handleSelectLayer}
+            onToggleLayerVisible={handleToggleLayerVisible}
+            onToggleLayerLocked={handleToggleLayerLocked}
+            onClearActiveLayer={handleClearActiveLayer}
+            onBlockedLockedLayer={handleBlockedLockedLayer}
             annotationSettings={annotationSettings}
             onChangeAnnotationSettings={handleChangeAnnotationSettings}
             onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -3349,8 +3551,14 @@ export const App: React.FC = () => {
           viewport={viewport}
           onViewportChange={handlePrimaryViewportChange}
           onLiveViewportChange={sendLiveViewportToAudience}
-          annotationsBySlide={annotationStore.getAll()}
+          annotationsBySlide={visibleAnnotationsBySlide}
           annotationStore={annotationStore}
+          annotationLayers={annotationLayers}
+          onSelectLayer={handleSelectLayer}
+          onToggleLayerVisible={handleToggleLayerVisible}
+          onToggleLayerLocked={handleToggleLayerLocked}
+          onClearActiveLayer={handleClearActiveLayer}
+          onBlockedLockedLayer={handleBlockedLockedLayer}
           annotationSettings={annotationSettings}
           onChangeAnnotationSettings={handleChangeAnnotationSettings}
           onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -3423,7 +3631,7 @@ export const App: React.FC = () => {
               renderer={renderer}
               activeSlideIndex={activeSession.activeSlideIndex}
               selectedSlideIds={activeSession.selectedSlideIds}
-              annotationsBySlide={annotationStore.getAll()}
+              annotationsBySlide={visibleAnnotationsBySlide}
               onSelectSlide={handleSelectSlide}
               onAddSlide={(layout: SlideLayoutKind) => {
                 let insertedIdx = activeSession.activeSlideIndex + 1;
@@ -3736,10 +3944,11 @@ export const App: React.FC = () => {
                   viewport={viewport}
                   onViewportChange={handlePrimaryViewportChange}
                   onLiveViewportChange={sendLiveViewportToAudience}
-                  annotations={annotationStore.getForSlide(whiteboard.active ? '__whiteboard__' : activeSlide.id)}
+                  annotations={visibleAnnotationsBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id] ?? []}
                   annotationStore={annotationStore}
                   annotationSettings={annotationSettings}
                   onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+                  onBlockedLockedLayer={handleBlockedLockedLayer}
                   radiologyFilter={radiologyFilter}
                   onRadiologyFilterChange={setRadiologyFilter}
                   laserPoint={presenterState.laserPoint}
@@ -3857,10 +4066,11 @@ export const App: React.FC = () => {
                         renderer={renderer}
                         viewport={compareViewport}
                         onViewportChange={handleCompareViewportChange}
-                        annotations={annotationStore.getForSlide(compareSlide.id)}
+                        annotations={visibleAnnotationsBySlide[compareSlide.id] ?? []}
                         annotationStore={annotationStore}
                         annotationSettings={annotationSettings}
                         onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+                        onBlockedLockedLayer={handleBlockedLockedLayer}
                         radiologyFilter={radiologyFilter}
                         hideAnnotations={!annotationsVisible}
                         cineScrollMode={cineScrollMode}
@@ -4085,6 +4295,12 @@ export const App: React.FC = () => {
                 cameraBookmarks={cameraBookmarksBySlide[activeSlide.id] ?? []}
                 onSaveCameraBookmark={saveCameraBookmark}
                 onJumpCameraBookmark={jumpCameraBookmark}
+                layers={annotationLayers}
+                activeLayerId={annotationSettings.activeLayerId}
+                onSelectLayer={handleSelectLayer}
+                onToggleLayerVisible={handleToggleLayerVisible}
+                onToggleLayerLocked={handleToggleLayerLocked}
+                onClearActiveLayer={handleClearActiveLayer}
                 keymap={keymap}
                 showShortcutHints={settings.showShortcutHints}
               />
@@ -4363,7 +4579,7 @@ export const App: React.FC = () => {
         focusTrigger={searchFocusTrigger}
         doc={activeDoc}
         activeSlideIndex={activeSession.activeSlideIndex}
-        annotationsBySlide={annotationStore.getAll()}
+        annotationsBySlide={visibleAnnotationsBySlide}
         annotationVersion={annotationsVersion}
         shortcutHint={formatShortcut(keymap.findInPresentation)}
         onClose={() => {
@@ -4385,7 +4601,7 @@ export const App: React.FC = () => {
         doc={activeDoc}
         renderer={renderer}
         activeSlideIndex={activeSession.activeSlideIndex}
-        annotationsBySlide={annotationStore.getAll()}
+        annotationsBySlide={visibleAnnotationsBySlide}
         onClose={() => setSlideBrowserOpen(false)}
         onSelectLiveSlide={(idx) => handleSelectSlide(idx, 'single')}
         onToggleFavorite={toggleFavoriteSlide}
@@ -4495,6 +4711,14 @@ export const App: React.FC = () => {
               },
             ]);
             setActiveDocId(doc.id);
+            if (entry.sessionJson) {
+              try {
+                const parsed = parseTeachingSessionJson(entry.sessionJson);
+                applyTeachingSession(parsed.session, doc);
+              } catch {
+                // Ignore corrupt session payload while still restoring document
+              }
+            }
             setRecoveryEntries((prev) => prev.filter((e) => e.docId !== entry.docId));
             void window.slideflow?.clearRecovery(entry.docId);
             showToast(`Recovered "${doc.title}"`);

@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type {
-  AnnotationItem,
-  AnnotationPoint,
-  ImageElement,
-  ShapeElement,
-  SlideElement,
-  SlideFlowDocument,
-  SlideModel,
-  TextElement,
+import {
+  resolveAnnotationLayerId,
+  type AnnotationItem,
+  type AnnotationLayerId,
+  type AnnotationPoint,
+  type ImageElement,
+  type ShapeElement,
+  type SlideElement,
+  type SlideFlowDocument,
+  type SlideModel,
+  type TextElement,
 } from '@shared/documentModel';
 import type {
   GestureActionId,
@@ -134,6 +136,7 @@ interface SlideCanvasProps {
   onAdjustPointerSize?: (delta: number) => void;
   onAnnotationAdded?: (item: AnnotationItem) => void;
   onAnnotationErased?: (slideId: string, pt: AnnotationPoint, radiusPt: number) => void;
+  onBlockedLockedLayer?: (layerId: AnnotationLayerId) => void;
   onTogglePin?: (slideId: string, itemId: string) => void;
   onCompleteCalibrationLine?: (distPt: number) => void;
   onDiagnostics?: (diag: RenderDiagnostics) => void;
@@ -308,6 +311,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAdjustPointerSize,
   onAnnotationAdded,
   onAnnotationErased,
+  onBlockedLockedLayer,
   onTogglePin,
   onCompleteCalibrationLine,
   onDiagnostics,
@@ -1559,6 +1563,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           dragRef.current = { kind: 'eraseDrag', lastSlidePt: slidePt, radiusPt: eraseRadius };
           return;
         }
+        const isDrawStartTool =
+          effectiveTool === 'text' ||
+          effectiveTool === 'pin' ||
+          effectiveTool === 'angle' ||
+          effectiveTool === 'pen' ||
+          effectiveTool === 'highlighter' ||
+          effectiveTool === 'line' ||
+          effectiveTool === 'arrow' ||
+          effectiveTool === 'rect' ||
+          effectiveTool === 'circle' ||
+          effectiveTool === 'focusCircle' ||
+          effectiveTool === 'focusRect' ||
+          effectiveTool === 'focusFreehand' ||
+          effectiveTool === 'ruler';
+        if (
+          isDrawStartTool &&
+          annotationStore &&
+          annotationSettings &&
+          annotationStore.isLayerLocked(annotationSettings.activeLayerId)
+        ) {
+          onBlockedLockedLayer?.(annotationSettings.activeLayerId);
+          return;
+        }
         if (effectiveTool === 'text' || effectiveTool === 'pin') {
           setTextAnnotationPrompt({ slidePt, screenPt: screen, value: '', kind: effectiveTool });
           return;
@@ -1584,11 +1611,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             setLiveAnnotation(null);
             if (annotationSettings) {
               const item = createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, finalPts);
+              let committed = true;
               if (annotationStore) {
-                annotationStore.addItem(item);
-                onAnnotationsChanged?.();
+                committed = annotationStore.addItem(item);
+                if (committed) {
+                  onAnnotationsChanged?.();
+                } else {
+                  onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                }
               }
-              onAnnotationAdded?.(item);
+              if (committed) {
+                onAnnotationAdded?.(item);
+              }
             }
           }
           return;
@@ -2168,11 +2202,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }
           if (shouldCommit) {
             const item = createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, d.points);
+            let committed = true;
             if (annotationStore) {
-              annotationStore.addItem(item);
-              onAnnotationsChanged?.();
+              committed = annotationStore.addItem(item);
+              if (committed) {
+                onAnnotationsChanged?.();
+              } else {
+                onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
             }
-            onAnnotationAdded?.(item);
+            if (committed) {
+              onAnnotationAdded?.(item);
+            }
           }
         }
         setLiveAnnotation(null);
@@ -2696,11 +2737,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
                     : undefined
                 );
+                let committed = true;
                 if (annotationStore) {
-                  annotationStore.addItem(item);
-                  onAnnotationsChanged?.();
+                  committed = annotationStore.addItem(item);
+                  if (committed) {
+                    onAnnotationsChanged?.();
+                  } else {
+                    onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                  }
                 }
-                onAnnotationAdded?.(item);
+                if (committed) {
+                  onAnnotationAdded?.(item);
+                }
                 setTextAnnotationPrompt(null);
               } else if (e.key === 'Escape') {
                 setTextAnnotationPrompt(null);
@@ -2726,11 +2774,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
                     : undefined
                 );
+                let committed = true;
                 if (annotationStore) {
-                  annotationStore.addItem(item);
-                  onAnnotationsChanged?.();
+                  committed = annotationStore.addItem(item);
+                  if (committed) {
+                    onAnnotationsChanged?.();
+                  } else {
+                    onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                  }
                 }
-                onAnnotationAdded?.(item);
+                if (committed) {
+                  onAnnotationAdded?.(item);
+                }
               }
               setTextAnnotationPrompt(null);
             }}

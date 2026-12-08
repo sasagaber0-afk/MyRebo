@@ -14,7 +14,7 @@ import {
   Settings,
   Square,
 } from 'lucide-react';
-import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { AnnotationItem, AnnotationLayerId, AnnotationLayerState, SlideFlowDocument } from '@shared/documentModel';
 import type {
   ControlsModesPatch,
   ControlsModesState,
@@ -89,6 +89,12 @@ export interface SmartBoardWorkspaceProps {
   onToggleSplitView?: () => void;
   onSwapSplitPanes?: () => void;
   onNotify?: (msg: string) => void;
+  annotationLayers?: AnnotationLayerState[];
+  onSelectLayer?: (id: AnnotationLayerId) => void;
+  onToggleLayerVisible?: (id: AnnotationLayerId) => void;
+  onToggleLayerLocked?: (id: AnnotationLayerId) => void;
+  onClearActiveLayer?: () => void;
+  onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
 }
 
 export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
@@ -145,6 +151,12 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onToggleSplitView,
   onSwapSplitPanes,
   onNotify,
+  annotationLayers,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLocked,
+  onClearActiveLayer,
+  onBlockedLockedLayer,
 }) => {
   const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
@@ -464,6 +476,7 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 gestureSettings={gestureSettings}
                 onGestureAction={onGestureAction}
                 hideAnnotations={!annotationsVisible}
+                onBlockedLockedLayer={onBlockedLockedLayer}
                 whiteboard={whiteboard}
                 onTogglePin={onTogglePin}
                 onNextSlide={onNextSlide}
@@ -624,6 +637,12 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
         onToggleWhiteboard={onToggleWhiteboard}
         keymap={keymap}
         showShortcutHints={showShortcutHints}
+        layers={annotationLayers}
+        activeLayerId={annotationSettings.activeLayerId}
+        onSelectLayer={onSelectLayer}
+        onToggleLayerVisible={onToggleLayerVisible}
+        onToggleLayerLocked={onToggleLayerLocked}
+        onClearActiveLayer={onClearActiveLayer}
       />
     </section>
   );
