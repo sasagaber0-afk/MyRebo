@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, EyeOff, Shield, SlidersHorizontal, Download } from 'lucide-react';
+import { Box, Eye, EyeOff, Shield, SlidersHorizontal, Download } from 'lucide-react';
 import {
   DICOM_WINDOW_PRESETS,
   resolveDicomBurnInWarning,
@@ -19,6 +19,8 @@ interface DicomToolbarStripProps {
   onTogglePrivacyMask: () => void;
   onJumpToSlide?: (index: number) => void;
   onExportAnonymized?: () => void;
+  mprActive?: boolean;
+  onToggleMpr?: () => void;
 }
 
 export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
@@ -30,6 +32,8 @@ export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
   onTogglePrivacyMask,
   onJumpToSlide,
   onExportAnonymized,
+  mprActive = false,
+  onToggleMpr,
 }) => {
   const slide = doc.slides[slideIndex];
   const meta: DicomSliceMeta | undefined = slide?.dicomMeta;
@@ -176,6 +180,28 @@ export const DicomToolbarStrip: React.FC<DicomToolbarStripProps> = ({
           {privacyMask ? <EyeOff size={11} /> : <Eye size={11} />}
           <span>{privacyMask ? 'PHI Masked' : 'PHI Visible'}</span>
         </button>
+        {onToggleMpr && (
+          <button
+            type="button"
+            className="sf-btn"
+            aria-pressed={mprActive}
+            onClick={onToggleMpr}
+            title="Toggle 3D Multi-Planar Reconstruction (Axial / Coronal / Sagittal)"
+            style={{
+              minHeight: 22,
+              padding: '1px 8px',
+              fontSize: 11,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              border: mprActive ? '1px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
+              background: mprActive ? 'rgba(59,130,246,0.2)' : undefined,
+            }}
+          >
+            <Box size={11} />
+            <span>{mprActive ? '2D Stack' : 'MPR 3D'}</span>
+          </button>
+        )}
         {onExportAnonymized && (
           <button
             type="button"

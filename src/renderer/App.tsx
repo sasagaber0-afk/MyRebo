@@ -123,6 +123,7 @@ import {
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
 import { scrubDicomMetadataBytes } from '@engine/dicom/dicomParser';
 import { computeAutoWindowLevel, dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { releaseMprVolume } from '@engine/dicom/mprVolume';
 import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
 import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
 import { acquirePdfLease, getPdfBase64, releaseAllPdfBundles, releasePdfBundle } from '@engine/parser/pdfParser';
@@ -146,6 +147,7 @@ import { BottomBar } from './components/BottomBar';
 import { DicomToolbarStrip } from './components/DicomToolbarStrip';
 import { FullScreenSlideBrowser } from './components/FullScreenSlideBrowser';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
+import { MprViewer } from './components/MprViewer';
 import {
   DisplayManagerDialog,
   ExportDialog,
@@ -368,6 +370,7 @@ export const App: React.FC = () => {
   const [calibrationsBySlide, setCalibrationsBySlide] = useState<Record<string, number>>({});
   const [teachingCaseOpen, setTeachingCaseOpen] = useState(false);
   const [teachingCase, setTeachingCase] = useState<TeachingCaseData>(() => createDefaultTeachingCase());
+  const [mprOpen, setMprOpen] = useState(false);
   const [mediaStates, setMediaStates] = useState<Record<string, MediaPlaybackState>>({});
   const spaceHeldRef = useRef(false);
   const spaceUsedForPanRef = useRef(false);
@@ -590,6 +593,7 @@ export const App: React.FC = () => {
       for (const s of sessionsRef.current) {
         if (s.doc.sourceFormat === 'dicom') {
           dicomRuntimeStore.releaseDocument(s.doc.id);
+          releaseMprVolume(s.doc.id);
         }
       }
       void releaseAllPdfBundles({ force: true });
@@ -1099,6 +1103,7 @@ export const App: React.FC = () => {
       setDicomWindowLevel(computeAutoWindowLevel(entry?.pixels, firstSlice.dicomMeta));
     } else {
       setDicomWindowLevel(null);
+      setMprOpen(false);
     }
   }, [activeDoc.id, activeDoc.sourceFormat, activeDoc.slides]);
 
@@ -3511,6 +3516,7 @@ export const App: React.FC = () => {
           }
           if (closingSession?.doc.sourceFormat === 'dicom') {
             dicomRuntimeStore.releaseDocument(id);
+            releaseMprVolume(id);
           }
           if (closingSession?.doc.fileToken) {
             void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
@@ -4387,8 +4393,19 @@ export const App: React.FC = () => {
                 onTogglePrivacyMask={() => setDicomPrivacyMask((v) => !v)}
                 onJumpToSlide={(idx) => handleSelectSlide(idx, 'single')}
                 onExportAnonymized={() => void handleExportAnonymizedDicom()}
+                mprActive={mprOpen}
+                onToggleMpr={() => setMprOpen((v) => !v)}
               />
             )}
+            {mprOpen && activeDoc.sourceFormat === 'dicom' && mode === 'reading' ? (
+              <MprViewer
+                doc={activeDoc}
+                activeSlideIndex={activeSession.activeSlideIndex}
+                windowLevel={dicomWindowLevel}
+                onChangeWindowLevel={setDicomWindowLevel}
+                onExitMpr={() => setMprOpen(false)}
+              />
+            ) : (
             <div
               ref={splitContainerRef}
               style={{
@@ -4700,6 +4717,7 @@ export const App: React.FC = () => {
                 );
               })()}
             </div>
+            )}
 
             {/* Optional Quick Laser / Annotation Overlay Bar (default OFF) */}
             {mode !== 'edit' && controlsModes.smartBoard.quickOverlayEnabled && (

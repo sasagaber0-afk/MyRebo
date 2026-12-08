@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), and 8 (Clinical Measurements, Compare & Cases) Complete → Planning Phase 9 (Volumetric Imaging & MPR)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), and 9 (Volumetric Imaging & MPR) Complete → Planning Phase 10 (Performance & Refactoring)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,14 +12,27 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–8) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–8 completely. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–9) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–9 completely. |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 8 — Clinical Measurements, Compare & Cases — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 9 — Volumetric Imaging & MPR — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Created `src/engine/dicom/mprVolume.ts` (`validateSeriesForMpr`, `buildMprVolumeFromSlices`, `extractMprPlaneRgba`, `mapPlaneClickToCursor`, `sampleMprCursorHu`, bounded LRU `getOrBuildMprVolume`, `releaseMprVolume`, `getMprVolumeCacheCount`).
+  - Built `src/renderer/components/MprViewer.tsx` (`MprPlanePane` + 3-pane Axial/Coronal/Sagittal grid, aspect-ratio-preserving canvas layout, color-coded synchronized 3D crosshairs & reference lines, Slice/MIP/MinIP/Avg slab controls `1–30 mm`, wheel slice scroll, right-drag 16-bit W/L across all 3 planes, and clean 2D fallback notice for incompatible series).
+  - Wired `MPR 3D` toggle in `DicomToolbarStrip.tsx` and `MprViewer` + `releaseMprVolume` tab-close/unload cleanup in `src/renderer/App.tsx`.
+  - Created 5 spatial geometry, projection, and cache tests in `tests/mprVolumetric.test.ts`.
+- **Independent Review & Verification Results:**
+  - Verified `onBeforeUnload` loops `sessionsRef.current` releasing both `dicomRuntimeStore` and `releaseMprVolume`, `git diff --check` clean, and `package.json`/`package-lock.json` unchanged.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`24 / 24` test files passed · `182 / 182` tests passed** (2.75s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 335`).
+
+### [2026-12-08] Phase 8 — Clinical Measurements, Compare & Cases — Completed, Reviewed & Checkpointed (`8458641`)
 - **Completed Work:**
   - Created pure `src/shared/clinicalTools.ts` (`computeCobbAngleDeg`, `computeEllipseAreaPt2`, `computeEllipsePerimeterPt`, `computePolygonAreaPt2`, `computePolygonPerimeterPt`, `formatClinicalArea`, `computeDicomRoiStats`, `findNearestSlideByPatientZ`, `createDefaultTeachingCase`, `sanitizeTeachingCase`).
   - Extended `src/shared/documentModel.ts`, `src/shared/ipc.ts` (`SplitCompareState` `1x2`/`2x2`, `compareDocId`, `patientSpaceLock`, `extraSlideIndices`), `src/shared/teachingSession.ts` (`cobbAngle`/`roiEllipse`/`roiPolygon`, `roiStats`, per-slide `calibrationsBySlide`, `teachingCase` v1 serialization & cross-restart remapping), `src/engine/annotations/annotationEngine.ts`, and `src/engine/annotations/annotationSelection.ts`.
@@ -147,7 +160,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 23 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 24 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -155,4 +168,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 9 (Volumetric Imaging & MPR — compatible series volume builder, Axial/Coronal/Sagittal orthogonal slicing with synchronized 3D crosshairs & spatial reference lines, MIP/MinIP slab thickness, spatial geometry verification tests, and clean 2D fallback).
+1. Plan and execute Phase 10 (Performance & Refactoring — quantitative profiling benchmarks, extracting domain hooks/utilities out of `App.tsx`, and large PDF/PPTX/DICOM series stress & leak regression tests).
