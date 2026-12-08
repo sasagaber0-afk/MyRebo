@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Monitor, RotateCcw, Trash2, X } from 'lucide-react';
 import type { CompatibilityWarning, SlideFlowDocument } from '@shared/documentModel';
-import type { DisplayDescriptor, DisplayPreferences, RecoveryEntry, UpdateStateSnapshot } from '@shared/ipc';
+import type {
+  ControlAuthorityMode,
+  DisplayDescriptor,
+  DisplayPreferences,
+  RecoveryEntry,
+  UpdateStateSnapshot,
+} from '@shared/ipc';
 import type { AppSettings, GestureActionId, GestureSettings, ResettableSettingsSection } from '@shared/settings';
 import {
   DEFAULT_APP_SETTINGS,
@@ -310,6 +316,34 @@ export const DisplayManagerDialog: React.FC<DisplayDialogProps> = ({
           />
           <span>Mirror presenter zoom/pan onto audience display</span>
         </label>
+
+        <div className="sf-dialog-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>Control Authority (Laptop vs Smart Board)</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {(
+              [
+                ['shared', 'Shared Control', 'Operator and interactive board collaborate without viewport fights'],
+                ['operator-priority', 'Operator Priority', 'Laptop controls navigation & camera; board ink still works'],
+                ['board-priority', 'Board Priority', 'Doctor at Smart Board holds navigation & viewport priority'],
+              ] as Array<[ControlAuthorityMode, string, string]>
+            ).map(([val, label, hint]) => {
+              const active = (prefs.controlAuthority ?? 'shared') === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  className={`sf-btn ${active ? 'sf-btn-primary' : 'sf-btn-outline'}`}
+                  aria-pressed={active}
+                  title={hint}
+                  style={{ fontSize: 11.5 }}
+                  onClick={() => onUpdatePrefs({ controlAuthority: val })}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       <div className="sf-dialog-footer">

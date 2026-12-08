@@ -417,6 +417,13 @@ export function assertValidDisplayPreferencesPatch(prefs: unknown): Partial<Disp
   if (typeof src.mirrorMode === 'boolean') {
     out.mirrorMode = src.mirrorMode;
   }
+  if (
+    src.controlAuthority === 'shared' ||
+    src.controlAuthority === 'operator-priority' ||
+    src.controlAuthority === 'board-priority'
+  ) {
+    out.controlAuthority = src.controlAuthority;
+  }
   return out;
 }
 
@@ -469,6 +476,15 @@ export function assertValidAudienceMetrics(metrics: unknown): AudienceMetrics {
   };
 }
 
+const ANNOTATION_DELTA_KINDS = new Set([
+  'add',
+  'replace-slide',
+  'remove-ids',
+  'clear-slide',
+  'pin-toggle',
+  'full-sync',
+]);
+
 export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPayload {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience sync payload.');
@@ -476,6 +492,30 @@ export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPa
   const raw = payload as Partial<AudienceSyncPayload>;
   if (!raw.presenterState || typeof raw.presenterState !== 'object') {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync payload missing presenterState.');
+  }
+  if (raw.annotationDelta !== undefined) {
+    const d = raw.annotationDelta as Record<string, unknown>;
+    if (!d || typeof d !== 'object' || Array.isArray(d) || typeof d.kind !== 'string' || !ANNOTATION_DELTA_KINDS.has(d.kind)) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience sync annotationDelta.');
+    }
+    if (d.kind !== 'full-sync' && typeof d.slideId !== 'string') {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync annotationDelta missing slideId.');
+    }
+    if (d.kind === 'add' && (!d.item || typeof d.item !== 'object')) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync add delta missing item.');
+    }
+    if (d.kind === 'replace-slide' && !Array.isArray(d.items)) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync replace-slide delta missing items.');
+    }
+    if (d.kind === 'remove-ids' && !Array.isArray(d.ids)) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync remove-ids delta missing ids.');
+    }
+    if (d.kind === 'pin-toggle' && (typeof d.itemId !== 'string' || typeof d.revealed !== 'boolean')) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync pin-toggle delta invalid.');
+    }
+    if (d.kind === 'full-sync' && (!d.annotations || typeof d.annotations !== 'object' || Array.isArray(d.annotations))) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience sync full-sync delta invalid.');
+    }
   }
   return payload as AudienceSyncPayload;
 }

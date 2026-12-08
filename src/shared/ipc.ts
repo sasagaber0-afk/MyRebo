@@ -13,6 +13,50 @@ export interface DisplayDescriptor {
 
 export type AudienceOutputState = 'normal' | 'black' | 'white' | 'frozen' | 'paused';
 
+export type ControlAuthorityMode = 'shared' | 'operator-priority' | 'board-priority';
+export type ControlSourceRole = 'operator' | 'board';
+
+export type AnnotationDeltaOp =
+  | { kind: 'add'; slideId: string; item: AnnotationItem; author: ControlSourceRole }
+  | { kind: 'replace-slide'; slideId: string; items: AnnotationItem[]; author: ControlSourceRole }
+  | { kind: 'remove-ids'; slideId: string; ids: string[]; author: ControlSourceRole }
+  | { kind: 'clear-slide'; slideId: string; author: ControlSourceRole }
+  | { kind: 'pin-toggle'; slideId: string; itemId: string; revealed: boolean; author: ControlSourceRole }
+  | { kind: 'full-sync'; annotations: Record<string, AnnotationItem[]> };
+
+export function applyAnnotationDeltaToMap(
+  current: Record<string, AnnotationItem[]>,
+  delta: AnnotationDeltaOp
+): Record<string, AnnotationItem[]> {
+  if (delta.kind === 'full-sync') {
+    return structuredClone(delta.annotations ?? {});
+  }
+  const next = { ...current };
+  const existing = next[delta.slideId] ? [...next[delta.slideId]] : [];
+  if (delta.kind === 'add') {
+    const idx = existing.findIndex((it) => it.id === delta.item.id);
+    const cloned = structuredClone(delta.item);
+    if (idx >= 0) {
+      existing[idx] = cloned;
+    } else {
+      existing.push(cloned);
+    }
+    next[delta.slideId] = existing;
+  } else if (delta.kind === 'replace-slide') {
+    next[delta.slideId] = structuredClone(delta.items);
+  } else if (delta.kind === 'remove-ids') {
+    const idSet = new Set(delta.ids);
+    next[delta.slideId] = existing.filter((it) => !idSet.has(it.id));
+  } else if (delta.kind === 'clear-slide') {
+    next[delta.slideId] = [];
+  } else if (delta.kind === 'pin-toggle') {
+    next[delta.slideId] = existing.map((it) =>
+      it.id === delta.itemId && it.kind === 'pin' ? { ...it, revealed: delta.revealed } : it
+    );
+  }
+  return next;
+}
+
 export interface RadiologyFilter {
   brightness: number; // 0.3..2.5, default 1
   contrast: number; // 0.3..3.0, default 1
@@ -81,6 +125,7 @@ export interface LivePresenterState {
   interactiveDisplayIds?: number[];
   windowedAudience: boolean;
   mirrorMode: boolean;
+  controlAuthority?: ControlAuthorityMode;
   audienceConnected: boolean;
   audienceViewport: { zoom: number; panX: number; panY: number };
   normalizedViewport?: NormalizedAudienceViewport | null;
@@ -98,7 +143,7 @@ export interface AudienceMetrics {
   height: number;
 }
 
-export type AudienceInputEvent =
+export type AudienceInputPayload =
   | { type: 'annotation-add'; item: AnnotationItem }
   | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number }
   | { type: 'annotation-replace-slide'; slideId: string; items: AnnotationItem[] }
@@ -111,9 +156,17 @@ export type AudienceInputEvent =
   | { type: 'slide-jump'; index: number }
   | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null };
 
+export type AudienceInputEvent = AudienceInputPayload & {
+  source?: ControlSourceRole;
+  clientSeq?: number;
+};
+
 export interface AudienceSyncPayload {
   document?: SlideFlowDocument | null;
   annotations?: Record<string, AnnotationItem[]>;
+  annotationDelta?: AnnotationDeltaOp;
+  syncSeq?: number;
+  viewportOwner?: ControlSourceRole;
   pdfBytesBase64?: string | null;
   presenterState: LivePresenterState;
 }
@@ -169,6 +222,7 @@ export interface DisplayPreferences {
   interactiveDisplayIds?: number[];
   windowedAudience: boolean;
   mirrorMode: boolean;
+  controlAuthority?: ControlAuthorityMode;
 }
 
 export interface PresentationLaunchStrategy {

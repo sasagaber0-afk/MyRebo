@@ -657,10 +657,38 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
       expectIpcErrorCode(() => assertValidAudienceInput({ type: 'exec-shell' }), 'INVALID_PAYLOAD');
       expectIpcErrorCode(() => assertValidAudienceMetrics({ displayId: 1, width: 0, height: 100 }), 'INVALID_PAYLOAD');
       expectIpcErrorCode(() => assertValidAudienceSyncPayload({}), 'INVALID_PAYLOAD');
+      expectIpcErrorCode(
+        () =>
+          assertValidAudienceSyncPayload({
+            presenterState: { isPresenting: true },
+            annotationDelta: { kind: 'bad-op', slideId: 's1' },
+          }),
+        'INVALID_PAYLOAD'
+      );
+      expectIpcErrorCode(
+        () =>
+          assertValidAudienceSyncPayload({
+            presenterState: { isPresenting: true },
+            annotationDelta: { kind: 'add', slideId: 's1' },
+          }),
+        'INVALID_PAYLOAD'
+      );
       expectIpcErrorCode(() => assertValidSampleName('..\\secret.pptx'), 'INVALID_PAYLOAD');
-      expect(assertValidDisplayPreferencesPatch({ windowedAudience: true, bad: 'x' })).toEqual({
+      expect(
+        assertValidDisplayPreferencesPatch({
+          windowedAudience: true,
+          controlAuthority: 'board-priority',
+          bad: 'x',
+        })
+      ).toEqual({
         windowedAudience: true,
+        controlAuthority: 'board-priority',
       });
+      expect(
+        assertValidDisplayPreferencesPatch({
+          controlAuthority: 'untrusted-mode',
+        })
+      ).toEqual({});
       expect(assertValidConfirmOverwriteArgs('../x.pptx', 'Line1\nLine2').fileName).toBe('x.pptx');
     });
   });

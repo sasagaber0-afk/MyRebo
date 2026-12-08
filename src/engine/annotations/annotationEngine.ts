@@ -49,9 +49,16 @@ export const DEFAULT_ANNOTATION_SETTINGS: AnnotationToolSettings = {
   pinQuizHiddenByDefault: true,
 };
 
+export type AnnotationActionOwner = 'operator' | 'board';
+
 interface AnnotationSnapshot {
   slideId: string;
   items: AnnotationItem[];
+  owner: AnnotationActionOwner;
+}
+
+function resolveAnnotationOwner(item: Pick<AnnotationItem, 'author'>): AnnotationActionOwner {
+  return item.author === 'board' ? 'board' : 'operator';
 }
 
 export function computeDistancePt(a: AnnotationPoint, b: AnnotationPoint): number {
@@ -210,7 +217,7 @@ export class AnnotationStore {
     const layerId = resolveAnnotationLayerId(item);
     if (this.isLayerLocked(layerId)) return false;
     const normalized: AnnotationItem = item.layerId ? item : { ...item, layerId };
-    this.pushUndo(normalized.slideId);
+    this.pushUndo(normalized.slideId, resolveAnnotationOwner(normalized));
     const list = this.bySlide[normalized.slideId] ? [...this.bySlide[normalized.slideId]] : [];
     list.push(normalized);
     this.bySlide = { ...this.bySlide, [normalized.slideId]: list };
@@ -296,11 +303,12 @@ export class AnnotationStore {
     return null;
   }
 
-  public beginTransaction(slideId: string): boolean {
+  public beginTransaction(slideId: string, owner: AnnotationActionOwner = 'operator'): boolean {
     if (this.activeTransaction) return false;
     this.activeTransaction = {
       slideId,
       items: structuredClone(this.bySlide[slideId] ?? []),
+      owner,
     };
     this.transactionDirty = false;
     return true;
@@ -314,7 +322,7 @@ export class AnnotationStore {
     if (!tx || !dirty) return false;
     this.undoStack.push(tx);
     if (this.undoStack.length > 80) this.undoStack.shift();
-    this.redoStack = [];
+    this.redoStack = this.redoStack.filter((r) => r.owner !== tx.owner);
     return true;
   }
 
@@ -332,7 +340,8 @@ export class AnnotationStore {
     segA: AnnotationPoint,
     segB: AnnotationPoint,
     radiusPt = 16,
-    mode: EraserMode = 'partial'
+    mode: EraserMode = 'partial',
+    owner: AnnotationActionOwner = 'operator'
   ): boolean {
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0) return false;
@@ -352,13 +361,18 @@ export class AnnotationStore {
     if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
       this.transactionDirty = true;
     } else {
-      this.pushUndo(slideId);
+      this.pushUndo(slideId, owner);
     }
     this.bySlide = { ...this.bySlide, [slideId]: next };
     return true;
   }
 
-  public replaceSlideItems(slideId: string, items: AnnotationItem[], pushUndo = true): void {
+  public replaceSlideItems(
+    slideId: string,
+    items: AnnotationItem[],
+    pushUndo = true,
+    owner: AnnotationActionOwner = 'operator'
+  ): void {
     const lockedExisting = (this.bySlide[slideId] ?? []).filter((it) => !this.canMutateItem(it));
     const lockedIds = new Set(lockedExisting.map((it) => it.id));
     const unlockedIncoming = structuredClone(items).filter(
@@ -368,7 +382,7 @@ export class AnnotationStore {
       if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
         this.transactionDirty = true;
       } else {
-        this.pushUndo(slideId);
+        this.pushUndo(slideId, owner);
       }
     }
     this.bySlide = { ...this.bySlide, [slideId]: [...lockedExisting, ...unlockedIncoming] };
@@ -378,7 +392,8 @@ export class AnnotationStore {
     slideId: string,
     updater: (item: AnnotationItem) => AnnotationItem,
     ids: string[],
-    pushUndo = true
+    pushUndo = true,
+    owner: AnnotationActionOwner = 'operator'
   ): boolean {
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0 || ids.length === 0) return false;
@@ -394,25 +409,30 @@ export class AnnotationStore {
       if (this.activeTransaction && this.activeTransaction.slideId === slideId) {
         this.transactionDirty = true;
       } else {
-        this.pushUndo(slideId);
+        this.pushUndo(slideId, owner);
       }
     }
     this.bySlide = { ...this.bySlide, [slideId]: next };
     return true;
   }
 
-  public deleteItemsById(slideId: string, ids: string[]): boolean {
+  public deleteItemsById(slideId: string, ids: string[], owner: AnnotationActionOwner = 'operator'): boolean {
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0 || ids.length === 0) return false;
     const idSet = new Set(ids);
     const next = existing.filter((it) => !idSet.has(it.id) || !this.canMutateItem(it));
     if (next.length === existing.length) return false;
-    this.pushUndo(slideId);
+    this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: next };
     return true;
   }
 
-  public eraseAtPoint(slideId: string, pt: AnnotationPoint, radiusPt = 14): boolean {
+  public eraseAtPoint(
+    slideId: string,
+    pt: AnnotationPoint,
+    radiusPt = 14,
+    owner: AnnotationActionOwner = 'operator'
+  ): boolean {
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0) return false;
     const kept = existing.filter((item) => {
@@ -421,27 +441,31 @@ export class AnnotationStore {
       return !this.hitTestAnnotation(item, pt, radiusPt);
     });
     if (kept.length === existing.length) return false;
-    this.pushUndo(slideId);
+    this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: kept };
     return true;
   }
 
-  public clearSlide(slideId: string): void {
+  public clearSlide(slideId: string, owner: AnnotationActionOwner = 'operator'): void {
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0) return;
     const keptLocked = existing.filter((it) => !this.canMutateItem(it));
     if (keptLocked.length === existing.length) return;
-    this.pushUndo(slideId);
+    this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: keptLocked };
   }
 
-  public clearLayerOnSlide(slideId: string, layerId: AnnotationLayerId): boolean {
+  public clearLayerOnSlide(
+    slideId: string,
+    layerId: AnnotationLayerId,
+    owner: AnnotationActionOwner = 'operator'
+  ): boolean {
     if (this.isLayerLocked(layerId)) return false;
     const existing = this.bySlide[slideId];
     if (!existing || existing.length === 0) return false;
     const kept = existing.filter((it) => resolveAnnotationLayerId(it) !== layerId);
     if (kept.length === existing.length) return false;
-    this.pushUndo(slideId);
+    this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: kept };
     return true;
   }
@@ -467,6 +491,14 @@ export class AnnotationStore {
     return this.redoStack.length > 0;
   }
 
+  public canUndoForOwner(owner: AnnotationActionOwner): boolean {
+    return this.undoStack.some((s) => s.owner === owner);
+  }
+
+  public canRedoForOwner(owner: AnnotationActionOwner): boolean {
+    return this.redoStack.some((s) => s.owner === owner);
+  }
+
   private mergeRespectingLocked(slideId: string, targetItems: AnnotationItem[]): AnnotationItem[] {
     const current = this.bySlide[slideId] ?? [];
     const currentLocked = current.filter((it) => !this.canMutateItem(it));
@@ -478,12 +510,29 @@ export class AnnotationStore {
     return [...currentLocked, ...targetUnlocked];
   }
 
+  private mergeRespectingOwnerAndLocked(
+    slideId: string,
+    targetItems: AnnotationItem[],
+    owner: AnnotationActionOwner
+  ): AnnotationItem[] {
+    const current = this.bySlide[slideId] ?? [];
+    const preserved = current.filter(
+      (it) => !this.canMutateItem(it) || resolveAnnotationOwner(it) !== owner
+    );
+    const preservedIds = new Set(preserved.map((it) => it.id));
+    const restoredOwnedUnlocked = targetItems.filter(
+      (it) => !preservedIds.has(it.id) && this.canMutateItem(it) && resolveAnnotationOwner(it) === owner
+    );
+    return [...preserved, ...restoredOwnedUnlocked];
+  }
+
   public undo(): void {
     const snap = this.undoStack.pop();
     if (!snap) return;
     this.redoStack.push({
       slideId: snap.slideId,
       items: structuredClone(this.bySlide[snap.slideId] ?? []),
+      owner: snap.owner,
     });
     this.bySlide = { ...this.bySlide, [snap.slideId]: this.mergeRespectingLocked(snap.slideId, snap.items) };
   }
@@ -494,17 +543,63 @@ export class AnnotationStore {
     this.undoStack.push({
       slideId: snap.slideId,
       items: structuredClone(this.bySlide[snap.slideId] ?? []),
+      owner: snap.owner,
     });
     this.bySlide = { ...this.bySlide, [snap.slideId]: this.mergeRespectingLocked(snap.slideId, snap.items) };
   }
 
-  private pushUndo(slideId: string): void {
+  public undoForOwner(owner: AnnotationActionOwner): boolean {
+    let idx = -1;
+    for (let i = this.undoStack.length - 1; i >= 0; i--) {
+      if (this.undoStack[i].owner === owner) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return false;
+    const [snap] = this.undoStack.splice(idx, 1);
+    this.redoStack.push({
+      slideId: snap.slideId,
+      items: structuredClone(this.bySlide[snap.slideId] ?? []),
+      owner,
+    });
+    this.bySlide = {
+      ...this.bySlide,
+      [snap.slideId]: this.mergeRespectingOwnerAndLocked(snap.slideId, snap.items, owner),
+    };
+    return true;
+  }
+
+  public redoForOwner(owner: AnnotationActionOwner): boolean {
+    let idx = -1;
+    for (let i = this.redoStack.length - 1; i >= 0; i--) {
+      if (this.redoStack[i].owner === owner) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return false;
+    const [snap] = this.redoStack.splice(idx, 1);
+    this.undoStack.push({
+      slideId: snap.slideId,
+      items: structuredClone(this.bySlide[snap.slideId] ?? []),
+      owner,
+    });
+    this.bySlide = {
+      ...this.bySlide,
+      [snap.slideId]: this.mergeRespectingOwnerAndLocked(snap.slideId, snap.items, owner),
+    };
+    return true;
+  }
+
+  private pushUndo(slideId: string, owner: AnnotationActionOwner = 'operator'): void {
     this.undoStack.push({
       slideId,
       items: structuredClone(this.bySlide[slideId] ?? []),
+      owner,
     });
     if (this.undoStack.length > 80) this.undoStack.shift();
-    this.redoStack = [];
+    this.redoStack = this.redoStack.filter((r) => r.owner !== owner);
   }
 
   private hitTestAnnotation(item: AnnotationItem, pt: AnnotationPoint, radius: number): boolean {

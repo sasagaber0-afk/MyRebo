@@ -7,7 +7,12 @@ import {
   X,
 } from 'lucide-react';
 import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
-import type { AudienceOutputState, AudienceSyncPayload, LivePresenterState } from '@shared/ipc';
+import {
+  applyAnnotationDeltaToMap,
+  type AudienceOutputState,
+  type AudienceSyncPayload,
+  type LivePresenterState,
+} from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   AnnotationStore,
@@ -104,6 +109,7 @@ export const AudienceView: React.FC = () => {
   const docRef = useRef<SlideFlowDocument | null>(null);
   const annotationsRef = useRef<Record<string, AnnotationItem[]>>({});
   const pStateRef = useRef<LivePresenterState | null>(null);
+  const lastLocalViewportSentAtRef = useRef<number>(0);
   const prevOutputRef = useRef<AudienceOutputState>('normal');
   const frozenSnapshotRef = useRef<{
     doc: SlideFlowDocument | null;
@@ -193,15 +199,50 @@ export const AudienceView: React.FC = () => {
         setDoc(nextPayload.document);
       }
       if (nextPayload.annotations !== undefined) {
-        annotationsRef.current = nextPayload.annotations;
-        setAnnotationsBySlide(nextPayload.annotations);
-        for (const [sid, list] of Object.entries(nextPayload.annotations)) {
+        const nextAnns = structuredClone(nextPayload.annotations);
+        const existingSlideIds = Object.keys(mirrorStore.getAll());
+        for (const sid of existingSlideIds) {
+          if (!nextAnns[sid]) {
+            mirrorStore.replaceSlideItems(sid, [], false);
+          }
+        }
+        for (const [sid, list] of Object.entries(nextAnns)) {
           mirrorStore.replaceSlideItems(sid, list, false);
+        }
+        annotationsRef.current = nextAnns;
+        setAnnotationsBySlide(nextAnns);
+        setLocalMirrorTick((t) => t + 1);
+      } else if (nextPayload.annotationDelta !== undefined) {
+        const delta = nextPayload.annotationDelta;
+        const nextAnns = applyAnnotationDeltaToMap(annotationsRef.current, delta);
+        annotationsRef.current = nextAnns;
+        setAnnotationsBySlide(nextAnns);
+        if (delta.kind === 'full-sync') {
+          const allIds = new Set([...Object.keys(mirrorStore.getAll()), ...Object.keys(nextAnns)]);
+          for (const sid of allIds) {
+            mirrorStore.replaceSlideItems(sid, nextAnns[sid] ?? [], false);
+          }
+        } else {
+          mirrorStore.replaceSlideItems(delta.slideId, nextAnns[delta.slideId] ?? [], false);
         }
         setLocalMirrorTick((t) => t + 1);
       }
-      pStateRef.current = nextPayload.presenterState;
-      setPState(nextPayload.presenterState);
+      // Prevent stale echoed presenter viewport from fighting active local Smart Board pan/zoom
+      const recentlyDraggedLocally =
+        Date.now() - lastLocalViewportSentAtRef.current < 350 &&
+        !(
+          nextPayload.presenterState.controlAuthority === 'operator-priority' &&
+          nextPayload.viewportOwner === 'operator'
+        );
+      const effectiveIncomingState =
+        recentlyDraggedLocally && pStateRef.current?.normalizedViewport
+          ? {
+              ...nextPayload.presenterState,
+              normalizedViewport: pStateRef.current.normalizedViewport,
+            }
+          : nextPayload.presenterState;
+      pStateRef.current = effectiveIncomingState;
+      setPState(effectiveIncomingState);
     });
     window.slideflow?.notifyAudienceReady();
 
@@ -304,12 +345,15 @@ export const AudienceView: React.FC = () => {
   const sendLocalViewport = useCallback(
     (nextVp: ViewportState) => {
       if (!caps.canInteract || !effDoc) return;
+      if (effPState?.controlAuthority === 'operator-priority') return;
+      lastLocalViewportSentAtRef.current = Date.now();
       window.slideflow?.sendAudienceInput({
         type: 'viewport',
         normalizedViewport: toNormalizedViewport(nextVp, effDoc.slideWidth, effDoc.slideHeight, 0),
+        source: 'board',
       });
     },
-    [caps.canInteract, effDoc]
+    [caps.canInteract, effDoc, effPState?.controlAuthority]
   );
 
   const handleAudienceGesture = useCallback(
@@ -577,10 +621,25 @@ export const AudienceView: React.FC = () => {
               title="Toggle Slide Browser Strip"
             >
               <LayoutGrid size={14} aria-hidden="true" />
-              <span className="sf-tabular">
-                {effPState.currentSlideIndex + 1} / {effDoc.slides.length}
-              </span>
-            </button>
+                <span className="sf-tabular">
+                  {effPState.currentSlideIndex + 1} / {effDoc.slides.length}
+                </span>
+              </button>
+              {effPState.controlAuthority && effPState.controlAuthority !== 'shared' && (
+                <span
+                  className="sf-hud-pill"
+                  style={{ fontSize: 10.5, padding: '2px 7px' }}
+                  title={
+                    effPState.controlAuthority === 'operator-priority'
+                      ? 'Operator controls navigation/camera; board ink still syncs'
+                      : 'Smart Board has priority control'
+                  }
+                >
+                  {effPState.controlAuthority === 'operator-priority'
+                    ? 'Operator Priority · Ink Active'
+                    : 'Board Priority'}
+                </span>
+              )}
             <button
               type="button"
               className="sf-btn sf-icon-btn"

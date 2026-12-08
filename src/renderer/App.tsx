@@ -44,8 +44,11 @@ import {
 } from '@shared/controlsModes';
 import {
   DEFAULT_RADIOLOGY_FILTER,
+  applyAnnotationDeltaToMap,
   resolvePresentationLaunchStrategy,
+  type AnnotationDeltaOp,
   type CameraBookmark,
+  type ControlAuthorityMode,
   type DisplayDescriptor,
   type DisplayPreferences,
   type FileOpenResult,
@@ -657,7 +660,17 @@ export const App: React.FC = () => {
 
   const lastSentDocRef = useRef<SlideFlowDocument | null>(null);
   const lastSentAnnVersionRef = useRef(-1);
+  const pendingDeltaRef = useRef<AnnotationDeltaOp | null>(null);
   const wasAudienceConnectedRef = useRef(false);
+
+  const queueAnnotationDelta = useCallback((delta: AnnotationDeltaOp) => {
+    if (pendingDeltaRef.current === null) {
+      pendingDeltaRef.current = delta;
+    } else {
+      // Coalesce multiple annotation ops in the same frame into a full visible sync
+      pendingDeltaRef.current = { kind: 'full-sync', annotations: {} };
+    }
+  }, []);
   const activeDocRef = useRef(activeDoc);
   activeDocRef.current = activeDoc;
   const presenterStateRef = useRef(presenterState);
@@ -691,6 +704,7 @@ export const App: React.FC = () => {
       presenterState: {
         ...presenterStateRef.current,
         mirrorMode: true,
+        controlAuthority: displayPrefsRef.current.controlAuthority ?? 'shared',
         interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
         annotationsVisible: annotationsVisibleRef.current,
         whiteboard: whiteboardRef.current,
@@ -950,6 +964,7 @@ export const App: React.FC = () => {
       presenterState: {
         ...presenterState,
         mirrorMode: displayPrefs.mirrorMode,
+        controlAuthority: displayPrefs.controlAuthority ?? 'shared',
         interactiveDisplayIds: displayPrefs.interactiveDisplayIds ?? [],
         annotationsVisible,
         whiteboard,
@@ -980,7 +995,13 @@ export const App: React.FC = () => {
       lastSentDocRef.current = lightweightAudienceDoc;
     }
     if (justConnected || annChanged) {
-      payload.annotations = annotationStore.getVisibleAll();
+      const queuedDelta = !justConnected ? pendingDeltaRef.current : null;
+      pendingDeltaRef.current = null;
+      if (queuedDelta && queuedDelta.kind !== 'full-sync') {
+        payload.annotationDelta = queuedDelta;
+      } else {
+        payload.annotations = annotationStore.getVisibleAll();
+      }
       lastSentAnnVersionRef.current = annotationsVersion;
     }
 
@@ -988,6 +1009,7 @@ export const App: React.FC = () => {
   }, [
     presenterState,
     displayPrefs.mirrorMode,
+    displayPrefs.controlAuthority,
     radiologyFilter,
     lightweightAudienceDoc,
     activeDoc.slideWidth,
@@ -1399,23 +1421,58 @@ export const App: React.FC = () => {
     });
     const unsubInput = api.onAudienceInput((ev) => {
       if (ev.type === 'annotation-add') {
-        annotationStore.addItem(ev.item);
-        setAnnotationsVersion((v) => v + 1);
+        const boardItem: AnnotationItem = { ...ev.item, author: 'board' };
+        if (annotationStore.addItem(boardItem)) {
+          if (annotationStore.isLayerVisible(boardItem.layerId ?? 'live-ink')) {
+            queueAnnotationDelta({
+              kind: 'add',
+              slideId: boardItem.slideId,
+              item: boardItem,
+              author: 'board',
+            });
+          }
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-replace-slide') {
-        annotationStore.replaceSlideItems(ev.slideId, ev.items, true);
+        const existingById = new Map(annotationStore.getForSlide(ev.slideId).map((it) => [it.id, it]));
+        const attributed = ev.items.map((it) => {
+          const prev = existingById.get(it.id);
+          return prev ? { ...it, author: prev.author ?? it.author } : { ...it, author: 'board' as const };
+        });
+        annotationStore.replaceSlideItems(ev.slideId, attributed, true, 'board');
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: ev.slideId,
+          items: annotationStore.getVisibleForSlide(ev.slideId),
+          author: 'board',
+        });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'annotation-erase') {
-        if (annotationStore.eraseAtPoint(ev.slideId, ev.pt, ev.radiusPt)) {
+        if (annotationStore.eraseAtPoint(ev.slideId, ev.pt, ev.radiusPt, 'board')) {
+          queueAnnotationDelta({
+            kind: 'replace-slide',
+            slideId: ev.slideId,
+            items: annotationStore.getVisibleForSlide(ev.slideId),
+            author: 'board',
+          });
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'annotation-undo') {
-        annotationStore.undo();
-        setAnnotationsVersion((v) => v + 1);
+        if (annotationStore.undoForOwner('board')) {
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-redo') {
-        annotationStore.redo();
-        setAnnotationsVersion((v) => v + 1);
+        if (annotationStore.redoForOwner('board')) {
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-clear') {
-        annotationStore.clearSlide(ev.slideId);
+        annotationStore.clearSlide(ev.slideId, 'board');
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: ev.slideId,
+          items: annotationStore.getVisibleForSlide(ev.slideId),
+          author: 'board',
+        });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'viewport') {
         applyViewportAndMirror((vp) =>
@@ -1434,6 +1491,16 @@ export const App: React.FC = () => {
         handleSelectSlideRef.current(ev.index, 'single');
       } else if (ev.type === 'pin-toggle') {
         if (annotationStore.togglePinRevealed(ev.slideId, ev.itemId)) {
+          const toggled = annotationStore.getForSlide(ev.slideId).find((it) => it.id === ev.itemId);
+          if (toggled) {
+            queueAnnotationDelta({
+              kind: 'pin-toggle',
+              slideId: ev.slideId,
+              itemId: ev.itemId,
+              revealed: Boolean(toggled.revealed),
+              author: 'board',
+            });
+          }
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'pointer') {
@@ -1444,7 +1511,7 @@ export const App: React.FC = () => {
       unsubMetrics();
       unsubInput();
     };
-  }, [annotationStore, applyViewportAndMirror, handlePointerActivity]);
+  }, [annotationStore, applyViewportAndMirror, handlePointerActivity, queueAnnotationDelta]);
 
   const toggleFavoriteSlide = useCallback(
     (slideId: string) => {
@@ -1915,10 +1982,20 @@ export const App: React.FC = () => {
   const handleTogglePin = useCallback(
     (slideId: string, itemId: string) => {
       if (annotationStore.togglePinRevealed(slideId, itemId)) {
+        const toggled = annotationStore.getForSlide(slideId).find((it) => it.id === itemId);
+        if (toggled && annotationStore.isLayerVisible(toggled.layerId ?? 'quiz-answers')) {
+          queueAnnotationDelta({
+            kind: 'pin-toggle',
+            slideId,
+            itemId,
+            revealed: Boolean(toggled.revealed),
+            author: 'operator',
+          });
+        }
         setAnnotationsVersion((v) => v + 1);
       }
     },
-    [annotationStore]
+    [annotationStore, queueAnnotationDelta]
   );
 
   const handleRevealAllPins = useCallback(
@@ -2310,6 +2387,13 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (mode === 'edit') {
           handleUndo();
+        } else if (presenterState.audienceConnected) {
+          if (annotationStore.canUndoForOwner('operator')) {
+            annotationStore.undoForOwner('operator');
+            setAnnotationsVersion((v) => v + 1);
+          } else {
+            handleUndo();
+          }
         } else if (annotationStore.canUndo()) {
           annotationStore.undo();
           setAnnotationsVersion((v) => v + 1);
@@ -2322,6 +2406,13 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (mode === 'edit') {
           handleRedo();
+        } else if (presenterState.audienceConnected) {
+          if (annotationStore.canRedoForOwner('operator')) {
+            annotationStore.redoForOwner('operator');
+            setAnnotationsVersion((v) => v + 1);
+          } else {
+            handleRedo();
+          }
         } else if (annotationStore.canRedo()) {
           annotationStore.redo();
           setAnnotationsVersion((v) => v + 1);
@@ -3461,6 +3552,13 @@ export const App: React.FC = () => {
             onToggleToolbarVisible={() => setToolbarVisible((v) => !v)}
             mirrorMode={displayPrefs.mirrorMode}
             onToggleMirrorMode={toggleMirrorMode}
+            controlAuthority={displayPrefs.controlAuthority ?? 'shared'}
+            onChangeControlAuthority={(nextMode: ControlAuthorityMode) => {
+              const next = { ...displayPrefs, controlAuthority: nextMode };
+              setDisplayPrefs(next);
+              setPresenterState((p) => ({ ...p, controlAuthority: nextMode }));
+              void window.slideflow?.setDisplayPreferences({ controlAuthority: nextMode });
+            }}
             showAudienceFrame={settings.showAudienceFrame}
             onToggleAudienceFrame={toggleAudienceBox}
             audienceAspectRatio={audienceAspectRatio}
@@ -3993,6 +4091,16 @@ export const App: React.FC = () => {
                   whiteboard={whiteboard}
                   cineScrollMode={cineScrollMode}
                   calibratingRuler={calibratingRuler}
+                  onAnnotationAdded={(item) => {
+                    if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
+                      queueAnnotationDelta({
+                        kind: 'add',
+                        slideId: item.slideId,
+                        item,
+                        author: 'operator',
+                      });
+                    }
+                  }}
                   onTogglePin={handleTogglePin}
                   onCompleteCalibrationLine={handleCompleteCalibrationLine}
                   onAdjustPointerSize={adjustPointerSize}
@@ -4074,6 +4182,16 @@ export const App: React.FC = () => {
                         radiologyFilter={radiologyFilter}
                         hideAnnotations={!annotationsVisible}
                         cineScrollMode={cineScrollMode}
+                        onAnnotationAdded={(item) => {
+                          if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
+                            queueAnnotationDelta({
+                              kind: 'add',
+                              slideId: item.slideId,
+                              item,
+                              author: 'operator',
+                            });
+                          }
+                        }}
                         onTogglePin={handleTogglePin}
                         onNextSlide={() =>
                           updateSplitCompare({
@@ -4246,14 +4364,30 @@ export const App: React.FC = () => {
                 onChangePlacement={handleChangeToolboxPlacement}
                 settings={annotationSettings}
                 onChange={handleChangeAnnotationSettings}
-                canUndo={annotationStore.canUndo()}
-                canRedo={annotationStore.canRedo()}
+                canUndo={
+                  presenterState.audienceConnected
+                    ? annotationStore.canUndoForOwner('operator')
+                    : annotationStore.canUndo()
+                }
+                canRedo={
+                  presenterState.audienceConnected
+                    ? annotationStore.canRedoForOwner('operator')
+                    : annotationStore.canRedo()
+                }
                 onUndo={() => {
-                  annotationStore.undo();
+                  if (presenterState.audienceConnected) {
+                    annotationStore.undoForOwner('operator');
+                  } else {
+                    annotationStore.undo();
+                  }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onRedo={() => {
-                  annotationStore.redo();
+                  if (presenterState.audienceConnected) {
+                    annotationStore.redoForOwner('operator');
+                  } else {
+                    annotationStore.redo();
+                  }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onClearSlide={() => {
@@ -4636,11 +4770,16 @@ export const App: React.FC = () => {
         onUpdatePrefs={async (patch) => {
           const next = { ...displayPrefs, ...patch };
           setDisplayPrefs(next);
-          if (patch.mirrorMode !== undefined || patch.interactiveDisplayIds !== undefined) {
+          if (
+            patch.mirrorMode !== undefined ||
+            patch.interactiveDisplayIds !== undefined ||
+            patch.controlAuthority !== undefined
+          ) {
             setPresenterState((p) => ({
               ...p,
               mirrorMode: patch.mirrorMode ?? p.mirrorMode,
               interactiveDisplayIds: patch.interactiveDisplayIds ?? p.interactiveDisplayIds,
+              controlAuthority: patch.controlAuthority ?? p.controlAuthority,
             }));
           }
           if (window.slideflow) {

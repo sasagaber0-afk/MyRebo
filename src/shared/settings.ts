@@ -222,6 +222,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     interactiveDisplayIds: [],
     windowedAudience: false,
     mirrorMode: true,
+    controlAuthority: 'shared',
   },
   updates: {
     autoCheck: true,
@@ -402,6 +403,12 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
       ...rawDisp,
       audienceDisplayIds: Array.isArray(rawDisp.audienceDisplayIds) ? rawDisp.audienceDisplayIds : [],
       interactiveDisplayIds: Array.isArray(rawDisp.interactiveDisplayIds) ? rawDisp.interactiveDisplayIds : [],
+      controlAuthority:
+        rawDisp.controlAuthority === 'operator-priority' ||
+        rawDisp.controlAuthority === 'board-priority' ||
+        rawDisp.controlAuthority === 'shared'
+          ? rawDisp.controlAuthority
+          : d.displays.controlAuthority,
     },
     updates: {
       autoCheck: typeof rawUpdates.autoCheck === 'boolean' ? rawUpdates.autoCheck : d.updates.autoCheck,

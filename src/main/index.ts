@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AnnotationItem, SlideFlowDocument } from '../shared/documentModel';
+import type { SlideFlowDocument } from '../shared/documentModel';
 import type {
   DisplayDescriptor,
   FileOpenResult,
@@ -17,6 +17,7 @@ import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
+import { MultiDisplaySyncCoordinator } from './syncCoordinator';
 import {
   FileCapabilityManager,
   IMAGE_EXTENSIONS,
@@ -64,10 +65,7 @@ let studioWindow: BrowserWindow | null = null;
 const audienceWindows = new Map<number, ManagedAudienceWindow>();
 let lastRequestedAudienceWindowed: boolean | null = null;
 let forcedSingleDisplayFallback = false;
-let lastAudienceDoc: SlideFlowDocument | null = null;
-let lastAudienceAnnotations: Record<string, AnnotationItem[]> = {};
-let lastAudiencePdfBase64: string | null = null;
-let lastAudiencePayload: import('../shared/ipc').AudienceSyncPayload | null = null;
+const syncCoordinator = new MultiDisplaySyncCoordinator('shared');
 let pendingFileToOpen: string | null = null;
 
 let displayManager: DisplayManager;
@@ -320,10 +318,7 @@ function createStudioWindow(): void {
 }
 
 function clearCachedAudienceState(): void {
-  lastAudienceDoc = null;
-  lastAudienceAnnotations = {};
-  lastAudiencePdfBase64 = null;
-  lastAudiencePayload = null;
+  syncCoordinator.clearCachedState();
 }
 
 function sendMetricsForWindow(displayId: number, win: BrowserWindow): void {
@@ -338,13 +333,10 @@ function sendMetricsForWindow(displayId: number, win: BrowserWindow): void {
 }
 
 function sendCachedAudienceState(win: BrowserWindow): void {
-  if (win.isDestroyed() || !lastAudiencePayload) return;
-  win.webContents.send('audience:state', {
-    ...lastAudiencePayload,
-    document: lastAudienceDoc,
-    annotations: lastAudienceAnnotations,
-    pdfBytesBase64: lastAudiencePdfBase64,
-  });
+  if (win.isDestroyed()) return;
+  const snapshot = syncCoordinator.buildHydrationSnapshot();
+  if (!snapshot) return;
+  win.webContents.send('audience:state', snapshot);
 }
 
 function closeManagedAudienceWindow(dispId: number, entry: ManagedAudienceWindow, replacing: boolean): void {
@@ -863,6 +855,7 @@ function registerIpcHandlers(): void {
     const next = displayManager.updatePreferences(safePatch);
     const settings = storageManager.loadSettings();
     settings.displays = next;
+    syncCoordinator.setControlAuthority(next.controlAuthority ?? 'shared');
     await storageManager.saveSettings(settings);
     if (audienceWindows.size > 0) {
       createOrUpdateAudienceWindows(next.windowedAudience);
@@ -882,36 +875,18 @@ function registerIpcHandlers(): void {
 
   onAuthorized('audience:sync', (_auth, _e, payload: unknown) => {
     const validPayload = assertValidAudienceSyncPayload(payload);
-    if (validPayload.document !== undefined) {
-      lastAudienceDoc = validPayload.document;
-    }
-    if (validPayload.annotations !== undefined) {
-      lastAudienceAnnotations = validPayload.annotations;
-    }
-    if (validPayload.pdfBytesBase64 !== undefined) {
-      lastAudiencePdfBase64 = validPayload.pdfBytesBase64;
-    }
-    lastAudiencePayload = {
-      ...validPayload,
-      document: lastAudienceDoc,
-      annotations: lastAudienceAnnotations,
-      pdfBytesBase64: lastAudiencePdfBase64,
-    };
+    const { outboundPayload } = syncCoordinator.processStudioSync(validPayload);
     for (const entry of audienceWindows.values()) {
       if (!entry.replacing && !entry.win.isDestroyed()) {
-        entry.win.webContents.send('audience:state', validPayload);
+        entry.win.webContents.send('audience:state', outboundPayload);
       }
     }
   });
 
   onAuthorized('audience:ready', (_auth, e) => {
-    if (lastAudiencePayload && !e.sender.isDestroyed()) {
-      e.sender.send('audience:state', {
-        ...lastAudiencePayload,
-        document: lastAudienceDoc,
-        annotations: lastAudienceAnnotations,
-        pdfBytesBase64: lastAudiencePdfBase64,
-      });
+    const snapshot = syncCoordinator.buildHydrationSnapshot();
+    if (snapshot && !e.sender.isDestroyed()) {
+      e.sender.send('audience:state', snapshot);
     }
   });
 
@@ -922,10 +897,23 @@ function registerIpcHandlers(): void {
     }
   });
 
-  onAuthorized('audience:input', (_auth, _e, ev: unknown) => {
+  onAuthorized('audience:input', (auth, _e, ev: unknown) => {
     const validEvent = assertValidAudienceInput(ev);
-    if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('audience:input', validEvent);
+    let senderDisplayId: number | null = null;
+    for (const [dispId, entry] of audienceWindows.entries()) {
+      if (!entry.win.isDestroyed() && entry.win.webContents.id === auth.webContentsId) {
+        senderDisplayId = dispId;
+        break;
+      }
+    }
+    if (senderDisplayId === null) return;
+    const interactiveIds = displayManager.getPreferences().interactiveDisplayIds ?? [];
+    const decision = syncCoordinator.processAudienceInput(validEvent, {
+      senderDisplayId,
+      interactiveDisplayIds: interactiveIds,
+    });
+    if (decision.accepted && decision.event && studioWindow && !studioWindow.isDestroyed()) {
+      studioWindow.webContents.send('audience:input', decision.event);
     }
   });
 
@@ -938,6 +926,7 @@ function registerIpcHandlers(): void {
     merged.recentFiles = fileCapabilities.getPersistedRecentFiles();
     await storageManager.saveSettings(merged);
     displayManager.updatePreferences(merged.displays);
+    syncCoordinator.setControlAuthority(merged.displays.controlAuthority ?? 'shared');
     updateManager?.updateSettings(merged.updates);
     broadcastSettingsChanged(merged);
   });
@@ -1079,6 +1068,7 @@ if (hasSingleInstanceLock) {
     const settings = storageManager.loadSettings();
     fileCapabilities.seedTrustedRecentFiles(settings.recentFiles);
     displayManager = new DisplayManager(settings.displays);
+    syncCoordinator.setControlAuthority(settings.displays.controlAuthority ?? 'shared');
     displayManager.init();
 
     displayManager.onChange((displays, reason) => {
@@ -1088,6 +1078,11 @@ if (hasSingleInstanceLock) {
       if (audienceWindows.size === 0) return;
 
       if (reason.startsWith('display-removed:')) {
+        for (const dispId of audienceWindows.keys()) {
+          if (!displays.some((d) => d.id === dispId)) {
+            syncCoordinator.handleDisplayDisconnected(dispId);
+          }
+        }
         if (displays.length > 0) {
           const singleDisplayOnly = displays.length === 1;
           if (singleDisplayOnly) {

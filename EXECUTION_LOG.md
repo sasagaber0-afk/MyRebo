@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), and 3 (Unified Annotations & Versioned Teaching Sessions) Complete → Planning Phase 4 (Shared Control & Multi-Display Sync)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), and 4 (Shared Control & Multi-Display Sync) Complete → Executing Phase 5 (Smart Board Teaching Experience)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,13 +12,27 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–3) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–3 completely. Future DICOM library ADR will be recorded before Phase 7. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–4) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–4 completely. Future DICOM library ADR will be recorded before Phase 7. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 3 — Unified Annotation Layers & Versioned Teaching Sessions — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 4 — Shared Control Authority, Delta Sync & Per-Owner Undo — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Extended `src/shared/ipc.ts` & `src/shared/settings.ts` with `ControlAuthorityMode` (`shared` | `operator-priority` | `board-priority`), `ControlSourceRole`, `AnnotationDeltaOp`, `applyAnnotationDeltaToMap`, `syncSeq`, `viewportOwner`, and settings validation.
+  - Added per-owner undo/redo scoping (`undoForOwner`, `redoForOwner`, `canUndoForOwner`, `canRedoForOwner`) in `src/engine/annotations/annotationEngine.ts`, isolating `'operator'` vs `'board'` strokes while preserving locked layers and cross-owner redo stacks.
+  - Created `src/main/syncCoordinator.ts` (`MultiDisplaySyncCoordinator`) for viewport lease arbitration (eliminating tug-of-war between Studio and Smart Board), authority gating, delta hydration snapshots (`buildHydrationSnapshot`), and display-disconnect lease release (`handleDisplayDisconnected`), and wired it into `src/main/index.ts` and `src/main/security/ipcAuthorization.ts`.
+  - Wired compact `annotationDelta` sync, `controlAuthority` UI controls, and anti-echo viewport guards in `src/renderer/App.tsx`, `AudienceView.tsx`, `Dialogs.tsx`, and `PresenterDashboard.tsx`.
+  - Created 4 unit/integration tests in `tests/sharedControlSync.test.ts` and expanded `tests/ipcSecurity.test.ts`.
+- **Independent Review & Verification Results:**
+  - Verified clean `git diff --check`, unchanged `package.json`/`package-lock.json`, and safe 1-second timer tick behavior under active board viewport leases.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`19 / 19` test files passed · `155 / 155` tests passed** (2.74s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 545`).
+
+### [2026-12-08] Phase 3 — Unified Annotation Layers & Versioned Teaching Sessions — Completed, Reviewed & Checkpointed (`4c675a3`)
 - **Completed Work:**
   - Added 5-layer annotation architecture (`Anatomy`, `Pathology`, `Teaching Notes`, `Quiz Answers`, `Live Ink`) in `src/shared/documentModel.ts` and `AnnotationStore` in `src/engine/annotations/annotationEngine.ts` with visibility filtering (`getVisibleForSlide`, `getVisibleAll`), lock enforcement across `addItem`, `eraseAlongSegment`, `eraseAtPoint`, `deleteItemsById`, `updateItemsById`, `togglePinRevealed`, `setAllPinsRevealed`, `clearSlide`, `clearLayerOnSlide`, and lock-preserving `undo`/`redo`, plus `getPersistentAll` / `loadPersistentState` separating persistent layers from `temporary: true` overlays.
   - Created `src/shared/teachingSession.ts` implementing versioned `.sfsession` schema v1 serialization, v0→v1 migration with clamping/validation, transient exclusion, and positional/ID `remapSessionAnnotationsToDocument` across restarts.
@@ -73,7 +87,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 17 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 19 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -81,4 +95,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 4 (Deterministic Main-Process Multi-Display Coordinator, `Shared Control` / `Operator Priority` / `Board Priority` modes, source-tagged delta ops, per-owner Undo, and hot-plug recovery).
+1. Execute Phase 5 (Reach Mode bottom/side/floating docks, Medical Touch modes — single-finger ink, W/L drag, slice/cine scrub, Touch Lock — configurable palm/stylus policies, and full clinical parity in interactive `AudienceView` while keeping passive projectors unchanged).

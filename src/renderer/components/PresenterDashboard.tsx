@@ -34,6 +34,7 @@ import type { AnnotationItem, AnnotationLayerId, AnnotationLayerState, SlideFlow
 import type { ControlsModesState, QuickInkStroke } from '@shared/controlsModes';
 import type {
   CameraBookmark,
+  ControlAuthorityMode,
   LivePresenterState,
   RadiologyFilter,
   SplitCompareState,
@@ -77,6 +78,8 @@ interface PresenterDashboardProps {
   onToggleToolbarVisible?: () => void;
   mirrorMode?: boolean;
   onToggleMirrorMode?: () => void;
+  controlAuthority?: ControlAuthorityMode;
+  onChangeControlAuthority?: (mode: ControlAuthorityMode) => void;
   showAudienceFrame?: boolean;
   onToggleAudienceFrame?: () => void;
   audienceAspectRatio?: number;
@@ -190,6 +193,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onToggleToolbarVisible,
   mirrorMode = true,
   onToggleMirrorMode,
+  controlAuthority = 'shared',
+  onChangeControlAuthority,
   showAudienceFrame = true,
   onToggleAudienceFrame,
   audienceAspectRatio = 16 / 9,
@@ -580,6 +585,24 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 <span>Mirror</span>
                 {hint('toggleMirror') && <kbd className="sf-kbd-hint">{hint('toggleMirror')}</kbd>}
               </button>
+            )}
+
+            {onChangeControlAuthority && (
+              <select
+                aria-label="Multi-display control authority"
+                className="sf-btn"
+                value={controlAuthority}
+                onChange={(e) => {
+                  e.currentTarget.blur();
+                  onChangeControlAuthority(e.target.value as ControlAuthorityMode);
+                }}
+                title="Shared Control vs Operator Priority vs Board Priority"
+                style={{ fontSize: 11.5, padding: '2px 6px', height: 26 }}
+              >
+                <option value="shared">Shared Control</option>
+                <option value="operator-priority">Operator Priority</option>
+                <option value="board-priority">Board Priority</option>
+              </select>
             )}
 
             {onToggleAudienceFrame && (
@@ -1128,14 +1151,30 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               onChangePlacement={onChangeToolboxPlacement}
               settings={annotationSettings}
               onChange={onChangeAnnotationSettings}
-              canUndo={annotationStore.canUndo()}
-              canRedo={annotationStore.canRedo()}
+              canUndo={
+                presenterState.audienceConnected
+                  ? annotationStore.canUndoForOwner('operator')
+                  : annotationStore.canUndo()
+              }
+              canRedo={
+                presenterState.audienceConnected
+                  ? annotationStore.canRedoForOwner('operator')
+                  : annotationStore.canRedo()
+              }
               onUndo={() => {
-                annotationStore.undo();
+                if (presenterState.audienceConnected) {
+                  annotationStore.undoForOwner('operator');
+                } else {
+                  annotationStore.undo();
+                }
                 onAnnotationsChanged();
               }}
               onRedo={() => {
-                annotationStore.redo();
+                if (presenterState.audienceConnected) {
+                  annotationStore.redoForOwner('operator');
+                } else {
+                  annotationStore.redo();
+                }
                 onAnnotationsChanged();
               }}
               onClearSlide={() => {
