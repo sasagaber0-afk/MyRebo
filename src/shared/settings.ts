@@ -1,5 +1,6 @@
 import type { DisplayPreferences } from './ipc';
 import type { ShortcutActionId, ShortcutBinding } from './shortcuts';
+import type { MedicalTouchMode, PalmStylusPolicy, ReachDockPreset } from './smartBoardTouch';
 import type { UpdateChannel } from './updater';
 
 export type EraserMode = 'partial' | 'object';
@@ -40,6 +41,10 @@ export interface SmartBoardSettings {
   palmRejection: boolean;
   invertWheelZoom: boolean;
   wheelZoomSpeed: number; // 0.5 .. 2.0
+  reachMode?: boolean;
+  reachDockPreset?: ReachDockPreset;
+  medicalTouchMode?: MedicalTouchMode;
+  palmStylusPolicy?: PalmStylusPolicy;
 }
 
 export interface GestureSettings {
@@ -160,6 +165,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     palmRejection: true,
     invertWheelZoom: false,
     wheelZoomSpeed: 1.0,
+    reachMode: false,
+    reachDockPreset: 'bottom',
+    medicalTouchMode: 'navigate',
+    palmStylusPolicy: 'auto',
   },
   gestures: {
     enabled: true,
@@ -295,6 +304,29 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
       palmRejection: typeof rawSb.palmRejection === 'boolean' ? rawSb.palmRejection : d.smartBoard.palmRejection,
       invertWheelZoom: typeof rawSb.invertWheelZoom === 'boolean' ? rawSb.invertWheelZoom : d.smartBoard.invertWheelZoom,
       wheelZoomSpeed: clampNum(rawSb.wheelZoomSpeed, 0.5, 2.0, d.smartBoard.wheelZoomSpeed),
+      reachMode: typeof rawSb.reachMode === 'boolean' ? rawSb.reachMode : d.smartBoard.reachMode,
+      reachDockPreset:
+        rawSb.reachDockPreset === 'left' ||
+        rawSb.reachDockPreset === 'right' ||
+        rawSb.reachDockPreset === 'floating' ||
+        rawSb.reachDockPreset === 'bottom'
+          ? rawSb.reachDockPreset
+          : d.smartBoard.reachDockPreset,
+      medicalTouchMode:
+        rawSb.medicalTouchMode === 'ink' ||
+        rawSb.medicalTouchMode === 'wl-drag' ||
+        rawSb.medicalTouchMode === 'slice-scrub' ||
+        rawSb.medicalTouchMode === 'touch-lock' ||
+        rawSb.medicalTouchMode === 'navigate'
+          ? rawSb.medicalTouchMode
+          : d.smartBoard.medicalTouchMode,
+      palmStylusPolicy:
+        rawSb.palmStylusPolicy === 'stylus-ink-finger-pan' ||
+        rawSb.palmStylusPolicy === 'touch-and-stylus' ||
+        rawSb.palmStylusPolicy === 'strict-stylus-only' ||
+        rawSb.palmStylusPolicy === 'auto'
+          ? rawSb.palmStylusPolicy
+          : d.smartBoard.palmStylusPolicy,
     },
     gestures: {
       enabled: typeof rawGest.enabled === 'boolean' ? rawGest.enabled : d.gestures.enabled,

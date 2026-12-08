@@ -439,6 +439,11 @@ const AUDIENCE_INPUT_TYPES = new Set([
   'slide-nav',
   'slide-jump',
   'pointer',
+  'radiology-filter',
+  'annotations-visible',
+  'whiteboard-toggle',
+  'split-toggle',
+  'pins-reveal-all',
 ]);
 
 export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {

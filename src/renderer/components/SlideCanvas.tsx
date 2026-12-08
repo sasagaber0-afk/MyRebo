@@ -34,6 +34,7 @@ import {
   type WhiteboardState,
 } from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
+import { computeSliceScrubSteps, resolveSmartBoardPointerBehavior } from '@shared/smartBoardTouch';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   applyHandleResizeToBBox,
@@ -231,6 +232,7 @@ type DragMode =
   | { kind: 'none' }
   | { kind: 'pan'; lastX: number; lastY: number }
   | { kind: 'windowLevel'; startX: number; startY: number; initBrightness: number; initContrast: number }
+  | { kind: 'sliceScrub'; lastY: number; accDy: number }
   | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
   | {
       kind: 'move';
@@ -333,6 +335,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanningUi, setIsPanningUi] = useState(false);
   const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
+  const [sliceScrubHud, setSliceScrubHud] = useState(false);
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
   const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
@@ -1372,11 +1375,28 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         gestureRecognizerRef.current.notifyStylusEvent(true, e.timeStamp || Date.now());
       }
 
+      const rawTool = annotationSettings?.tool ?? 'none';
+      const pointerBehavior =
+        mode !== 'edit'
+          ? resolveSmartBoardPointerBehavior({
+              pointerType: e.pointerType,
+              buttons: e.buttons,
+              button: e.button,
+              rawTool,
+              medicalTouchMode: smartBoardSettings?.medicalTouchMode,
+              palmStylusPolicy: smartBoardSettings?.palmStylusPolicy,
+              touchLock: smartBoardSettings?.touchLock,
+              penAutoInk: smartBoardSettings?.penAutoInk ?? true,
+              stylusOnlyInk: smartBoardSettings?.stylusOnlyInk ?? false,
+            })
+          : null;
+
+      if (pointerBehavior?.action === 'ignore') {
+        return;
+      }
+
       // Track multi-touch pinch, 3-finger pan & customizable 2-finger swipes + palm rejection
       if (e.pointerType === 'touch' && touchGesturesEnabled) {
-        if (smartBoardSettings?.touchLock && (annotationSettings?.tool === 'none' || annotationSettings?.tool === 'pan')) {
-          return;
-        }
         const gestRes = gestureRecognizerRef.current.onPointerDown(
           {
             pointerId: e.pointerId,
@@ -1401,6 +1421,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           dragRef.current = { kind: 'none' };
           liveQuickStrokeRef.current = null;
           setLiveAnnotation(null);
+          setWlHud(null);
+          setSliceScrubHud(false);
           setIsPanningUi(gestureRecognizerRef.current.getActiveTouchCount() >= 3);
           return;
         }
@@ -1462,23 +1484,31 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Smart Board Stylus (pen) automatic eraser-tail, pen-auto-ink & stylusOnlyInk touch pan isolation
-      const rawTool = annotationSettings?.tool ?? 'none';
-      const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
-      const stylusOnlyFingerOverride =
-        e.pointerType === 'touch' &&
-        (smartBoardSettings?.stylusOnlyInk ?? false) &&
-        (rawTool === 'pen' || rawTool === 'highlighter');
+      // Touch Window/Level Drag & Slice Scrub modes
+      if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'windowLevel') {
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
+        const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
+        dragRef.current = {
+          kind: 'windowLevel',
+          startX: screen.x,
+          startY: screen.y,
+          initBrightness: curFilter.brightness,
+          initContrast: curFilter.contrast,
+        };
+        setWlHud({ brightness: curFilter.brightness, contrast: curFilter.contrast });
+        return;
+      }
+      if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'sliceScrub') {
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
+        dragRef.current = { kind: 'sliceScrub', lastY: screen.y, accDy: 0 };
+        setSliceScrubHud(true);
+        return;
+      }
+
+      // Smart Board Stylus (pen) automatic eraser-tail, pen-auto-ink & configurable palm/stylus routing
+      const stylusOnlyFingerOverride = pointerBehavior?.reason === 'stylus-ink-finger-pan';
       const effectiveTool =
-        mode !== 'edit'
-          ? isStylusEraser
-            ? 'eraser'
-            : stylusOnlyFingerOverride
-            ? 'pan'
-            : e.pointerType === 'pen' && (rawTool === 'none' || rawTool === 'pan') && (smartBoardSettings?.penAutoInk ?? true)
-            ? 'pen'
-            : rawTool
-          : 'none';
+        mode !== 'edit' ? pointerBehavior?.effectiveTool ?? rawTool : 'none';
 
       // Quiz Pin click-to-reveal (works in Pan or Pin tool, locally and on Smart Board)
       if (mode !== 'edit' && (rawTool === 'none' || rawTool === 'pan' || rawTool === 'pin') && e.button === 0) {
@@ -1920,6 +1950,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
+      if (d.kind === 'sliceScrub') {
+        const dy = screen.y - d.lastY;
+        d.lastY = screen.y;
+        d.accDy += dy;
+        const { deltaSlides, remainingDyPx } = computeSliceScrubSteps(d.accDy, 28);
+        d.accDy = remainingDyPx;
+        if (deltaSlides > 0) {
+          for (let i = 0; i < deltaSlides; i++) onNextSlide?.();
+        } else if (deltaSlides < 0) {
+          for (let i = 0; i < -deltaSlides; i++) onPrevSlide?.();
+        }
+        return;
+      }
+
       if (d.kind === 'eraseDrag') {
         const eraseMode = annotationSettings?.eraserMode ?? 'partial';
         if (annotationStore?.eraseAlongSegment(effectiveSlideId, d.lastSlidePt, slidePt, d.radiusPt, eraseMode)) {
@@ -2125,6 +2169,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       setIsPanningUi(false);
       if (d.kind === 'windowLevel') {
         setWlHud(null);
+        return;
+      }
+      if (d.kind === 'sliceScrub') {
+        setSliceScrubHud(false);
         return;
       }
 
@@ -2574,6 +2622,23 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }}
         >
           W/L · Brightness {Math.round(wlHud.brightness * 100)}% · Contrast {Math.round(wlHud.contrast * 100)}%
+        </div>
+      )}
+
+      {sliceScrubHud && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+            pointerEvents: 'none',
+            zIndex: 35,
+          }}
+        >
+          Slice Scrub · Drag vertically to step frames
         </div>
       )}
 

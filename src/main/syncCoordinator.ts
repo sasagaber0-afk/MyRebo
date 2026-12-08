@@ -194,7 +194,9 @@ export class MultiDisplaySyncCoordinator {
       (ev.type === 'viewport' ||
         ev.type === 'slide-nav' ||
         ev.type === 'slide-jump' ||
-        ev.type === 'pointer')
+        ev.type === 'pointer' ||
+        ev.type === 'whiteboard-toggle' ||
+        ev.type === 'split-toggle')
     ) {
       return { accepted: false, reason: 'operator-priority' };
     }

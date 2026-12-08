@@ -15,6 +15,13 @@ import {
 } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
+  computeReachDockPlacement,
+  type MedicalTouchMode,
+  type PalmStylusPolicy,
+  type ReachDockPreset,
+} from '@shared/smartBoardTouch';
+import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
+import {
   AnnotationStore,
   DEFAULT_ANNOTATION_SETTINGS,
   type AnnotationToolSettings,
@@ -91,6 +98,21 @@ export const AudienceView: React.FC = () => {
   const [fullScreenBrowserOpen, setFullScreenBrowserOpen] = useState(false);
   const [pdfReadyTick, setPdfReadyTick] = useState(0);
   const [annSettings, setAnnSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
+  const [reachDockPreset, setReachDockPreset] = useState<ReachDockPreset>(
+    DEFAULT_APP_SETTINGS.smartBoard.reachDockPreset ?? 'bottom'
+  );
+  const [medicalTouchMode, setMedicalTouchMode] = useState<MedicalTouchMode>(
+    DEFAULT_APP_SETTINGS.smartBoard.medicalTouchMode ?? 'navigate'
+  );
+  const [palmStylusPolicy, setPalmStylusPolicy] = useState<PalmStylusPolicy>(
+    DEFAULT_APP_SETTINGS.smartBoard.palmStylusPolicy ?? 'auto'
+  );
+  const [dockPlacement, setDockPlacement] = useState<ToolboxPlacementState>(() =>
+    computeReachDockPlacement('bottom', {
+      width: typeof window !== 'undefined' ? window.innerWidth || 1280 : 1280,
+      height: typeof window !== 'undefined' ? window.innerHeight || 720 : 720,
+    })
+  );
   const [localMirrorTick, setLocalMirrorTick] = useState(0);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     doc: SlideFlowDocument | null;
@@ -129,6 +151,16 @@ export const AudienceView: React.FC = () => {
       setAppSettings(s);
       setSlidePanelOpen(s.audiencePanel.defaultOpen);
       setSlidePanelMode(s.audiencePanel.defaultMode);
+      const nextPreset = s.smartBoard.reachDockPreset ?? 'bottom';
+      setReachDockPreset(nextPreset);
+      setMedicalTouchMode(s.smartBoard.medicalTouchMode ?? 'navigate');
+      setPalmStylusPolicy(s.smartBoard.palmStylusPolicy ?? 'auto');
+      setDockPlacement(
+        computeReachDockPlacement(nextPreset, {
+          width: window.innerWidth || 1280,
+          height: window.innerHeight || 720,
+        })
+      );
       setAnnSettings((prev) => ({
         ...prev,
         eraserMode: s.toolbox.defaultEraserMode,
@@ -137,6 +169,12 @@ export const AudienceView: React.FC = () => {
     });
     const unsubSettings = api.onSettingsChanged?.((updated) => {
       setAppSettings(updated);
+      if (updated.smartBoard.medicalTouchMode) {
+        setMedicalTouchMode(updated.smartBoard.medicalTouchMode);
+      }
+      if (updated.smartBoard.palmStylusPolicy) {
+        setPalmStylusPolicy(updated.smartBoard.palmStylusPolicy);
+      }
     });
     return () => {
       unsubSettings?.();
@@ -296,6 +334,24 @@ export const AudienceView: React.FC = () => {
 
   const isSplit = Boolean(effPState?.splitCompare?.active && !effPState?.whiteboard?.active);
   const paneW = isSplit ? Math.max(100, Math.floor(stageW / 2)) : stageW;
+
+  const effectiveSmartBoardSettings = useMemo(
+    () => ({
+      ...appSettings.smartBoard,
+      medicalTouchMode,
+      palmStylusPolicy,
+      reachDockPreset,
+      touchLock: medicalTouchMode === 'touch-lock' || appSettings.smartBoard.touchLock,
+    }),
+    [appSettings.smartBoard, medicalTouchMode, palmStylusPolicy, reachDockPreset]
+  );
+
+  const cycleReachDockPreset = useCallback(() => {
+    const order: ReachDockPreset[] = ['bottom', 'left', 'right', 'floating'];
+    const next = order[(order.indexOf(reachDockPreset) + 1) % order.length];
+    setReachDockPreset(next);
+    setDockPlacement(computeReachDockPlacement(next, { width: windowSize.w, height: windowSize.h }));
+  }, [reachDockPreset, windowSize.h, windowSize.w]);
 
   const audienceViewport: ViewportState = useMemo(() => {
     if (!effDoc) {
@@ -535,10 +591,16 @@ export const AudienceView: React.FC = () => {
                   }
                 : undefined
             }
-            smartBoardSettings={appSettings.smartBoard}
+            smartBoardSettings={effectiveSmartBoardSettings}
             gestureSettings={appSettings.gestures}
             onGestureAction={caps.canInteract ? handleAudienceGesture : undefined}
             radiologyFilter={effPState.radiologyFilter}
+            onRadiologyFilterChange={
+              caps.canInteract
+                ? (nextFilter) =>
+                    window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
+                : undefined
+            }
             hideAnnotations={effPState.annotationsVisible === false}
             whiteboard={effPState.whiteboard ?? null}
             laserPoint={effPState.showPointer ? effPState.laserPoint : null}
@@ -585,21 +647,23 @@ export const AudienceView: React.FC = () => {
       {panelPosition === 'right' && slidePanelElement}
       {panelPosition === 'bottom' && slidePanelElement}
 
-      {/* Top-Left Compact Interactive Board Pill (Slides Strip + Prev/Next) ONLY on interactive displays */}
+      {/* Ergonomic Lower-Reach Interactive Board Pill ONLY on interactive displays */}
       {caps.canInteract && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'fixed',
-            top: 12,
-            left: 14,
+            bottom: toolbarVisible && reachDockPreset === 'bottom' ? 84 : 16,
+            ...(reachDockPreset === 'left' ? { right: 14 } : { left: 14 }),
             zIndex: 80,
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: 6,
+            maxWidth: 'calc(100vw - 28px)',
           }}
         >
-          <div className="sf-dock sf-smartboard-large" style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div className="sf-dock sf-smartboard-large" style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="sf-btn sf-icon-btn"
@@ -621,25 +685,10 @@ export const AudienceView: React.FC = () => {
               title="Toggle Slide Browser Strip"
             >
               <LayoutGrid size={14} aria-hidden="true" />
-                <span className="sf-tabular">
-                  {effPState.currentSlideIndex + 1} / {effDoc.slides.length}
-                </span>
-              </button>
-              {effPState.controlAuthority && effPState.controlAuthority !== 'shared' && (
-                <span
-                  className="sf-hud-pill"
-                  style={{ fontSize: 10.5, padding: '2px 7px' }}
-                  title={
-                    effPState.controlAuthority === 'operator-priority'
-                      ? 'Operator controls navigation/camera; board ink still syncs'
-                      : 'Smart Board has priority control'
-                  }
-                >
-                  {effPState.controlAuthority === 'operator-priority'
-                    ? 'Operator Priority · Ink Active'
-                    : 'Board Priority'}
-                </span>
-              )}
+              <span className="sf-tabular">
+                {effPState.currentSlideIndex + 1} / {effDoc.slides.length}
+              </span>
+            </button>
             <button
               type="button"
               className="sf-btn sf-icon-btn"
@@ -650,6 +699,56 @@ export const AudienceView: React.FC = () => {
             >
               <ChevronRight size={16} aria-hidden="true" />
             </button>
+
+            <span className="sf-divider-v" />
+
+            {(
+              [
+                ['navigate', 'Nav'],
+                ['ink', 'Ink'],
+                ['wl-drag', 'W/L'],
+                ['slice-scrub', 'Scrub'],
+                ['touch-lock', 'Lock'],
+              ] as Array<[MedicalTouchMode, string]>
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                className="sf-btn"
+                aria-pressed={medicalTouchMode === m}
+                onClick={() => setMedicalTouchMode(m)}
+                style={{ fontSize: 11, padding: '3px 7px' }}
+                title={`Medical Touch Mode: ${m}`}
+              >
+                {label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline"
+              onClick={cycleReachDockPreset}
+              style={{ fontSize: 11, padding: '3px 7px' }}
+              title="Cycle Ergonomic Reach Dock Position"
+            >
+              Dock: {reachDockPreset}
+            </button>
+
+            {effPState.controlAuthority && effPState.controlAuthority !== 'shared' && (
+              <span
+                className="sf-hud-pill"
+                style={{ fontSize: 10.5, padding: '2px 7px' }}
+                title={
+                  effPState.controlAuthority === 'operator-priority'
+                    ? 'Operator controls navigation/camera; board ink still syncs'
+                    : 'Smart Board has priority control'
+                }
+              >
+                {effPState.controlAuthority === 'operator-priority'
+                  ? 'Operator Priority · Ink Active'
+                  : 'Board Priority'}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -660,8 +759,15 @@ export const AudienceView: React.FC = () => {
           visible={toolbarVisible}
           onToggleVisible={() => setToolbarVisible((v) => !v)}
           defaultBottomPx={20}
+          placement={dockPlacement}
+          onChangePlacement={setDockPlacement}
           smartBoardMode
-          smartBoardSettings={appSettings.smartBoard}
+          smartBoardSettings={effectiveSmartBoardSettings}
+          onChangeSmartBoardSettings={(patch) => {
+            if (patch.touchLock !== undefined) {
+              setMedicalTouchMode(patch.touchLock ? 'touch-lock' : 'navigate');
+            }
+          }}
           settings={annSettings}
           onChange={setAnnSettings}
           canUndo
@@ -675,6 +781,23 @@ export const AudienceView: React.FC = () => {
             })
           }
           radiologyFilter={effPState.radiologyFilter}
+          onRadiologyFilterChange={(nextFilter) =>
+            window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
+          }
+          annotationsVisible={effPState.annotationsVisible !== false}
+          onToggleAnnotationsVisible={() =>
+            window.slideflow?.sendAudienceInput({
+              type: 'annotations-visible',
+              visible: effPState.annotationsVisible === false,
+            })
+          }
+          whiteboard={effPState.whiteboard}
+          onToggleWhiteboard={() => window.slideflow?.sendAudienceInput({ type: 'whiteboard-toggle' })}
+          splitActive={Boolean(effPState.splitCompare?.active)}
+          onToggleSplitCompare={() => window.slideflow?.sendAudienceInput({ type: 'split-toggle' })}
+          onRevealAllPins={(revealed) =>
+            window.slideflow?.sendAudienceInput({ type: 'pins-reveal-all', revealed })
+          }
         />
       )}
 

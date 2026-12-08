@@ -154,7 +154,12 @@ export type AudienceInputPayload =
   | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport }
   | { type: 'slide-nav'; delta: 1 | -1 }
   | { type: 'slide-jump'; index: number }
-  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null };
+  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null }
+  | { type: 'radiology-filter'; filter: RadiologyFilter }
+  | { type: 'annotations-visible'; visible: boolean }
+  | { type: 'whiteboard-toggle'; active?: boolean }
+  | { type: 'split-toggle'; active?: boolean }
+  | { type: 'pins-reveal-all'; revealed: boolean };
 
 export type AudienceInputEvent = AudienceInputPayload & {
   source?: ControlSourceRole;

@@ -23,6 +23,12 @@ import type {
 } from '@shared/controlsModes';
 import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
+import {
+  computeReachDockPlacement,
+  type MedicalTouchMode,
+  type PalmStylusPolicy,
+  type ReachDockPreset,
+} from '@shared/smartBoardTouch';
 import type { ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import type { SlideRenderer } from '@engine/renderer/slideRenderer';
@@ -522,6 +528,100 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                   bottomOffsetPx={toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 92 : 18}
                 />
               )}
+
+              {/* Lower-Reach Medical Touch & Dock Placement Bar */}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="sf-dock"
+                style={{
+                  position: 'absolute',
+                  ...(smartBoardSettings.reachDockPreset === 'left' ? { right: 14 } : { left: 14 }),
+                  bottom: toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 84 : 16,
+                  zIndex: 42,
+                  padding: '4px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  flexWrap: 'wrap',
+                  maxWidth: 'calc(100% - 28px)',
+                }}
+              >
+                {(
+                  [
+                    ['navigate', 'Nav'],
+                    ['ink', 'Ink'],
+                    ['wl-drag', 'W/L'],
+                    ['slice-scrub', 'Scrub'],
+                    ['touch-lock', 'Lock'],
+                  ] as Array<[MedicalTouchMode, string]>
+                ).map(([m, label]) => {
+                  const active = (smartBoardSettings.medicalTouchMode ?? 'navigate') === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      className="sf-btn"
+                      aria-pressed={active}
+                      onClick={() =>
+                        onChangeSmartBoardSettings({
+                          medicalTouchMode: m,
+                          touchLock: m === 'touch-lock',
+                        })
+                      }
+                      style={{ fontSize: 11, padding: '3px 7px' }}
+                      title={`Medical Touch Mode: ${m}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+
+                <span className="sf-divider-v" />
+
+                <select
+                  aria-label="Reach dock position"
+                  className="sf-btn"
+                  value={smartBoardSettings.reachDockPreset ?? 'bottom'}
+                  onChange={(e) => {
+                    const nextPreset = e.target.value as ReachDockPreset;
+                    onChangeSmartBoardSettings({ reachMode: true, reachDockPreset: nextPreset });
+                    onChangeToolboxPlacement(
+                      computeReachDockPlacement(nextPreset, {
+                        width: window.innerWidth || 1280,
+                        height: window.innerHeight || 720,
+                      })
+                    );
+                  }}
+                  style={{ fontSize: 11, padding: '2px 6px', height: 26 }}
+                  title="Reach Mode dock position"
+                >
+                  <option value="bottom">Dock: Bottom</option>
+                  <option value="left">Dock: Left</option>
+                  <option value="right">Dock: Right</option>
+                  <option value="floating">Dock: Float</option>
+                </select>
+
+                <select
+                  aria-label="Palm and stylus handling"
+                  className="sf-btn"
+                  value={smartBoardSettings.palmStylusPolicy ?? 'auto'}
+                  onChange={(e) => {
+                    const nextPolicy = e.target.value as PalmStylusPolicy;
+                    onChangeSmartBoardSettings({
+                      palmStylusPolicy: nextPolicy,
+                      stylusOnlyInk:
+                        nextPolicy === 'stylus-ink-finger-pan' || nextPolicy === 'strict-stylus-only',
+                    });
+                  }}
+                  style={{ fontSize: 11, padding: '2px 6px', height: 26 }}
+                  title="Configure how finger touch vs stylus behaves"
+                >
+                  <option value="auto">Auto Palm/Stylus</option>
+                  <option value="stylus-ink-finger-pan">Stylus Ink · Finger Pan</option>
+                  <option value="touch-and-stylus">Touch &amp; Stylus Ink</option>
+                  <option value="strict-stylus-only">Strict Stylus Only</option>
+                </select>
+              </div>
             </div>
           )}
         </div>

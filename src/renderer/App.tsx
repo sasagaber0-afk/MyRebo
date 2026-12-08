@@ -1409,6 +1409,7 @@ export const App: React.FC = () => {
   activeSlideIndexRef.current = activeSession.activeSlideIndex;
   const annotationSettingsRef = useRef(annotationSettings);
   annotationSettingsRef.current = annotationSettings;
+  const updateSplitCompareRef = useRef<(patch: Partial<SplitCompareState>) => void>(() => {});
 
   // Subscribe to multi-display Audience metrics & interactive Smart Board input events
   useEffect(() => {
@@ -1505,6 +1506,31 @@ export const App: React.FC = () => {
         }
       } else if (ev.type === 'pointer') {
         handlePointerActivity(ev.kind, ev.pt);
+      } else if (ev.type === 'radiology-filter') {
+        setRadiologyFilter(ev.filter);
+      } else if (ev.type === 'annotations-visible') {
+        setAnnotationsVisible(ev.visible);
+      } else if (ev.type === 'whiteboard-toggle') {
+        setWhiteboard((w) => ({
+          ...w,
+          active: ev.active !== undefined ? ev.active : !w.active,
+        }));
+      } else if (ev.type === 'split-toggle') {
+        updateSplitCompareRef.current({
+          active: ev.active !== undefined ? ev.active : !splitCompareRef.current.active,
+        });
+      } else if (ev.type === 'pins-reveal-all') {
+        const curSlide =
+          activeDocRef.current.slides[activeSlideIndexRef.current] ?? activeDocRef.current.slides[0];
+        const targetId = whiteboardRef.current.active ? '__whiteboard__' : curSlide.id;
+        annotationStore.setAllPinsRevealed(targetId, ev.revealed);
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: targetId,
+          items: annotationStore.getVisibleForSlide(targetId),
+          author: 'board',
+        });
+        setAnnotationsVersion((v) => v + 1);
       }
     });
     return () => {
@@ -1645,6 +1671,7 @@ export const App: React.FC = () => {
     },
     [activeDoc.slides.length, activeSession.activeSlideIndex, updateActiveSplitPane]
   );
+  updateSplitCompareRef.current = updateSplitCompare;
 
   const handlePrimaryViewportChange = useCallback(
     (nextVp: ViewportState) => {
