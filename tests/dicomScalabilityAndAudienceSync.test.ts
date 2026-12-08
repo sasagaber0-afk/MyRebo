@@ -858,16 +858,18 @@ describe('DICOM Scalability, Cache Restoration, & Authorized Audience Streaming 
     expect(wrongWin.code).toBe('UNAUTHORIZED');
 
     // IPC channel policy check: Audience blocked from Studio DICOM management channels; Studio blocked from Audience status channel
-    const distIndexPath = '/app/dist/index.html';
+    const { pathToFileURL } = await import('node:url');
+    const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
+    const baseUrl = pathToFileURL(distIndexPath).href;
     const studioWin = {
       id: 1,
       isDestroyed: () => false,
-      webContents: { id: 10, isDestroyed: () => false, mainFrame: { url: 'file:///app/dist/index.html', parent: null } },
+      webContents: { id: 10, isDestroyed: () => false, mainFrame: { url: baseUrl, parent: null } },
     };
     const audienceWin = {
       id: 2,
       isDestroyed: () => false,
-      webContents: { id: 20, isDestroyed: () => false, mainFrame: { url: 'file:///app/dist/index.html#audience', parent: null } },
+      webContents: { id: 20, isDestroyed: () => false, mainFrame: { url: `${baseUrl}#audience`, parent: null } },
     };
     const guard = new IpcAuthorizationGuard({
       getStudioWindow: () => studioWin,
