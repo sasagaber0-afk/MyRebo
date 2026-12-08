@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), and 9 (Volumetric Imaging & MPR) Complete → Planning Phase 10 (Performance & Refactoring)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), 9 (`f8ce43f`), and 10 (Performance & Refactoring) Complete → Planning Phase 11 (Windows & macOS Readiness)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,14 +12,26 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–9) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–9 completely. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–10) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–10 completely. |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 9 — Volumetric Imaging & MPR — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 10 — Performance & Refactoring — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Extracted domain state and resource lifecycle helpers out of `src/renderer/App.tsx` (`5409` → `5239` lines) into `src/renderer/hooks/welcomeDoc.ts` (`OpenDocSession`, `createWelcomeShowcaseDoc`), `src/renderer/hooks/useMediaPlayback.ts` (`mediaStates`, `mediaStatesRef`, `handleMediaCommand`, `applyBoardMediaCommand`), and `src/renderer/hooks/useDicomClinicalState.ts` (`dicomWindowLevel`, `dicomPrivacyMask`, `calibrationsBySlide`, `teachingCase`, `mprOpen`, `handleExportAnonymizedDicom`, `releaseDocRuntimeResources`, `releaseAllDocRuntimeResources`).
+  - Configured `React.lazy` + `<React.Suspense fallback={null}>` code-splitting in `src/renderer/App.tsx` (`SmartBoardWorkspace` `14.06 kB`, `MprViewer` `9.45 kB`, `TeachingCasePanel` `6.05 kB`) and acyclic `manualChunks` in `vite.config.ts` (`icons` `50.77 kB`, `dicom` `69.35 kB`, `jszip` `97.30 kB`, `xml-zlib` `109.88 kB`, `engine-core` `112.76 kB`, `react-vendor` `223.32 kB`, `pdfjs` `334.09 kB`, `pdflib` `382.35 kB`), cutting entry `dist/assets/index-*.js` from `809.85 kB` (`221.90 kB` gzip) down to `475.12 kB` (`120.36 kB` gzip) with zero circular chunk or `> 500 kB` Vite warnings.
+  - Added `tests/performanceAndLeaks.test.ts` verifying 120-slide PPTX export/parse/search latency (`< 5000ms`), `512×512` 16-bit DICOM LUT render (`< 150ms`), `256×256×20` 3D MPR volume construction + multiplanar/MIP extraction (`< 500ms`), 8-document DICOM/MPR open-close churn cleanup (`sliceCount === 0`, `rawFileCount === 0`, `totalBytes === 0`, `getMprVolumeCacheCount() === 0`), and `LRUBitmapCache` capacity eviction + prefix invalidation.
+- **Independent Review & Verification Results:**
+  - Verified `git diff --check` clean, `package.json` & `package-lock.json` untouched (`0` added deps), and `React.lazy` / `manualChunks` build produces zero Rollup circular chunk or `> 500 kB` warnings.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`25 / 25` test files passed · `186 / 186` tests passed** (2.92s).
+  - `npm run build`: PASS (`vite build` 2.58s + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 351`).
+
+### [2026-12-08] Phase 9 — Volumetric Imaging & MPR — Completed, Reviewed & Checkpointed (`f8ce43f`)
 - **Completed Work:**
   - Created `src/engine/dicom/mprVolume.ts` (`validateSeriesForMpr`, `buildMprVolumeFromSlices`, `extractMprPlaneRgba`, `mapPlaneClickToCursor`, `sampleMprCursorHu`, bounded LRU `getOrBuildMprVolume`, `releaseMprVolume`, `getMprVolumeCacheCount`).
   - Built `src/renderer/components/MprViewer.tsx` (`MprPlanePane` + 3-pane Axial/Coronal/Sagittal grid, aspect-ratio-preserving canvas layout, color-coded synchronized 3D crosshairs & reference lines, Slice/MIP/MinIP/Avg slab controls `1–30 mm`, wheel slice scroll, right-drag 16-bit W/L across all 3 planes, and clean 2D fallback notice for incompatible series).
@@ -160,7 +172,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 24 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 25 test suites (`186` tests) & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -168,4 +180,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 10 (Performance & Refactoring — quantitative profiling benchmarks, extracting domain hooks/utilities out of `App.tsx`, and large PDF/PPTX/DICOM series stress & leak regression tests).
+1. Plan and execute Phase 11 (Windows & macOS Readiness — Win10/11 x64 NSIS packaging/associations/Unicode/mixed-DPI/touch/updater verification, CI workflow hardening, macOS regression preservation & SmartScreen/signing status clarity).

@@ -61,22 +61,9 @@ import {
   type UpdateStateSnapshot,
   type WhiteboardState,
 } from '@shared/ipc';
-import {
-  getEffectivePixelSpacing,
-  type DicomWindowLevel,
-} from '@shared/dicomModel';
-import {
-  createDefaultTeachingCase,
-  findNearestSlideByPatientZ,
-  type TeachingCaseData,
-} from '@shared/clinicalTools';
+import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
-import {
-  applyMediaCommand,
-  inferMediaMimeType,
-  type MediaControlCommand,
-  type MediaPlaybackState,
-} from '@shared/mediaPlayback';
+import { inferMediaMimeType } from '@shared/mediaPlayback';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
@@ -121,12 +108,10 @@ import {
   setSlideHidden,
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
-import { scrubDicomMetadataBytes } from '@engine/dicom/dicomParser';
-import { computeAutoWindowLevel, dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
-import { releaseMprVolume } from '@engine/dicom/mprVolume';
+import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
 import { loadDicomFilesIntoDocument } from '@engine/dicom/dicomSeries';
 import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
-import { acquirePdfLease, getPdfBase64, releaseAllPdfBundles, releasePdfBundle } from '@engine/parser/pdfParser';
+import { acquirePdfLease, getPdfBase64, releasePdfBundle } from '@engine/parser/pdfParser';
 import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
 import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import { exportDocumentToPptxBase64 } from '@engine/serializer/pptxWriter';
@@ -147,7 +132,6 @@ import { BottomBar } from './components/BottomBar';
 import { DicomToolbarStrip } from './components/DicomToolbarStrip';
 import { FullScreenSlideBrowser } from './components/FullScreenSlideBrowser';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
-import { MprViewer } from './components/MprViewer';
 import {
   DisplayManagerDialog,
   ExportDialog,
@@ -163,118 +147,24 @@ import { PresenterDashboard } from './components/PresenterDashboard';
 import { QuickSmartBoardDock } from './components/QuickSmartBoardDock';
 import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
-import { SmartBoardWorkspace } from './components/SmartBoardWorkspace';
-import { TeachingCasePanel } from './components/TeachingCasePanel';
 import { TopBar } from './components/TopBar';
+import { createWelcomeShowcaseDoc, type OpenDocSession } from './hooks/welcomeDoc';
+import { useMediaPlayback } from './hooks/useMediaPlayback';
+import {
+  releaseAllDocRuntimeResources,
+  releaseDocRuntimeResources,
+  useDicomClinicalState,
+} from './hooks/useDicomClinicalState';
 
-interface OpenDocSession {
-  doc: SlideFlowDocument;
-  history: HistoryManager;
-  activeSlideIndex: number;
-  selectedSlideIds: string[];
-  selectedElementIds: string[];
-}
-
-function createWelcomeShowcaseDoc(): SlideFlowDocument {
-  const doc = createBlankDocument('SlideFlow Studio Showcase');
-  const s1 = doc.slides[0];
-  s1.title = 'Welcome to SlideFlow Studio';
-  s1.background = {
-    type: 'gradient',
-    color: '#0F172A',
-    gradientAngle: 135,
-    gradientStops: [
-      { offset: 0, color: '#0F172A' },
-      { offset: 1, color: '#1E3A8A' },
-    ],
-    opacity: 1,
-  };
-  s1.elements = [
-    createTextElement(64, 130, 832, 86, 'SlideFlow Studio', {
-      fontSize: 50,
-      bold: true,
-      color: '#FFFFFF',
-      align: 'center',
-      placeholderType: 'ctrTitle',
-    }),
-    createTextElement(
-      110,
-      236,
-      740,
-      74,
-      'Professional PowerPoint Reader, 10%–3600% Vector Zoom, Smart Board, Multi-Display Presenter & Lightweight Editor',
-      {
-        fontSize: 20,
-        color: '#BFDBFE',
-        align: 'center',
-        placeholderType: 'subTitle',
-      }
-    ),
-    createShapeElement('roundRect', 320, 344, 320, 56, '#3B82F6', '#60A5FA'),
-  ];
-  const badgeShape = s1.elements[2];
-  if (badgeShape.type === 'shape') {
-    badgeShape.paragraphs = [
-      {
-        id: makeId('p'),
-        align: 'center',
-        listType: 'none',
-        level: 0,
-        lineSpacing: 1.2,
-        spaceBefore: 0,
-        spaceAfter: 0,
-        runs: [
-          {
-            id: makeId('r'),
-            text: 'Scroll / Pinch up to 3600% · Switch Modes Above',
-            fontFamily: 'Inter',
-            fontSize: 13,
-            bold: true,
-            color: '#FFFFFF',
-          },
-        ],
-      },
-    ];
-  }
-  s1.notes =
-    'Welcome to SlideFlow Studio!\n\nTry zooming up to 3600% with the mouse wheel or trackpad pinch, or switch to Edit Mode, Smart Board Mode, or Presenter Mode.';
-
-  const add2 = addSlideAt(doc, 'titleAndContent', 1);
-  const s2 = add2.doc.slides[1];
-  s2.title = 'Vector Precision & Architecture';
-  s2.elements = [
-    createTextElement(56, 36, 848, 56, 'Architecture & Vector Zoom Pipeline', {
-      fontSize: 30,
-      bold: true,
-      placeholderType: 'title',
-    }),
-    createShapeElement('diagramProcess', 56, 120, 848, 160, '#2563EB', '#1D4ED8'),
-    {
-      id: makeId('cht'),
-      type: 'chart',
-      name: 'Zoom Clarity Benchmark',
-      x: 56,
-      y: 300,
-      width: 480,
-      height: 200,
-      rotation: 0,
-      opacity: 1,
-      chartKind: 'column',
-      title: 'Frame Time (ms) Across Zoom Levels',
-      categories: ['10%', '100%', '800%', '2400%', '3600%'],
-      series: [
-        { name: 'Vector Viewport Engine', color: '#3B82F6', values: [2.1, 2.8, 3.0, 2.6, 2.4] },
-      ],
-    },
-    createTextElement(560, 304, 344, 196, '• Viewport-clipped vector rendering\n• Image pyramid mipmap caching\n• Independent Audience Display\n• Non-destructive PPTX round-trip\n• Full Undo / Redo history', {
-      fontSize: 16,
-      color: '#1E293B',
-    }),
-  ];
-  s2.notes = 'Slide 2 demonstrates vector diagrams, charts, and viewport-culled rendering.';
-  add2.doc.dirty = false;
-  return add2.doc;
-}
+const MprViewer = React.lazy(() =>
+  import('./components/MprViewer').then((m) => ({ default: m.MprViewer }))
+);
+const SmartBoardWorkspace = React.lazy(() =>
+  import('./components/SmartBoardWorkspace').then((m) => ({ default: m.SmartBoardWorkspace }))
+);
+const TeachingCasePanel = React.lazy(() =>
+  import('./components/TeachingCasePanel').then((m) => ({ default: m.TeachingCasePanel }))
+);
 
 export const App: React.FC = () => {
   const renderer = useMemo(() => new SlideRenderer(), []);
@@ -345,8 +235,6 @@ export const App: React.FC = () => {
   const [rightPanelWidth, setRightPanelWidth] = useState(290);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const [radiologyFilter, setRadiologyFilter] = useState<RadiologyFilter>(DEFAULT_RADIOLOGY_FILTER);
-  const [dicomWindowLevel, setDicomWindowLevel] = useState<DicomWindowLevel | null>(null);
-  const [dicomPrivacyMask, setDicomPrivacyMask] = useState(true);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
@@ -367,11 +255,6 @@ export const App: React.FC = () => {
   const [cameraBookmarksBySlide, setCameraBookmarksBySlide] = useState<Record<string, CameraBookmark[]>>({});
   const [calibratingRuler, setCalibratingRuler] = useState(false);
   const [calibrateTargetMm, setCalibrateTargetMm] = useState(50);
-  const [calibrationsBySlide, setCalibrationsBySlide] = useState<Record<string, number>>({});
-  const [teachingCaseOpen, setTeachingCaseOpen] = useState(false);
-  const [teachingCase, setTeachingCase] = useState<TeachingCaseData>(() => createDefaultTeachingCase());
-  const [mprOpen, setMprOpen] = useState(false);
-  const [mediaStates, setMediaStates] = useState<Record<string, MediaPlaybackState>>({});
   const spaceHeldRef = useRef(false);
   const spaceUsedForPanRef = useRef(false);
   const cameraAnimRef = useRef<number | null>(null);
@@ -463,6 +346,38 @@ export const App: React.FC = () => {
     const t = window.setTimeout(() => setStatusToast(null), toastDurationRef.current);
     return () => window.clearTimeout(t);
   }, [statusToast]);
+
+  const {
+    mediaStates,
+    mediaStatesRef,
+    handleMediaCommand,
+    applyBoardMediaCommand,
+  } = useMediaPlayback();
+
+  const {
+    dicomWindowLevel,
+    setDicomWindowLevel,
+    dicomWindowLevelRef,
+    dicomPrivacyMask,
+    setDicomPrivacyMask,
+    dicomPrivacyMaskRef,
+    calibrationsBySlide,
+    setCalibrationsBySlide,
+    calibrationsBySlideRef,
+    teachingCaseOpen,
+    setTeachingCaseOpen,
+    teachingCase,
+    setTeachingCase,
+    teachingCaseRef,
+    mprOpen,
+    setMprOpen,
+    handleExportAnonymizedDicom,
+  } = useDicomClinicalState({
+    activeDoc,
+    activeSlide,
+    setAnnotationSettings,
+    showToast,
+  });
 
   // Block accidental Chromium page-level Ctrl+Wheel zoom anywhere outside SlideCanvas
   useEffect(() => {
@@ -589,14 +504,7 @@ export const App: React.FC = () => {
   // (Not in React effect cleanup, which React StrictMode replays in development without unloading the renderer)
   useEffect(() => {
     const onBeforeUnload = () => {
-      sharedThumbnailService.clear();
-      for (const s of sessionsRef.current) {
-        if (s.doc.sourceFormat === 'dicom') {
-          dicomRuntimeStore.releaseDocument(s.doc.id);
-          releaseMprVolume(s.doc.id);
-        }
-      }
-      void releaseAllPdfBundles({ force: true });
+      releaseAllDocRuntimeResources(sessionsRef.current.map((s) => s.doc));
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
@@ -725,12 +633,6 @@ export const App: React.FC = () => {
   displayPrefsRef.current = displayPrefs;
   const radiologyFilterRef = useRef(radiologyFilter);
   radiologyFilterRef.current = radiologyFilter;
-  const dicomWindowLevelRef = useRef(dicomWindowLevel);
-  dicomWindowLevelRef.current = dicomWindowLevel;
-  const dicomPrivacyMaskRef = useRef(dicomPrivacyMask);
-  dicomPrivacyMaskRef.current = dicomPrivacyMask;
-  const mediaStatesRef = useRef(mediaStates);
-  mediaStatesRef.current = mediaStates;
   const annotationsVisibleRef = useRef(annotationsVisible);
   annotationsVisibleRef.current = annotationsVisible;
   const whiteboardRef = useRef(whiteboard);
@@ -739,10 +641,6 @@ export const App: React.FC = () => {
   splitCompareRef.current = splitCompare;
   const mmPerPtRef = useRef(annotationSettings.mmPerPt);
   mmPerPtRef.current = annotationSettings.mmPerPt;
-  const calibrationsBySlideRef = useRef(calibrationsBySlide);
-  calibrationsBySlideRef.current = calibrationsBySlide;
-  const teachingCaseRef = useRef(teachingCase);
-  teachingCaseRef.current = teachingCase;
   const compareViewportRef = useRef(compareViewport);
   compareViewportRef.current = compareViewport;
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 480, y: 270 });
@@ -1096,40 +994,6 @@ export const App: React.FC = () => {
     mediaStates,
   ]);
 
-  useEffect(() => {
-    const firstSlice = activeDoc.slides[0];
-    if (activeDoc.sourceFormat === 'dicom' && firstSlice?.dicomMeta) {
-      const entry = dicomRuntimeStore.getSlice(activeDoc.id, firstSlice.dicomMeta.sliceKey);
-      setDicomWindowLevel(computeAutoWindowLevel(entry?.pixels, firstSlice.dicomMeta));
-    } else {
-      setDicomWindowLevel(null);
-      setMprOpen(false);
-    }
-  }, [activeDoc.id, activeDoc.sourceFormat, activeDoc.slides]);
-
-  useEffect(() => {
-    const savedPerSlide = calibrationsBySlide[activeSlide.id];
-    if (savedPerSlide && savedPerSlide > 0) {
-      setAnnotationSettings((prev) => (prev.mmPerPt === savedPerSlide ? prev : { ...prev, mmPerPt: savedPerSlide }));
-      return;
-    }
-    const sp = getEffectivePixelSpacing(activeSlide.dicomMeta);
-    if (activeDoc.sourceFormat === 'dicom' && sp && activeSlide.dicomMeta) {
-      const nextMmPerPt = (sp[1] * activeSlide.dicomMeta.columns) / Math.max(1, activeDoc.slideWidth);
-      setCalibrationsBySlide((prev) => (prev[activeSlide.id] === nextMmPerPt ? prev : { ...prev, [activeSlide.id]: nextMmPerPt }));
-      setAnnotationSettings((prev) => (prev.mmPerPt === nextMmPerPt ? prev : { ...prev, mmPerPt: nextMmPerPt }));
-    } else {
-      setAnnotationSettings((prev) => (prev.mmPerPt === null ? prev : { ...prev, mmPerPt: null }));
-    }
-  }, [
-    activeDoc.id,
-    activeDoc.sourceFormat,
-    activeDoc.slideWidth,
-    activeSlide.id,
-    activeSlide.dicomMeta,
-    calibrationsBySlide,
-  ]);
-
   const compareDoc = useMemo(
     () =>
       (splitCompare.compareDocId
@@ -1256,33 +1120,6 @@ export const App: React.FC = () => {
       showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [showToast, syncSessionSwitch]);
-
-  const handleExportAnonymizedDicom = useCallback(async () => {
-    if (!window.slideflow || activeDoc.sourceFormat !== 'dicom' || !activeSlide.dicomMeta) {
-      return;
-    }
-    const raw = dicomRuntimeStore.getRawFileBytes(activeDoc.id, activeSlide.dicomMeta.fileName);
-    if (!raw) {
-      showToast('Original DICOM bytes unavailable for header scrubbing.');
-      return;
-    }
-    const { bytes, scrubbedTags, burnedInWarning } = scrubDicomMetadataBytes(raw);
-    const baseName = activeSlide.dicomMeta.fileName.split('/').pop() || 'slice.dcm';
-    const outName = baseName.toLowerCase().endsWith('.dcm') ? `anon_${baseName}` : `anon_${baseName}.dcm`;
-    const saved = await window.slideflow.saveFileDialog({
-      defaultPath: outName,
-      base64: uint8ArrayToBase64(bytes),
-      filters: [{ name: 'DICOM Medical Image', extensions: ['dcm'] }],
-    });
-    if (saved) {
-      showToast(
-        burnedInWarning
-          ? `Exported ${saved.fileName} (${scrubbedTags.length} PHI tags scrubbed). Warning: US/SC/Burned-in images may still have text inside pixels!`
-          : `Exported anonymized DICOM "${saved.fileName}" (${scrubbedTags.length} header PHI tag(s) scrubbed).`,
-        burnedInWarning ? 7500 : 4500
-      );
-    }
-  }, [activeDoc.id, activeDoc.sourceFormat, activeSlide.dicomMeta, showToast]);
 
   const handleSaveAs = useCallback(async () => {
     try {
@@ -1727,10 +1564,7 @@ export const App: React.FC = () => {
         });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'media-command') {
-        setMediaStates((prev) => ({
-          ...prev,
-          [ev.command.elementId]: applyMediaCommand(prev[ev.command.elementId], ev.command, 'board'),
-        }));
+        applyBoardMediaCommand(ev.command);
       } else if (ev.type === 'dicom-window-level') {
         setDicomWindowLevel(ev.windowLevel);
       } else if (ev.type === 'dicom-privacy') {
@@ -1741,7 +1575,7 @@ export const App: React.FC = () => {
       unsubMetrics();
       unsubInput();
     };
-  }, [annotationStore, applyViewportAndMirror, handlePointerActivity, queueAnnotationDelta]);
+  }, [annotationStore, applyBoardMediaCommand, applyViewportAndMirror, handlePointerActivity, queueAnnotationDelta]);
 
   const toggleFavoriteSlide = useCallback(
     (slideId: string) => {
@@ -2465,13 +2299,6 @@ export const App: React.FC = () => {
     },
     [commitDocMutation, activeSession.activeSlideIndex]
   );
-
-  const handleMediaCommand = useCallback((command: MediaControlCommand) => {
-    setMediaStates((prev) => ({
-      ...prev,
-      [command.elementId]: applyMediaCommand(prev[command.elementId], command, 'operator'),
-    }));
-  }, []);
 
   const handleInsertMediaFile = useCallback(
     async (file: FileOpenResult) => {
@@ -3510,13 +3337,10 @@ export const App: React.FC = () => {
           const closingSession = sessions.find((s) => s.doc.id === id);
           const remaining = sessions.filter((s) => s.doc.id !== id);
           setSessions(remaining);
-          sharedThumbnailService.invalidateDoc(id);
-          if (closingSession?.doc.sourceFormat === 'pdf') {
-            void releasePdfBundle(id);
-          }
-          if (closingSession?.doc.sourceFormat === 'dicom') {
-            dicomRuntimeStore.releaseDocument(id);
-            releaseMprVolume(id);
+          if (closingSession) {
+            releaseDocRuntimeResources(closingSession.doc);
+          } else {
+            sharedThumbnailService.invalidateDoc(id);
           }
           if (closingSession?.doc.fileToken) {
             void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
@@ -3952,7 +3776,8 @@ export const App: React.FC = () => {
           />
         </div>
       ) : mode === 'smartboard' ? (
-        <SmartBoardWorkspace
+        <React.Suspense fallback={null}>
+          <SmartBoardWorkspace
           doc={activeDoc}
           slideIndex={activeSession.activeSlideIndex}
           renderer={renderer}
@@ -4033,7 +3858,8 @@ export const App: React.FC = () => {
           onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
           onSwapSplitPanes={handleSwapSplitPanes}
           onNotify={showToast}
-        />
+          />
+        </React.Suspense>
       ) : (
         /* READING OR EDIT MODE WORKSPACE */
         <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
@@ -4398,13 +4224,15 @@ export const App: React.FC = () => {
               />
             )}
             {mprOpen && activeDoc.sourceFormat === 'dicom' && mode === 'reading' ? (
-              <MprViewer
-                doc={activeDoc}
-                activeSlideIndex={activeSession.activeSlideIndex}
-                windowLevel={dicomWindowLevel}
-                onChangeWindowLevel={setDicomWindowLevel}
-                onExitMpr={() => setMprOpen(false)}
-              />
+              <React.Suspense fallback={null}>
+                <MprViewer
+                  doc={activeDoc}
+                  activeSlideIndex={activeSession.activeSlideIndex}
+                  windowLevel={dicomWindowLevel}
+                  onChangeWindowLevel={setDicomWindowLevel}
+                  onExitMpr={() => setMprOpen(false)}
+                />
+              </React.Suspense>
             ) : (
             <div
               ref={splitContainerRef}
@@ -4942,7 +4770,8 @@ export const App: React.FC = () => {
           </main>
 
           {teachingCaseOpen && (
-            <TeachingCasePanel
+            <React.Suspense fallback={null}>
+              <TeachingCasePanel
               teachingCase={teachingCase}
               currentSlideIndex={activeSession.activeSlideIndex}
               onChange={setTeachingCase}
@@ -4972,7 +4801,8 @@ export const App: React.FC = () => {
                 }
               }}
               onClose={() => setTeachingCaseOpen(false)}
-            />
+              />
+            </React.Suspense>
           )}
 
           {rightPanelOpen && (

@@ -77,10 +77,38 @@ export default defineConfig({
     target: 'chrome134',
     rollupOptions: {
       output: {
-        manualChunks: {
-          pdfjs: ['pdfjs-dist'],
-          pdflib: ['pdf-lib'],
-          jszip: ['jszip'],
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (
+            normalized.includes('/node_modules/@xmldom/') ||
+            normalized.includes('/node_modules/pako/')
+          ) {
+            return 'xml-zlib';
+          }
+          if (normalized.includes('/node_modules/pdfjs-dist/')) return 'pdfjs';
+          if (normalized.includes('/node_modules/pdf-lib/')) return 'pdflib';
+          if (normalized.includes('/node_modules/jszip/')) return 'jszip';
+          if (normalized.includes('/node_modules/lucide-react/')) return 'icons';
+          if (normalized.includes('/src/engine/dicom/')) return 'dicom';
+          if (
+            normalized.includes('/src/engine/renderer/') ||
+            normalized.includes('/src/engine/annotations/') ||
+            normalized.includes('/src/engine/editor/') ||
+            normalized.includes('/src/engine/zoom/') ||
+            normalized.includes('/src/engine/document/') ||
+            normalized.includes('/src/engine/export/') ||
+            normalized.includes('/src/engine/media/')
+          ) {
+            return 'engine-core';
+          }
+          return undefined;
         },
       },
     },
