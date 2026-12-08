@@ -230,6 +230,7 @@ export interface DicomReadStudyFileResult {
     | 'UNAUTHORIZED'
     | 'NOT_FOUND'
     | 'SYMLINK_ESCAPE'
+    | 'SOURCE_MODIFIED'
     | 'CANCELLED'
     | 'RELAY_FAILED'
     | 'LIMIT_EXCEEDED';
@@ -247,7 +248,7 @@ export interface DicomVerifyStudyManifestResult {
   verifiedFileCount: number;
   missingFiles: string[];
   totalBytes: number;
-  code?: 'STALE_SYNC_GENERATION' | 'UNAUTHORIZED' | 'NOT_FOUND';
+  code?: 'STALE_SYNC_GENERATION' | 'UNAUTHORIZED' | 'NOT_FOUND' | 'SOURCE_MODIFIED';
   message?: string;
 }
 

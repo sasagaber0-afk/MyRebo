@@ -295,6 +295,7 @@ interface InFlightFileDecodeJob {
   abortController: AbortController;
   waiters: Set<InFlightWaiter>;
   cancelled: boolean;
+  cleanupDocAbort?: () => void;
 }
 
 function createStoreAbortError(message = 'DICOM slice request cancelled'): Error {
@@ -669,9 +670,6 @@ export class DicomSliceStore {
       if (docSignal?.aborted) {
         return Promise.reject(createStoreAbortError('DICOM document released'));
       }
-      if (docSignal) {
-        docSignal.addEventListener('abort', () => abortController.abort(), { once: true });
-      }
       job = {
         docId,
         fileName: srcIdx.fileName,
@@ -679,6 +677,11 @@ export class DicomSliceStore {
         waiters: new Set(),
         cancelled: false,
       };
+      if (docSignal) {
+        const onDocAbort = () => abortController.abort();
+        job.cleanupDocAbort = () => docSignal.removeEventListener('abort', onDocAbort);
+        docSignal.addEventListener('abort', onDocAbort, { once: true });
+      }
       this.inFlightByFile.set(fileKey, job);
       void this.executeFileRestoreJob(fileKey, job, opts?.priority ?? 'high');
     }
@@ -697,6 +700,8 @@ export class DicomSliceStore {
           reject(createStoreAbortError());
           if (activeJob.waiters.size === 0 && !activeJob.cancelled) {
             activeJob.cancelled = true;
+            activeJob.cleanupDocAbort?.();
+            activeJob.cleanupDocAbort = undefined;
             this.inFlightByFile.delete(fileKey);
             activeJob.abortController.abort();
           }
@@ -800,6 +805,9 @@ export class DicomSliceStore {
         w.reject(err);
       }
       job.waiters.clear();
+    } finally {
+      job.cleanupDocAbort?.();
+      job.cleanupDocAbort = undefined;
     }
   }
 
@@ -888,15 +896,11 @@ export class DicomSliceStore {
   }
 
   public releaseDocument(docId: string): void {
-    const docAbort = this.docAbortControllers.get(docId);
-    if (docAbort) {
-      docAbort.abort();
-      this.docAbortControllers.delete(docId);
-    }
-
     for (const [fk, job] of [...this.inFlightByFile.entries()]) {
       if (job.docId === docId) {
         job.cancelled = true;
+        job.cleanupDocAbort?.();
+        job.cleanupDocAbort = undefined;
         this.inFlightByFile.delete(fk);
         job.abortController.abort();
         for (const w of [...job.waiters]) {
@@ -905,6 +909,12 @@ export class DicomSliceStore {
         }
         job.waiters.clear();
       }
+    }
+
+    const docAbort = this.docAbortControllers.get(docId);
+    if (docAbort) {
+      docAbort.abort();
+      this.docAbortControllers.delete(docId);
     }
 
     dicomWorkerPool.cancelDocument(docId);

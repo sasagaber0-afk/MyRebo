@@ -2,7 +2,7 @@ name: Build SlideFlow Studio Installers
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'fix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,16 +16,30 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build & Verify (${{ matrix.os }})
-    timeout-minutes: 30
+    name: Build & Verify (${{ matrix.label }})
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15-intel
-            artifact_name: slideflow-studio-macos-x64-dmg
-          - os: windows-latest
-            artifact_name: slideflow-studio-windows-x64-nsis
+          - label: macOS ARM64
+            os: macos-15
+            platform: mac-arm64
+            pkg_cmd: package:mac:arm64
+            arch: arm64
+            artifact_name: macos-arm64-release
+          - label: macOS Intel x64
+            os: macos-15-intel
+            platform: mac-x64
+            pkg_cmd: package:mac:x64
+            arch: x64
+            artifact_name: macos-x64-release
+          - label: Windows x64
+            os: windows-latest
+            platform: win
+            pkg_cmd: package:win
+            arch: x64
+            artifact_name: windows-x64-release
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -61,47 +75,40 @@ jobs:
           SLIDEFLOW_CI_SMOKE: '1'
         run: npm run smoke:electron
 
-      - name: Package macOS DMG (x64)
-        if: runner.os == 'macOS'
+      - name: Package Installer (${{ matrix.label }})
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run package:mac
+        run: npm run ${{ matrix.pkg_cmd }}
 
-      - name: Package Windows NSIS Installer (x64)
+      - name: Verify Platform Release Artifacts (${{ matrix.platform }})
+        run: npm run verify:release-artifacts -- --platform=${{ matrix.platform }}
+
+      - name: Tag macOS Channel Metadata by Arch
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+        run: |
+          VERSION=$(node -e "console.log(require('./package.json').version)")
+          MAC_YML=$(node -e "console.log(require('./scripts/verifyReleaseArtifacts.cjs').resolveUpdateMetadataFilenames(process.argv[1]).macYml)" "$VERSION")
+          cp "release/${MAC_YML}" "release/${MAC_ARCH}-${MAC_YML}"
+
+      - name: Run Native Windows x64 Installer & Runtime Qualification
         if: runner.os == 'Windows'
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run package:win
+          SLIDEFLOW_CI_SMOKE: '1'
+        run: node scripts/qa/ci_verify_windows_native.cjs
 
-      - name: Verify Packaged Installer Output
-        shell: bash
-        run: |
-          node - <<'EOF'
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const releaseDir = path.resolve('release');
-          const files = fs.readdirSync(releaseDir);
-          const minBytes = 20 * 1024 * 1024;
-          const isMac = process.env.RUNNER_OS === 'macOS';
-          const matches = files.filter((f) =>
-            isMac
-              ? f.endsWith('.dmg')
-              : f.endsWith('.exe') && f.includes('-Setup-') && !f.startsWith('__uninstaller')
-          );
-          if (matches.length === 0) {
-            throw new Error(`No installer found in release/: ${JSON.stringify(files)}`);
-          }
-          for (const name of matches) {
-            const stat = fs.statSync(path.join(releaseDir, name));
-            if (stat.size < minBytes) {
-              throw new Error(`Installer ${name} too small (${stat.size} bytes)`);
-            }
-            console.log(`Verified installer: ${name} (${(stat.size / (1024 * 1024)).toFixed(1)} MB)`);
-          }
-          EOF
+      - name: Upload Windows Native QA Evidence
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-qa-evidence
+          retention-days: 14
+          if-no-files-found: error
+          path: windows-ci-evidence/**
 
-      - name: Upload macOS DMG Artifact
-        if: runner.os == 'macOS'
+      - name: Upload Platform Release Artifacts (${{ matrix.label }})
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
@@ -109,16 +116,84 @@ jobs:
           if-no-files-found: error
           path: |
             release/SlideFlow-Studio-*.dmg
-            !release/*.blockmap
+            release/SlideFlow-Studio-*.zip
+            release/SlideFlow-Studio-Setup-*.exe
+            release/*.blockmap
+            release/*.yml
+            !release/builder-*.yml
+            !release/__uninstaller*
+            !release/latest*.yml
 
-      - name: Upload Windows NSIS Installer Artifact
-        if: runner.os == 'Windows'
+  merge-and-verify:
+    name: Merge Dual-Arch macOS YML & Verify All Artifacts
+    needs: [build-and-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download macOS ARM64 Release
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-release
+          path: release
+
+      - name: Download macOS Intel x64 Release
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-x64-release
+          path: release
+
+      - name: Download Windows x64 Release
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-release
+          path: release
+
+      - name: Merge macOS Update YML & Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          VERSION=$(node -e "console.log(require('./package.json').version)")
+          MAC_YML=$(node -e "console.log(require('./scripts/verifyReleaseArtifacts.cjs').resolveUpdateMetadataFilenames(process.argv[1]).macYml)" "$VERSION")
+          WIN_YML=$(node -e "console.log(require('./scripts/verifyReleaseArtifacts.cjs').resolveUpdateMetadataFilenames(process.argv[1]).winYml)" "$VERSION")
+          node scripts/mergeMacUpdateYml.cjs \
+            --arm64 "release/arm64-${MAC_YML}" \
+            --x64 "release/x64-${MAC_YML}" \
+            --out "release/${MAC_YML}"
+          rm -f "release/arm64-${MAC_YML}" "release/x64-${MAC_YML}"
+          npm run verify:release-artifacts -- --platform=all
+          cd release
+          sha256sum \
+            SlideFlow-Studio-*-arm64.dmg \
+            SlideFlow-Studio-*-arm64.zip \
+            SlideFlow-Studio-*-arm64.zip.blockmap \
+            SlideFlow-Studio-*-x64.dmg \
+            SlideFlow-Studio-*-x64.zip \
+            SlideFlow-Studio-*-x64.zip.blockmap \
+            SlideFlow-Studio-Setup-*-x64.exe \
+            SlideFlow-Studio-Setup-*-x64.exe.blockmap \
+            "$MAC_YML" \
+            "$WIN_YML" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload Combined Verified Release Bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
+          name: combined-release-bundle
           retention-days: 14
           if-no-files-found: error
           path: |
+            release/SlideFlow-Studio-*.dmg
+            release/SlideFlow-Studio-*.zip
             release/SlideFlow-Studio-Setup-*.exe
-            !release/__uninstaller*
-            !release/*.blockmap
+            release/*.blockmap
+            release/*.yml
+            release/SHA256SUMS.txt
+            !release/builder-*.yml

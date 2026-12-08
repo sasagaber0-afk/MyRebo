@@ -10,6 +10,9 @@ export interface DicomWorkerPoolStats {
   workerCount: number;
   activeJobs: number;
   queuedJobs: number;
+  cancelledQueuedJobs: number;
+  cancelledActiveJobs: number;
+  workerRecycles: number;
   mode: 'worker' | 'async-fallback';
   workerInitError: string | null;
 }
@@ -45,6 +48,9 @@ export class DicomDecodeWorkerPool {
   private queue: PendingJob[] = [];
   private fallbackActiveCount = 0;
   private nextJobId = 1;
+  private cancelledQueuedJobs = 0;
+  private cancelledActiveJobs = 0;
+  private workerRecycles = 0;
   private workersDisabled = false;
   private workerInitError: string | null = null;
 
@@ -60,6 +66,21 @@ export class DicomDecodeWorkerPool {
     );
   }
 
+  private terminateSlotCleanly(slot: WorkerSlot): void {
+    const idx = this.slots.indexOf(slot);
+    if (idx >= 0) {
+      this.slots.splice(idx, 1);
+    }
+    slot.busyJobId = null;
+    slot.worker.onmessage = null;
+    slot.worker.onerror = null;
+    try {
+      slot.worker.terminate();
+    } catch {
+      // ignore termination failure
+    }
+  }
+
   private spawnSlot(): WorkerSlot | null {
     if (!this.canUseWebWorkers()) return null;
     try {
@@ -69,13 +90,14 @@ export class DicomDecodeWorkerPool {
       const slot: WorkerSlot = { worker, busyJobId: null };
 
       worker.onmessage = (ev: MessageEvent<DicomDecodeWorkerResponse>) => {
+        if (!this.slots.includes(slot)) return;
         const msg = ev.data;
         const job = this.activeJobsById.get(msg.jobId);
         this.activeJobsById.delete(msg.jobId);
         slot.busyJobId = null;
         if (job) {
           this.cleanupJobSignal(job);
-          if (!job.aborted) {
+          if (!job.aborted && !job.signal?.aborted) {
             if (msg.ok) {
               job.resolve(msg.parsed);
             } else {
@@ -87,14 +109,9 @@ export class DicomDecodeWorkerPool {
       };
 
       worker.onerror = (ev) => {
+        if (!this.slots.includes(slot)) return;
         const failedJobId = slot.busyJobId;
-        const idx = this.slots.indexOf(slot);
-        if (idx >= 0) this.slots.splice(idx, 1);
-        try {
-          worker.terminate();
-        } catch {
-          // ignore
-        }
+        this.terminateSlotCleanly(slot);
         const errText = ev?.message || 'DICOM decode worker error';
         if (this.slots.length === 0) {
           this.workersDisabled = true;
@@ -103,8 +120,7 @@ export class DicomDecodeWorkerPool {
         if (failedJobId !== null) {
           const failedJob = this.activeJobsById.get(failedJobId);
           this.activeJobsById.delete(failedJobId);
-          if (failedJob && !failedJob.aborted) {
-            // Re-run cleanly on async fallback rather than losing a valid slice
+          if (failedJob && !failedJob.aborted && !failedJob.signal?.aborted) {
             this.queue.unshift(failedJob);
           }
         }
@@ -142,6 +158,33 @@ export class DicomDecodeWorkerPool {
     }
   }
 
+  private cancelActiveJob(job: PendingJob, reasonMessage?: string): boolean {
+    if (!this.activeJobsById.has(job.jobId) && job.aborted) {
+      return false;
+    }
+    const wasActive = this.activeJobsById.delete(job.jobId);
+    job.aborted = true;
+    this.cleanupJobSignal(job);
+    if (wasActive) {
+      this.cancelledActiveJobs += 1;
+    }
+
+    const busySlot = this.slots.find((s) => s.busyJobId === job.jobId);
+    if (busySlot) {
+      try {
+        busySlot.worker.postMessage({ type: 'cancel', jobId: job.jobId });
+      } catch {
+        // ignore best-effort notify before termination
+      }
+      this.terminateSlotCleanly(busySlot);
+      this.workerRecycles += 1;
+    }
+
+    job.reject(createAbortError(reasonMessage));
+    this.pumpQueue();
+    return wasActive;
+  }
+
   private pumpQueue(): void {
     if (this.queue.length === 0) return;
 
@@ -156,6 +199,7 @@ export class DicomDecodeWorkerPool {
         const job = this.queue.shift()!;
         if (job.aborted || job.signal?.aborted) {
           this.cleanupJobSignal(job);
+          this.cancelledQueuedJobs += 1;
           job.reject(createAbortError());
           continue;
         }
@@ -166,6 +210,7 @@ export class DicomDecodeWorkerPool {
           const isolatedCopy = job.bytes.slice();
           idleSlot.worker.postMessage(
             {
+              type: 'decode',
               jobId: job.jobId,
               fileName: job.fileName,
               buffer: isolatedCopy.buffer,
@@ -191,6 +236,7 @@ export class DicomDecodeWorkerPool {
       const job = this.queue.shift()!;
       if (job.aborted || job.signal?.aborted) {
         this.cleanupJobSignal(job);
+        this.cancelledQueuedJobs += 1;
         job.reject(createAbortError());
         continue;
       }
@@ -199,13 +245,16 @@ export class DicomDecodeWorkerPool {
 
       setTimeout(() => {
         try {
-          if (job.aborted || job.signal?.aborted) {
+          if (job.aborted || job.signal?.aborted || !this.activeJobsById.has(job.jobId)) {
             this.cleanupJobSignal(job);
-            job.reject(createAbortError());
+            if (!job.aborted) {
+              job.aborted = true;
+              job.reject(createAbortError());
+            }
           } else {
             const parsed = parseDicomPart10(job.bytes, { fileName: job.fileName });
             this.cleanupJobSignal(job);
-            if (!job.aborted && !job.signal?.aborted) {
+            if (!job.aborted && !job.signal?.aborted && this.activeJobsById.has(job.jobId)) {
               job.resolve(parsed);
             }
           }
@@ -248,12 +297,22 @@ export class DicomDecodeWorkerPool {
 
       if (opts?.signal) {
         const onAbort = () => {
-          job.aborted = true;
-          this.cleanupJobSignal(job);
+          if (job.aborted) return;
           const qIdx = this.queue.indexOf(job);
           if (qIdx >= 0) {
             this.queue.splice(qIdx, 1);
+            job.aborted = true;
+            this.cancelledQueuedJobs += 1;
+            this.cleanupJobSignal(job);
+            reject(createAbortError());
+            return;
           }
+          if (this.activeJobsById.has(job.jobId)) {
+            this.cancelActiveJob(job);
+            return;
+          }
+          job.aborted = true;
+          this.cleanupJobSignal(job);
           reject(createAbortError());
         };
         job.abortHandler = onAbort;
@@ -272,17 +331,17 @@ export class DicomDecodeWorkerPool {
       if (job.docId === docId) {
         this.queue.splice(i, 1);
         job.aborted = true;
+        this.cancelledQueuedJobs += 1;
         this.cleanupJobSignal(job);
         job.reject(createAbortError(`Cancelled DICOM decode for document ${docId}`));
         cancelled += 1;
       }
     }
-    for (const job of this.activeJobsById.values()) {
+    for (const job of [...this.activeJobsById.values()]) {
       if (job.docId === docId && !job.aborted) {
-        job.aborted = true;
-        this.cleanupJobSignal(job);
-        job.reject(createAbortError(`Cancelled in-flight DICOM decode for document ${docId}`));
-        cancelled += 1;
+        if (this.cancelActiveJob(job, `Cancelled in-flight DICOM decode for document ${docId}`)) {
+          cancelled += 1;
+        }
       }
     }
     return cancelled;
@@ -292,24 +351,20 @@ export class DicomDecodeWorkerPool {
     while (this.queue.length > 0) {
       const job = this.queue.shift()!;
       job.aborted = true;
+      this.cancelledQueuedJobs += 1;
       this.cleanupJobSignal(job);
       job.reject(createAbortError('DICOM worker pool disposed'));
     }
-    for (const job of this.activeJobsById.values()) {
+    for (const job of [...this.activeJobsById.values()]) {
       job.aborted = true;
+      this.cancelledActiveJobs += 1;
       this.cleanupJobSignal(job);
       job.reject(createAbortError('DICOM worker pool disposed'));
     }
     this.activeJobsById.clear();
-    for (const slot of this.slots) {
-      slot.busyJobId = null;
-      try {
-        slot.worker.terminate();
-      } catch {
-        // ignore
-      }
+    for (const slot of [...this.slots]) {
+      this.terminateSlotCleanly(slot);
     }
-    this.slots = [];
     this.fallbackActiveCount = 0;
   }
 
@@ -318,6 +373,9 @@ export class DicomDecodeWorkerPool {
       workerCount: this.slots.length,
       activeJobs: this.activeJobsById.size,
       queuedJobs: this.queue.length,
+      cancelledQueuedJobs: this.cancelledQueuedJobs,
+      cancelledActiveJobs: this.cancelledActiveJobs,
+      workerRecycles: this.workerRecycles,
       mode: this.canUseWebWorkers() ? 'worker' : 'async-fallback',
       workerInitError: this.workerInitError,
     };

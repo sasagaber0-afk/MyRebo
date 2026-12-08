@@ -1065,7 +1065,7 @@ function registerIpcHandlers(): void {
   });
 
   handleAuthorized('audience:close', () => {
-    closeAllAudienceWindows(true);
+    closeAllAudienceWindows(false);
     clearCachedAudienceState();
   });
 

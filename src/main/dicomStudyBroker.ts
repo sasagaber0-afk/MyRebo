@@ -19,10 +19,23 @@ export const MAX_DICOM_SINGLE_FILE_BYTES = 128 * 1024 * 1024;
 export const MAX_CONCURRENT_RELAY_PER_WINDOW = 4;
 const DEFAULT_RELAY_TIMEOUT_MS = 10_000;
 
+const BOUNDED_FULL_HASH_THRESHOLD_BYTES = 32 * 1024;
+const FULL_SHA256_ON_READ_THRESHOLD_BYTES = 4 * 1024 * 1024;
+const SAMPLE_WINDOW_BYTES = 4096;
+const SAMPLE_WINDOW_COUNT = 8;
+
 export interface DiskStudyFileInput {
   canonicalPath: string;
   relativePath: string;
   sizeBytes: number;
+}
+
+export interface FileSourceFingerprint {
+  sizeBytes: number;
+  mtimeMs?: number;
+  ino?: number;
+  sampleSha256: string;
+  fullSha256?: string;
 }
 
 interface DiskBackedStudyRecord {
@@ -31,9 +44,74 @@ interface DiskBackedStudyRecord {
   ownerWindowId: number;
   realRoot: string;
   isSingleFile: boolean;
-  filesByRel: Map<string, { canonicalPath: string; sizeBytes: number }>;
+  filesByRel: Map<string, { canonicalPath: string; sizeBytes: number; fingerprint: FileSourceFingerprint }>;
   totalBytes: number;
   createdAt: number;
+}
+
+export function computeSampleOffsets(sizeBytes: number): number[] {
+  if (sizeBytes <= BOUNDED_FULL_HASH_THRESHOLD_BYTES) {
+    return [0];
+  }
+  const maxStart = sizeBytes - SAMPLE_WINDOW_BYTES;
+  const offsets: number[] = [];
+  for (let i = 0; i < SAMPLE_WINDOW_COUNT; i++) {
+    offsets.push(Math.floor((i * maxStart) / (SAMPLE_WINDOW_COUNT - 1)));
+  }
+  return offsets;
+}
+
+export function computeBoundedSampleHashFromBuffer(bytes: Uint8Array): string {
+  const hash = crypto.createHash('sha256');
+  const lenBuf = Buffer.allocUnsafe(8);
+  lenBuf.writeDoubleLE(bytes.byteLength, 0);
+  hash.update(lenBuf);
+
+  if (bytes.byteLength <= BOUNDED_FULL_HASH_THRESHOLD_BYTES) {
+    hash.update(bytes);
+    return hash.digest('hex');
+  }
+  for (const offset of computeSampleOffsets(bytes.byteLength)) {
+    hash.update(bytes.subarray(offset, Math.min(bytes.byteLength, offset + SAMPLE_WINDOW_BYTES)));
+  }
+  return hash.digest('hex');
+}
+
+export function computeBoundedSampleHashFromFile(filePath: string, sizeBytes: number): string {
+  const hash = crypto.createHash('sha256');
+  const lenBuf = Buffer.allocUnsafe(8);
+  lenBuf.writeDoubleLE(sizeBytes, 0);
+  hash.update(lenBuf);
+
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    if (sizeBytes <= BOUNDED_FULL_HASH_THRESHOLD_BYTES) {
+      const buf = Buffer.allocUnsafe(Math.max(0, sizeBytes));
+      let totalRead = 0;
+      while (totalRead < buf.length) {
+        const n = fs.readSync(fd, buf, totalRead, buf.length - totalRead, totalRead);
+        if (n <= 0) break;
+        totalRead += n;
+      }
+      hash.update(buf.subarray(0, totalRead));
+      return hash.digest('hex');
+    }
+
+    const win = Buffer.allocUnsafe(SAMPLE_WINDOW_BYTES);
+    for (const offset of computeSampleOffsets(sizeBytes)) {
+      const targetLen = Math.min(SAMPLE_WINDOW_BYTES, Math.max(0, sizeBytes - offset));
+      let readSoFar = 0;
+      while (readSoFar < targetLen) {
+        const n = fs.readSync(fd, win, readSoFar, targetLen - readSoFar, offset + readSoFar);
+        if (n <= 0) break;
+        readSoFar += n;
+      }
+      hash.update(win.subarray(0, readSoFar));
+    }
+    return hash.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 interface StudioRelayStudyRecord {
@@ -74,7 +152,8 @@ export interface DicomBrokerFsOps {
   existsSync(p: string): boolean;
   realpathSync(p: string): string;
   lstatSync(p: string): { isSymbolicLink(): boolean };
-  statSync(p: string): { isFile(): boolean; size: number };
+  statSync(p: string): { isFile(): boolean; size: number; mtimeMs?: number; ino?: number };
+  readSampleHash?(p: string, sizeBytes: number): string;
   readFile(p: string): Promise<Uint8Array>;
 }
 
@@ -83,6 +162,7 @@ const DEFAULT_BROKER_FS_OPS: DicomBrokerFsOps = {
   realpathSync: (p) => fs.realpathSync(p),
   lstatSync: (p) => fs.lstatSync(p),
   statSync: (p) => fs.statSync(p),
+  readSampleHash: (p, sizeBytes) => computeBoundedSampleHashFromFile(p, sizeBytes),
   readFile: async (p) => {
     const buf = await fs.promises.readFile(p);
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -148,7 +228,7 @@ export class DicomStudyBroker {
     }
     const validatedRoot = validateRawFilePath(params.realRoot);
     const realRoot = this.fsOps.realpathSync(validatedRoot);
-    const filesByRel = new Map<string, { canonicalPath: string; sizeBytes: number }>();
+    const filesByRel = new Map<string, { canonicalPath: string; sizeBytes: number; fingerprint: FileSourceFingerprint }>();
     let totalBytes = 0;
 
     for (const f of params.files) {
@@ -162,8 +242,22 @@ export class DicomStudyBroker {
         throw new Error(`Rejected DICOM file outside real root: ${f.relativePath}`);
       }
       const key = this.normalizeRelName(f.relativePath);
-      filesByRel.set(key, { canonicalPath: realFile, sizeBytes: f.sizeBytes });
-      totalBytes += f.sizeBytes;
+      const st = this.fsOps.statSync(realFile);
+      const authoritativeSize = Number.isFinite(st.size) ? st.size : f.sizeBytes;
+      const sampleSha256 = this.fsOps.readSampleHash
+        ? this.fsOps.readSampleHash(realFile, authoritativeSize)
+        : '';
+      filesByRel.set(key, {
+        canonicalPath: realFile,
+        sizeBytes: authoritativeSize,
+        fingerprint: {
+          sizeBytes: authoritativeSize,
+          mtimeMs: typeof st.mtimeMs === 'number' ? st.mtimeMs : undefined,
+          ino: typeof st.ino === 'number' ? st.ino : undefined,
+          sampleSha256,
+        },
+      });
+      totalBytes += authoritativeSize;
     }
 
     const studyToken = this.createToken();
@@ -272,8 +366,11 @@ export class DicomStudyBroker {
 
   private validateDiskEntryOnRead(
     record: DiskBackedStudyRecord,
-    canonicalPath: string
-  ): { ok: true; sizeBytes: number } | { ok: false; code: 'NOT_FOUND' | 'SYMLINK_ESCAPE' | 'LIMIT_EXCEEDED'; message: string } {
+    canonicalPath: string,
+    expectedSizeBytes: number
+  ):
+    | { ok: true; sizeBytes: number; mtimeMs?: number; ino?: number }
+    | { ok: false; code: 'NOT_FOUND' | 'SYMLINK_ESCAPE' | 'LIMIT_EXCEEDED' | 'SOURCE_MODIFIED'; message: string } {
     if (!this.fsOps.existsSync(canonicalPath)) {
       return { ok: false, code: 'NOT_FOUND', message: 'DICOM slice file no longer exists on disk.' };
     }
@@ -302,7 +399,39 @@ export class DicomStudyBroker {
         message: `DICOM slice exceeds maximum allowed single-file limit (${MAX_DICOM_SINGLE_FILE_BYTES} bytes).`,
       };
     }
-    return { ok: true, sizeBytes: stat.size };
+    if (stat.size !== expectedSizeBytes) {
+      return {
+        ok: false,
+        code: 'SOURCE_MODIFIED',
+        message: `DICOM slice size changed after registration (${expectedSizeBytes} -> ${stat.size} bytes).`,
+      };
+    }
+    return { ok: true, sizeBytes: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino };
+  }
+
+  private verifyEntryFingerprintOnBuffer(
+    entry: { sizeBytes: number; fingerprint: FileSourceFingerprint },
+    bytes: Uint8Array
+  ): boolean {
+    if (bytes.byteLength !== entry.fingerprint.sizeBytes) {
+      return false;
+    }
+    const currentSample = computeBoundedSampleHashFromBuffer(bytes);
+    if (!entry.fingerprint.sampleSha256) {
+      entry.fingerprint.sampleSha256 = currentSample;
+    } else if (currentSample !== entry.fingerprint.sampleSha256) {
+      return false;
+    }
+
+    if (bytes.byteLength <= FULL_SHA256_ON_READ_THRESHOLD_BYTES) {
+      const fullDigest = crypto.createHash('sha256').update(bytes).digest('hex');
+      if (!entry.fingerprint.fullSha256) {
+        entry.fingerprint.fullSha256 = fullDigest;
+      } else if (fullDigest !== entry.fingerprint.fullSha256) {
+        return false;
+      }
+    }
+    return true;
   }
 
   public async readFile(params: {
@@ -338,9 +467,25 @@ export class DicomStudyBroker {
           message: `File "${params.fileName}" is not part of this authorized DICOM study.`,
         };
       }
-      const check = this.validateDiskEntryOnRead(record, entry.canonicalPath);
+      const check = this.validateDiskEntryOnRead(record, entry.canonicalPath, entry.fingerprint.sizeBytes);
       if (!check.ok) {
         return { ok: false, fileName: params.fileName, code: check.code, message: check.message };
+      }
+      if (
+        entry.fingerprint.sampleSha256 &&
+        this.fsOps.readSampleHash &&
+        ((entry.fingerprint.mtimeMs !== undefined && check.mtimeMs !== undefined && check.mtimeMs !== entry.fingerprint.mtimeMs) ||
+          (entry.fingerprint.ino !== undefined && check.ino !== undefined && check.ino !== entry.fingerprint.ino))
+      ) {
+        const preSample = this.fsOps.readSampleHash(entry.canonicalPath, check.sizeBytes);
+        if (preSample !== entry.fingerprint.sampleSha256) {
+          return {
+            ok: false,
+            fileName: params.fileName,
+            code: 'SOURCE_MODIFIED',
+            message: 'DICOM source file was modified or replaced after study registration.',
+          };
+        }
       }
       try {
         const bytes = await this.fsOps.readFile(entry.canonicalPath);
@@ -359,6 +504,14 @@ export class DicomStudyBroker {
             fileName: params.fileName,
             code: 'CANCELLED',
             message: 'DICOM study was closed during file read.',
+          };
+        }
+        if (!this.verifyEntryFingerprintOnBuffer(entry, bytes)) {
+          return {
+            ok: false,
+            fileName: params.fileName,
+            code: 'SOURCE_MODIFIED',
+            message: 'DICOM source file content changed after initial study registration.',
           };
         }
         if (params.role === 'audience' && params.getActiveAudienceSync) {
@@ -540,16 +693,26 @@ export class DicomStudyBroker {
     const { record } = auth;
     if (record.kind === 'disk-backed') {
       const missingFiles: string[] = [];
+      let modifiedDetected = false;
       let verifiedFileCount = 0;
       let totalBytes = 0;
       for (const [relPath, info] of record.filesByRel.entries()) {
-        const check = this.validateDiskEntryOnRead(record, info.canonicalPath);
-        if (check.ok) {
-          verifiedFileCount += 1;
-          totalBytes += check.sizeBytes;
-        } else {
+        const check = this.validateDiskEntryOnRead(record, info.canonicalPath, info.fingerprint.sizeBytes);
+        if (!check.ok) {
+          if (check.code === 'SOURCE_MODIFIED') modifiedDetected = true;
           missingFiles.push(relPath);
+          continue;
         }
+        if (info.fingerprint.sampleSha256 && this.fsOps.readSampleHash) {
+          const curSample = this.fsOps.readSampleHash(info.canonicalPath, check.sizeBytes);
+          if (curSample !== info.fingerprint.sampleSha256) {
+            modifiedDetected = true;
+            missingFiles.push(relPath);
+            continue;
+          }
+        }
+        verifiedFileCount += 1;
+        totalBytes += check.sizeBytes;
       }
       return {
         ok: missingFiles.length === 0,
@@ -559,8 +722,10 @@ export class DicomStudyBroker {
         totalBytes,
         ...(missingFiles.length > 0
           ? {
-              code: 'NOT_FOUND' as const,
-              message: `${missingFiles.length} DICOM file(s) missing or modified on disk.`,
+              code: modifiedDetected ? ('SOURCE_MODIFIED' as const) : ('NOT_FOUND' as const),
+              message: modifiedDetected
+                ? `${missingFiles.length} DICOM file(s) modified or replaced after registration.`
+                : `${missingFiles.length} DICOM file(s) missing or modified on disk.`,
             }
           : {}),
       };

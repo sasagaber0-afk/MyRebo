@@ -191,6 +191,15 @@ export const App: React.FC = () => {
   const [activeDocId, setActiveDocId] = useState<string>(() => sessions[0].doc.id);
   const [mode, setMode] = useState<AppMode>('reading');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const commitSettingsPatch = useCallback((updater: (prev: AppSettings) => AppSettings) => {
+    const next = updater(settingsRef.current);
+    settingsRef.current = next;
+    setSettings(next);
+    void window.slideflow?.saveSettings(next);
+  }, []);
+  const [audienceSyncNonce, setAudienceSyncNonce] = useState(0);
   const [displays, setDisplays] = useState<DisplayDescriptor[]>([]);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(DEFAULT_APP_SETTINGS.displays);
 
@@ -407,6 +416,7 @@ export const App: React.FC = () => {
     if (!api) return;
 
     void api.loadSettings().then((loaded) => {
+      settingsRef.current = loaded;
       setSettings(loaded);
       setDisplayPrefs(loaded.displays);
       setAnnotationSettings((prev) => ({
@@ -421,6 +431,7 @@ export const App: React.FC = () => {
       }));
     });
     const unsubSettingsChanged = api.onSettingsChanged?.((updated) => {
+      settingsRef.current = updated;
       setSettings(updated);
     });
     void api.getDisplays().then(setDisplays);
@@ -1142,6 +1153,7 @@ export const App: React.FC = () => {
     dicomPrivacyMask,
     mediaStates,
     dicomRelayTick,
+    audienceSyncNonce,
   ]);
 
   const compareDoc = useMemo(
@@ -1820,21 +1832,19 @@ export const App: React.FC = () => {
 
   const handleChangeToolboxPlacement = useCallback(
     (nextPlace: ToolboxPlacementState) => {
-      const next: AppSettings = {
-        ...settings,
+      commitSettingsPatch((prev) => ({
+        ...prev,
         toolbox: {
-          ...settings.toolbox,
+          ...prev.toolbox,
           x: nextPlace.x,
           y: nextPlace.y,
           orientation: nextPlace.orientation,
           compact: nextPlace.compact,
           snappedEdge: nextPlace.snappedEdge,
         },
-      };
-      setSettings(next);
-      void window.slideflow?.saveSettings(next);
+      }));
     },
-    [settings]
+    [commitSettingsPatch]
   );
 
   const handleGestureAction = useCallback(
@@ -3931,9 +3941,10 @@ export const App: React.FC = () => {
             toolboxPlacement={toolboxPlacement}
             onChangeToolboxPlacement={handleChangeToolboxPlacement}
             onChangeSmartBoardSettings={(patch) => {
-              const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-              setSettings(next);
-              void window.slideflow?.saveSettings(next);
+              commitSettingsPatch((prev) => ({
+                ...prev,
+                smartBoard: { ...prev.smartBoard, ...patch },
+              }));
             }}
             radiologyFilter={radiologyFilter}
             onRadiologyFilterChange={setRadiologyFilter}
@@ -4017,7 +4028,9 @@ export const App: React.FC = () => {
             onToggleAudienceWindow={async (windowed) => {
               if (!window.slideflow) return;
               await window.slideflow.openAudienceWindow(windowed);
+              wasAudienceConnectedRef.current = false;
               setPresenterState((p) => ({ ...p, audienceConnected: true, windowedAudience: windowed }));
+              setAudienceSyncNonce((n) => n + 1);
             }}
             onOpenDisplays={() => setDisplaysOpen(true)}
             onEndPresentation={() => void handleEndPresentation()}
@@ -4059,9 +4072,10 @@ export const App: React.FC = () => {
           onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
           smartBoardSettings={settings.smartBoard}
           onChangeSmartBoardSettings={(patch) => {
-            const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-            setSettings(next);
-            void window.slideflow?.saveSettings(next);
+            commitSettingsPatch((prev) => ({
+              ...prev,
+              smartBoard: { ...prev.smartBoard, ...patch },
+            }));
           }}
           gestureSettings={settings.gestures}
           onGestureAction={handleGestureAction}
@@ -4984,9 +4998,10 @@ export const App: React.FC = () => {
                 }}
                 smartBoardSettings={settings.smartBoard}
                 onChangeSmartBoardSettings={(patch) => {
-                  const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-                  setSettings(next);
-                  void window.slideflow?.saveSettings(next);
+                  commitSettingsPatch((prev) => ({
+                    ...prev,
+                    smartBoard: { ...prev.smartBoard, ...patch },
+                  }));
                 }}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={setRadiologyFilter}

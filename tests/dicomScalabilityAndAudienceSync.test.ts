@@ -6,6 +6,7 @@ import type { DicomAudienceSyncStatus } from '../src/shared/ipc';
 import { createBlankDocument } from '../src/engine/document/documentFactory';
 import { parseDicomPart10 } from '../src/engine/dicom/dicomParser';
 import { DicomSliceStore } from '../src/engine/dicom/dicomPixelPipeline';
+import { DicomDecodeWorkerPool } from '../src/engine/dicom/dicomWorkerPool';
 import { loadDicomFilesIntoDocument, loadDicomStudyFromSource } from '../src/engine/dicom/dicomSeries';
 import { AudienceDicomSyncController, buildAudienceDicomSyncDescriptor } from '../src/engine/dicom/audienceDicomSync';
 import { getMprVolumeCacheStats, getOrBuildMprVolume, releaseMprVolume, validateSeriesForMpr } from '../src/engine/dicom/mprVolume';
@@ -980,6 +981,323 @@ describe('DICOM Scalability, Cache Restoration, & Authorized Audience Streaming 
     expect(store.getStats().totalBytes).toBe(0);
     expect(store.getStats().rawBytesTotal).toBe(0);
     expect(store.getStats().sourceDocCount).toBe(0);
+  });
+
+  it('10. removes all doc and caller AbortSignal listeners across success, error, cancellation, and multi-doc isolation', async () => {
+    const nativeAdd = AbortSignal.prototype.addEventListener;
+    const nativeRemove = AbortSignal.prototype.removeEventListener;
+    const trackedBySignal = new WeakMap<AbortSignal, Set<EventListenerOrEventListenerObject>>();
+    let netRegistrations = 0;
+
+    AbortSignal.prototype.addEventListener = function (type: string, listener: any, opts?: any) {
+      if (type === 'abort' && listener) {
+        let set = trackedBySignal.get(this);
+        if (!set) {
+          set = new Set();
+          trackedBySignal.set(this, set);
+        }
+        if (!set.has(listener)) {
+          set.add(listener);
+          netRegistrations += 1;
+          if (opts && typeof opts === 'object' && opts.once) {
+            const wrapped = () => {
+              if (set?.delete(listener)) netRegistrations = Math.max(0, netRegistrations - 1);
+            };
+            nativeAdd.call(this, 'abort', wrapped, { once: true });
+          }
+        }
+      }
+      return nativeAdd.call(this, type, listener, opts);
+    };
+    AbortSignal.prototype.removeEventListener = function (type: string, listener: any, opts?: any) {
+      if (type === 'abort' && listener) {
+        const set = trackedBySignal.get(this);
+        if (set?.delete(listener)) {
+          netRegistrations = Math.max(0, netRegistrations - 1);
+        }
+      }
+      return nativeRemove.call(this, type, listener, opts);
+    };
+
+    try {
+      // maxDecodedBytes = 1024 -> holds at most 2 x 512-byte slices at a time; cycling 3 slices guarantees eviction
+      const store = new DicomSliceStore({ maxDecodedBytes: 1024, maxRawBytes: 1024, maxRawBytesPerDoc: 512 });
+      const b1 = buildTestDicomCT({ sopUid: '1.2.11.1', instanceNumber: 1, pixelValueBase: 50 });
+      const b2 = buildTestDicomCT({ sopUid: '1.2.11.2', instanceNumber: 2, pixelValueBase: 90 });
+      const b3 = buildTestDicomCT({ sopUid: '1.2.11.3', instanceNumber: 3, pixelValueBase: 130 });
+      const p1 = parseDicomPart10(b1, { fileName: 's1.dcm' }).frames[0];
+      const p2 = parseDicomPart10(b2, { fileName: 's2.dcm' }).frames[0];
+      const p3 = parseDicomPart10(b3, { fileName: 's3.dcm' }).frames[0];
+
+      let failNext = false;
+      store.registerDocumentSource('docA', {
+        docId: 'docA',
+        sourceKind: 'disk-backed',
+        fileManifest: [
+          { fileName: 's1.dcm', sizeBytes: b1.byteLength, sliceKeys: [p1.sliceKey] },
+          { fileName: 's2.dcm', sizeBytes: b2.byteLength, sliceKeys: [p2.sliceKey] },
+          { fileName: 's3.dcm', sizeBytes: b3.byteLength, sliceKeys: [p3.sliceKey] },
+        ],
+        readFileBytes: async (fileName) => {
+          await new Promise((r) => setTimeout(r, 4));
+          if (failNext) throw new Error('Simulated read failure');
+          if (fileName === 's1.dcm') return b1;
+          if (fileName === 's2.dcm') return b2;
+          return b3;
+        },
+      });
+      store.indexDocumentSlicesWithoutDecoding('docA', [
+        { sliceKey: p1.sliceKey, meta: p1.meta },
+        { sliceKey: p2.sliceKey, meta: p2.meta },
+        { sliceKey: p3.sliceKey, meta: p3.meta },
+      ]);
+
+      store.registerDocumentSource('docB', {
+        docId: 'docB',
+        sourceKind: 'disk-backed',
+        fileManifest: [{ fileName: 's1.dcm', sizeBytes: b1.byteLength, sliceKeys: [p1.sliceKey] }],
+        readFileBytes: async () => b1,
+      });
+      store.indexDocumentSlicesWithoutDecoding('docB', [{ sliceKey: p1.sliceKey, meta: p1.meta }]);
+
+      const baselineListeners = netRegistrations;
+
+      // 42 repeated restorations cycling s1 -> s2 -> s3 -> ... ends on s3 (index 41 % 3 === 2), so s1 is evicted!
+      const keys = [p1.sliceKey, p2.sliceKey, p3.sliceKey];
+      for (let i = 0; i < 42; i++) {
+        const key = keys[i % 3];
+        const ac = new AbortController();
+        const res = await store.ensureSlice('docA', key, { signal: ac.signal });
+        expect(res?.pixels).toBeDefined();
+      }
+      expect(netRegistrations).toBe(baselineListeners);
+      expect(store.getSlice('docA', p1.sliceKey)).toBeNull();
+
+      // Error path cleans listeners (p1 was evicted by loading p2 & p3)
+      failNext = true;
+      await expect(store.ensureSlice('docA', p1.sliceKey)).rejects.toThrow('Simulated read failure');
+      expect(netRegistrations).toBe(baselineListeners);
+
+      // Explicit caller cancellation cleans listeners
+      failNext = false;
+      const cancelAc = new AbortController();
+      const pending = store.ensureSlice('docA', p1.sliceKey, { signal: cancelAc.signal });
+      cancelAc.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(netRegistrations).toBe(baselineListeners);
+
+      // Releasing docA does not break docB restoration, and leaves zero active listeners
+      store.releaseDocument('docA');
+      const docBRes = await store.ensureSlice('docB', p1.sliceKey);
+      expect(docBRes?.pixels).toBeDefined();
+      store.releaseDocument('docB');
+      expect(netRegistrations).toBe(baselineListeners);
+    } finally {
+      AbortSignal.prototype.addEventListener = nativeAdd;
+      AbortSignal.prototype.removeEventListener = nativeRemove;
+    }
+  });
+
+  it('11. detects same-size file replacement (header & interior pixels), size change, deletion, symlink swap, and async close', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-broker-integrity-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-broker-out-'));
+    tempDirs.push(dir, outsideDir);
+
+    // 140x140 int16 ~ 39.2 KiB > 32 KiB bounded sample threshold to exercise 8-window interior sampling too!
+    const largeBytes = buildTestDicomCT({
+      sopUid: '1.2.12.1',
+      instanceNumber: 1,
+      rows: 140,
+      cols: 140,
+      pixelValueBase: 300,
+    });
+    const smallBytes = buildTestDicomCT({ sopUid: '1.2.12.2', instanceNumber: 2, rows: 16, cols: 16, pixelValueBase: 100 });
+    const fLarge = path.join(dir, 'large.dcm');
+    const fSmall = path.join(dir, 'small.dcm');
+    fs.writeFileSync(fLarge, largeBytes);
+    fs.writeFileSync(fSmall, smallBytes);
+
+    let readDelayMs = 0;
+    const broker = new DicomStudyBroker();
+    const token = broker.registerDiskStudy({
+      ownerWindowId: 12,
+      realRoot: dir,
+      files: [
+        { canonicalPath: fLarge, relativePath: 'large.dcm', sizeBytes: largeBytes.byteLength },
+        { canonicalPath: fSmall, relativePath: 'small.dcm', sizeBytes: smallBytes.byteLength },
+      ],
+    });
+
+    // Unmodified read succeeds cleanly
+    const okRead = await broker.readFile({ studyToken: token, fileName: 'large.dcm', role: 'studio', senderWebContentsId: 12 });
+    expect(okRead.ok).toBe(true);
+    expect(okRead.bytes?.byteLength).toBe(largeBytes.byteLength);
+
+    // 1) Same-size interior pixel modification on a >32 KiB file
+    const tamperedInterior = new Uint8Array(largeBytes);
+    const midOff = Math.floor(tamperedInterior.byteLength / 2);
+    tamperedInterior[midOff] = (tamperedInterior[midOff] + 77) & 0xff;
+    // Also place a byte near the 8th window & verify even 1 interior byte inside a sampled window OR <=4MiB full SHA catches it
+    fs.writeFileSync(fLarge, tamperedInterior);
+    const modRead = await broker.readFile({ studyToken: token, fileName: 'large.dcm', role: 'studio', senderWebContentsId: 12 });
+    expect(modRead.ok).toBe(false);
+    expect(modRead.code).toBe('SOURCE_MODIFIED');
+
+    // Restore original fLarge, tamper same-size header on fSmall with identical byte length & check verifyStudyManifest
+    fs.writeFileSync(fLarge, largeBytes);
+    const origManifest = await broker.verifyStudyManifest({ studyToken: token, role: 'studio', senderWebContentsId: 12 });
+    expect(origManifest.ok).toBe(true);
+
+    const sameSizeSmall = new Uint8Array(smallBytes);
+    sameSizeSmall[sameSizeSmall.byteLength - 5] ^= 0x55;
+    fs.writeFileSync(fSmall, sameSizeSmall);
+    const modManifest = await broker.verifyStudyManifest({ studyToken: token, role: 'studio', senderWebContentsId: 12 });
+    expect(modManifest.ok).toBe(false);
+    expect(modManifest.code).toBe('SOURCE_MODIFIED');
+    expect(modManifest.missingFiles).toContain('small.dcm');
+
+    // Size change -> SOURCE_MODIFIED
+    fs.writeFileSync(fSmall, new Uint8Array(smallBytes.byteLength + 16));
+    const sizeRead = await broker.readFile({ studyToken: token, fileName: 'small.dcm', role: 'studio', senderWebContentsId: 12 });
+    expect(sizeRead.ok).toBe(false);
+    expect(sizeRead.code).toBe('SOURCE_MODIFIED');
+
+    // Symlink swap -> SYMLINK_ESCAPE
+    const secretFile = path.join(outsideDir, 'outside.dcm');
+    fs.writeFileSync(secretFile, largeBytes);
+    fs.unlinkSync(fSmall);
+    fs.symlinkSync(secretFile, fSmall);
+    const symRead = await broker.readFile({ studyToken: token, fileName: 'small.dcm', role: 'studio', senderWebContentsId: 12 });
+    expect(symRead.ok).toBe(false);
+    expect(symRead.code).toBe('SYMLINK_ESCAPE');
+
+    // Deletion -> NOT_FOUND
+    fs.unlinkSync(fSmall);
+    const delRead = await broker.readFile({ studyToken: token, fileName: 'small.dcm', role: 'studio', senderWebContentsId: 12 });
+    expect(delRead.ok).toBe(false);
+    expect(delRead.code).toBe('NOT_FOUND');
+
+    // Study closure during async read -> CANCELLED (via custom delayed read)
+    const asyncBroker = new DicomStudyBroker({
+      fsOps: {
+        existsSync: (p) => fs.existsSync(p),
+        realpathSync: (p) => fs.realpathSync(p),
+        lstatSync: (p) => fs.lstatSync(p),
+        statSync: (p) => fs.statSync(p),
+        readFile: async (p) => {
+          await new Promise((r) => setTimeout(r, readDelayMs));
+          return new Uint8Array(fs.readFileSync(p));
+        },
+      },
+    });
+    const asyncTok = asyncBroker.registerDiskStudy({
+      ownerWindowId: 20,
+      realRoot: dir,
+      files: [{ canonicalPath: fLarge, relativePath: 'large.dcm', sizeBytes: largeBytes.byteLength }],
+    });
+    readDelayMs = 40;
+    const inflight = asyncBroker.readFile({ studyToken: asyncTok, fileName: 'large.dcm', role: 'studio', senderWebContentsId: 20 });
+    setTimeout(() => asyncBroker.revokeStudy(asyncTok), 10);
+    const closedRes = await inflight;
+    expect(closedRes.ok).toBe(false);
+    expect(closedRes.code).toBe('CANCELLED');
+  });
+
+  it('12. propagates real worker cancellation, terminates busy workers, discards stale results, and shuts down cleanly', async () => {
+    const sentMessages: Array<{ workerIdx: number; type: string; jobId: number }> = [];
+    const terminatedWorkers: number[] = [];
+    let nextWorkerIdx = 0;
+
+    class MockDecodeWorker {
+      public readonly idx = ++nextWorkerIdx;
+      public onmessage: ((ev: { data: any }) => void) | null = null;
+      public onerror: ((ev: any) => void) | null = null;
+      public terminated = false;
+
+      postMessage(msg: any) {
+        if (this.terminated) return;
+        sentMessages.push({ workerIdx: this.idx, type: msg.type, jobId: msg.jobId });
+        if (msg.type === 'decode') {
+          if (msg.fileName.startsWith('slow_')) {
+            // Do not finish immediately unless never cancelled — simulate slow worker
+            setTimeout(() => {
+              // Simulate a rogue delayed reply reaching after terminate would be ignored
+              if (!this.terminated) {
+                const parsed = parseDicomPart10(new Uint8Array(msg.buffer), { fileName: msg.fileName });
+                this.onmessage?.({ data: { jobId: msg.jobId, ok: true, parsed } });
+              }
+            }, 80);
+          } else {
+            setTimeout(() => {
+              if (!this.terminated) {
+                const parsed = parseDicomPart10(new Uint8Array(msg.buffer), { fileName: msg.fileName });
+                this.onmessage?.({ data: { jobId: msg.jobId, ok: true, parsed } });
+              }
+            }, 5);
+          }
+        }
+      }
+
+      terminate() {
+        if (!this.terminated) {
+          this.terminated = true;
+          terminatedWorkers.push(this.idx);
+        }
+      }
+    }
+
+    const origWindow = (globalThis as any).window;
+    const origWorker = (globalThis as any).Worker;
+    (globalThis as any).window = {};
+    (globalThis as any).Worker = MockDecodeWorker;
+
+    try {
+      const pool = new DicomDecodeWorkerPool(1);
+      const docABytes = buildTestDicomCT({ sopUid: '1.2.13.1', instanceNumber: 1, pixelValueBase: 400 });
+      const docBBytes = buildTestDicomCT({ sopUid: '1.2.13.2', instanceNumber: 1, pixelValueBase: 800 });
+
+      const pA = pool.decodeDicomFile('doc_A', 'slow_A.dcm', docABytes, { priority: 'high' });
+      const pB = pool.decodeDicomFile('doc_B', 'fast_B.dcm', docBBytes, { priority: 'high' });
+
+      // Ensure doc_A job reached worker #1
+      await viWaitUntil(() => sentMessages.some((m) => m.type === 'decode' && m.workerIdx === 1));
+
+      // Cancel doc_A while worker #1 is busy decoding it
+      const cancelledCount = pool.cancelDocument('doc_A');
+      expect(cancelledCount).toBe(1);
+      await expect(pA).rejects.toMatchObject({ name: 'AbortError' });
+
+      // Pool must have sent explicit cancel AND terminated worker #1, spawning fresh worker #2 for doc_B
+      expect(sentMessages.some((m) => m.type === 'cancel' && m.workerIdx === 1)).toBe(true);
+      expect(terminatedWorkers).toContain(1);
+      const statsAfterCancel = pool.getWorkerStats();
+      expect(statsAfterCancel.cancelledActiveJobs).toBe(1);
+      expect(statsAfterCancel.workerRecycles).toBe(1);
+
+      const resB = await pB;
+      expect(resB.frames[0].meta.sopInstanceUid).toBe('1.2.13.2');
+      expect(resB.frames[0].pixels).toBeDefined();
+
+      // Test AbortSignal cancelling an active in-flight job too
+      const ac = new AbortController();
+      const pC = pool.decodeDicomFile('doc_C', 'slow_C.dcm', docABytes, { signal: ac.signal });
+      await viWaitUntil(() => sentMessages.filter((m) => m.type === 'decode').length >= 3);
+      ac.abort();
+      await expect(pC).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pool.getWorkerStats().cancelledActiveJobs).toBe(2);
+
+      // Clean shutdown terminates all remaining workers
+      pool.dispose();
+      const finalStats = pool.getWorkerStats();
+      expect(finalStats.workerCount).toBe(0);
+      expect(finalStats.activeJobs).toBe(0);
+      expect(finalStats.queuedJobs).toBe(0);
+    } finally {
+      if (origWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = origWindow;
+      if (origWorker === undefined) delete (globalThis as any).Worker;
+      else (globalThis as any).Worker = origWorker;
+    }
   });
 });
 

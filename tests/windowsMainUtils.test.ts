@@ -869,13 +869,15 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
     expect(pkg.name).toBe('slideflow-studio');
-    expect(pkg.version).toBe('2.1.0');
+    expect(pkg.version).toBe('2.1.1-beta.1');
     expect(pkg.main).toBe('dist-electron/main/index.js');
 
     // Scripts & updater dependency
     expect(pkg.dependencies['electron-updater']).toBeTruthy();
-    expect(pkg.scripts['package:mac']).toBe('npm run build && electron-builder --mac dmg zip --x64 --publish never');
-    expect(pkg.scripts['package:win']).toBe('npm run build && electron-builder --win nsis --x64 --publish never');
+    expect(pkg.scripts['package:mac']).toBe('npm run build && electron-builder --mac dmg zip --x64 --publish never && node scripts/ensureChannelUpdateYml.cjs');
+    expect(pkg.scripts['package:mac:arm64']).toBe('npm run build && electron-builder --mac dmg zip --arm64 --publish never && node scripts/ensureChannelUpdateYml.cjs');
+    expect(pkg.scripts['package:mac:x64']).toBe('npm run build && electron-builder --mac dmg zip --x64 --publish never && node scripts/ensureChannelUpdateYml.cjs');
+    expect(pkg.scripts['package:win']).toBe('npm run build && electron-builder --win nsis --x64 --publish never && node scripts/ensureChannelUpdateYml.cjs');
     expect(pkg.scripts['package:win:dir']).toBe('npm run build && electron-builder --win --x64 --dir');
     expect(pkg.scripts['generate:icon']).toBe('npx tsx scripts/generateIcon.ts');
     expect(pkg.scripts['smoke:electron']).toBe('node scripts/smokeElectron.cjs');
@@ -898,8 +900,8 @@ describe('T5 Windows Icon & Packaging Configuration', () => {
       icon: 'build-resources/icon.png',
       artifactName: 'SlideFlow-Studio-${version}-${arch}.${ext}',
       target: [
-        { target: 'dmg', arch: ['x64'] },
-        { target: 'zip', arch: ['x64'] },
+        { target: 'dmg', arch: ['arm64', 'x64'] },
+        { target: 'zip', arch: ['arm64', 'x64'] },
       ],
       identity: null,
     });
@@ -944,6 +946,7 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     const raw = fs.readFileSync(ymlPath, 'utf8').replace(/\r\n/g, '\n');
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
+    expect(raw).toContain('macos-15');
     expect(raw).toContain('macos-15-intel');
     expect(raw).toContain('windows-latest');
     expect(raw).toContain('npm ci');
@@ -951,7 +954,7 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
     expect(raw).toContain('retention-days: 14');
     expect(raw).toContain('if-no-files-found: error');
     expect(raw).toContain('!release/__uninstaller*');
-    expect(raw).toContain('!release/*.blockmap');
+    expect(raw).toContain('ci_verify_windows_native.cjs');
 
     const releaseYml = fs
       .readFileSync(path.join(workflowsDir, 'release.yml'), 'utf8')
@@ -988,9 +991,11 @@ describe('T6 Cross-Platform GitHub Actions Workflow', () => {
         'generate:samples',
         'build',
         'smoke:electron',
-        'package:mac',
-        'package:win',
+        'verify:release-artifacts',
       ])
     );
+    expect(raw).toContain('package:mac:arm64');
+    expect(raw).toContain('package:mac:x64');
+    expect(raw).toContain('package:win');
   });
 });

@@ -227,4 +227,26 @@ describe('Phase 5 — Smart Board Reach Mode, Medical Touch & Interactive Clinic
     expect(fallback.smartBoard.medicalTouchMode).toBe('navigate');
     expect(fallback.smartBoard.palmStylusPolicy).toBe('auto');
   });
+
+  it('6. preserves reachDockPreset and toolbox placement when composed sequentially across back-to-back updates', () => {
+    let cur = structuredClone(DEFAULT_APP_SETTINGS);
+    const applyPatch = (updater: (prev: typeof cur) => typeof cur) => {
+      cur = updater(cur);
+    };
+
+    applyPatch((prev) => ({
+      ...prev,
+      smartBoard: { ...prev.smartBoard, reachMode: true, reachDockPreset: 'left' },
+    }));
+    const leftPlace = computeReachDockPlacement('left', { width: 1280, height: 720 });
+    applyPatch((prev) => ({
+      ...prev,
+      toolbox: { ...prev.toolbox, ...leftPlace },
+    }));
+
+    const validated = migrateAndValidateSettings(cur);
+    expect(validated.smartBoard.reachMode).toBe(true);
+    expect(validated.smartBoard.reachDockPreset).toBe('left');
+    expect(validated.toolbox.snappedEdge).toBe(leftPlace.snappedEdge);
+  });
 });

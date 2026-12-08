@@ -1,10 +1,16 @@
 import { parseDicomPart10, type ParsedDicomInstance } from './dicomParser';
 
-export interface DicomDecodeWorkerRequest {
-  jobId: number;
-  fileName: string;
-  buffer: ArrayBuffer;
-}
+export type DicomDecodeWorkerRequest =
+  | {
+      type: 'decode';
+      jobId: number;
+      fileName: string;
+      buffer: ArrayBuffer;
+    }
+  | {
+      type: 'cancel';
+      jobId: number;
+    };
 
 export type DicomDecodeWorkerResponse =
   | {
@@ -15,6 +21,7 @@ export type DicomDecodeWorkerResponse =
   | {
       jobId: number;
       ok: false;
+      cancelled?: boolean;
       error: string;
     };
 
@@ -38,16 +45,48 @@ function collectTransferableBuffer(
   return {};
 }
 
-const workerScope = typeof self !== 'undefined' ? (self as unknown as {
-  onmessage: ((ev: MessageEvent<DicomDecodeWorkerRequest>) => void) | null;
-  postMessage: (msg: DicomDecodeWorkerResponse, transfer?: Transferable[]) => void;
-}) : null;
+const workerScope =
+  typeof self !== 'undefined'
+    ? (self as unknown as {
+        onmessage: ((ev: MessageEvent<DicomDecodeWorkerRequest>) => void) | null;
+        postMessage: (msg: DicomDecodeWorkerResponse, transfer?: Transferable[]) => void;
+      })
+    : null;
+
+const cancelledJobIds = new Set<number>();
+
+function markCancelled(jobId: number): void {
+  cancelledJobIds.add(jobId);
+  if (cancelledJobIds.size > 512) {
+    const oldest = cancelledJobIds.values().next().value;
+    if (oldest !== undefined) cancelledJobIds.delete(oldest);
+  }
+}
 
 if (workerScope) {
   workerScope.onmessage = (ev: MessageEvent<DicomDecodeWorkerRequest>) => {
-    const { jobId, fileName, buffer } = ev.data;
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'cancel') {
+      markCancelled(msg.jobId);
+      return;
+    }
+
+    const { jobId, fileName, buffer } = msg;
+    if (cancelledJobIds.has(jobId)) {
+      cancelledJobIds.delete(jobId);
+      workerScope.postMessage({ jobId, ok: false, cancelled: true, error: 'DICOM decode cancelled' });
+      return;
+    }
+
     try {
       const parsed = parseDicomPart10(new Uint8Array(buffer), { fileName });
+      if (cancelledJobIds.has(jobId)) {
+        cancelledJobIds.delete(jobId);
+        workerScope.postMessage({ jobId, ok: false, cancelled: true, error: 'DICOM decode cancelled' });
+        return;
+      }
+
       const seen = new Set<ArrayBuffer>();
       const transfer: Transferable[] = [];
 

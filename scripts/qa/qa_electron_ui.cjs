@@ -129,7 +129,13 @@ async function terminateChild(child) {
 async function launchElectronSession(launchArg, userDataDir, mode, keepUserDir = false) {
   const electronBin = resolveElectronBinary();
   const port = await getFreePort();
-  const baseFlags = [`--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`];
+  const baseFlags = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${userDataDir}`,
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  ];
   const modeFlags = mode === 'software' ? ['--disable-gpu', '--no-sandbox'] : [];
   const launchFlags = [...baseFlags, ...modeFlags];
   const args = launchArg ? [...launchFlags, APP_ROOT, launchArg] : [...launchFlags, APP_ROOT];
@@ -626,9 +632,17 @@ async function runClinicalStudyWorkflow(opts) {
     rafDeltas.push(...rawRaf);
     const scrubStats = distStats(scrubLatencies);
     const rafStats = distStats(rafDeltas);
-    assertCheck('4_fast_keyboard_scrub_and_raf', scrubStats.count > 0 && scrubStats.p95Ms < 500, {
+    const droppedFrames33ms = rafDeltas.filter((d) => d > 33.4).length;
+    const droppedFrames50ms = rafDeltas.filter((d) => d > 50).length;
+    const isEvictionStudy = expectedSlides >= 500 || (loadedTel.store?.evictionCount || 0) > 0;
+    const scrubThresholdMs = mode === 'software' ? 250 : isEvictionStudy ? 120 : 80;
+    assertCheck('4_fast_keyboard_scrub_and_raf', scrubStats.count > 0 && scrubStats.p95Ms < scrubThresholdMs, {
+      scrubThresholdMs,
+      isEvictionStudy,
       scrubLatencyMs: scrubStats,
       rafFrameTimeMs: rafStats,
+      droppedFrames33ms,
+      droppedFrames50ms,
     });
 
     // Touch emulation test + mouse wheel test
@@ -970,8 +984,12 @@ async function runClinicalStudyWorkflow(opts) {
       expectedSlides,
       expectedFiles,
       openMs,
+      scrubThresholdMs,
       scrubLatencyMs: scrubStats,
       rafFrameTimeMs: rafStats,
+      droppedFrames33ms,
+      droppedFrames50ms,
+      finalWorkerStats: afterReopenCloseTel.worker,
       mprPlaneUpdateMs: mprLatency,
       mprSlabSwitchMs: slabLatency,
       audienceSyncMs: audRes.syncLatencyMs,
