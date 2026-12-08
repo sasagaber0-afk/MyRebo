@@ -402,6 +402,7 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
     sourceFormatRaw === 'ppsx' ||
     sourceFormatRaw === 'ppt' ||
     sourceFormatRaw === 'pdf' ||
+    sourceFormatRaw === 'media' ||
     sourceFormatRaw === 'new'
       ? sourceFormatRaw
       : 'pptx';

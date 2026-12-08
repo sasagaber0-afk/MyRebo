@@ -22,6 +22,7 @@ import type {
   QuickInkStroke,
 } from '@shared/controlsModes';
 import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
 import {
   computeReachDockPlacement,
@@ -101,6 +102,8 @@ export interface SmartBoardWorkspaceProps {
   onToggleLayerLocked?: (id: AnnotationLayerId) => void;
   onClearActiveLayer?: () => void;
   onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
 export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
@@ -163,6 +166,8 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onToggleLayerLocked,
   onClearActiveLayer,
   onBlockedLockedLayer,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
@@ -494,6 +499,8 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 onAddQuickOverlayStroke={onAddQuickOverlayStroke}
                 canPrevSlide={slideIndex > 0}
                 canNextSlide={slideIndex < doc.slides.length - 1}
+                mediaStates={mediaStates}
+                onMediaCommand={onMediaCommand}
               />
               {controlsModes?.smartBoard.quickDockEnabled && onPatchControlsModes && onToggleZoomOverview && (
                 <QuickSmartBoardDock

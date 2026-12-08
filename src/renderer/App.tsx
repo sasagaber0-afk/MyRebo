@@ -18,6 +18,7 @@ import type {
   AnnotationLayerState,
   AppMode,
   ImageElement,
+  MediaElement,
   ShapeKind,
   SlideBackground,
   SlideElement,
@@ -61,6 +62,12 @@ import {
   type WhiteboardState,
 } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
+import {
+  applyMediaCommand,
+  inferMediaMimeType,
+  type MediaControlCommand,
+  type MediaPlaybackState,
+} from '@shared/mediaPlayback';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
@@ -340,6 +347,7 @@ export const App: React.FC = () => {
   const [cameraBookmarksBySlide, setCameraBookmarksBySlide] = useState<Record<string, CameraBookmark[]>>({});
   const [calibratingRuler, setCalibratingRuler] = useState(false);
   const [calibrateTargetMm, setCalibrateTargetMm] = useState(50);
+  const [mediaStates, setMediaStates] = useState<Record<string, MediaPlaybackState>>({});
   const spaceHeldRef = useRef(false);
   const spaceUsedForPanRef = useRef(false);
   const cameraAnimRef = useRef<number | null>(null);
@@ -679,6 +687,8 @@ export const App: React.FC = () => {
   displayPrefsRef.current = displayPrefs;
   const radiologyFilterRef = useRef(radiologyFilter);
   radiologyFilterRef.current = radiologyFilter;
+  const mediaStatesRef = useRef(mediaStates);
+  mediaStatesRef.current = mediaStates;
   const annotationsVisibleRef = useRef(annotationsVisible);
   annotationsVisibleRef.current = annotationsVisible;
   const whiteboardRef = useRef(whiteboard);
@@ -713,6 +723,7 @@ export const App: React.FC = () => {
         normalizedViewport: norm,
         compareNormalizedViewport: cmpNorm,
         radiologyFilter: radiologyFilterRef.current,
+        mediaStates: mediaStatesRef.current,
         audienceViewport: { zoom: vp.zoom, panX: vp.panX, panY: vp.panY },
       },
     });
@@ -983,6 +994,7 @@ export const App: React.FC = () => {
           32
         ),
         radiologyFilter,
+        mediaStates,
       },
     };
 
@@ -1023,6 +1035,7 @@ export const App: React.FC = () => {
     compareViewport,
     annotationSettings.mmPerPt,
     annotationLayers,
+    mediaStates,
   ]);
 
   const updateActiveSession = useCallback(
@@ -1531,6 +1544,11 @@ export const App: React.FC = () => {
           author: 'board',
         });
         setAnnotationsVersion((v) => v + 1);
+      } else if (ev.type === 'media-command') {
+        setMediaStates((prev) => ({
+          ...prev,
+          [ev.command.elementId]: applyMediaCommand(prev[ev.command.elementId], ev.command, 'board'),
+        }));
       }
     });
     return () => {
@@ -2259,6 +2277,64 @@ export const App: React.FC = () => {
       );
     },
     [commitDocMutation, activeSession.activeSlideIndex]
+  );
+
+  const handleMediaCommand = useCallback((command: MediaControlCommand) => {
+    setMediaStates((prev) => ({
+      ...prev,
+      [command.elementId]: applyMediaCommand(prev[command.elementId], command, 'operator'),
+    }));
+  }, []);
+
+  const handleInsertMediaFile = useCallback(
+    async (file: FileOpenResult) => {
+      const info = inferMediaMimeType(file.extension || file.fileName);
+      if (!info) {
+        showToast(`Unsupported media format: ${file.fileName}`);
+        return;
+      }
+      const assetId = makeId('medasset');
+      const w = info.mediaKind === 'video' ? 480 : 340;
+      const h = info.mediaKind === 'video' ? 270 : 72;
+      commitDocMutation('Insert Media Clip', (doc) => {
+        const nextAssets = {
+          ...doc.assets,
+          [assetId]: {
+            id: assetId,
+            fileName: file.fileName,
+            mimeType: info.mimeType,
+            dataBase64: file.base64,
+          },
+        };
+        const mediaEl: MediaElement = {
+          id: makeId('med'),
+          type: 'media',
+          mediaKind: info.mediaKind,
+          mediaAssetId: assetId,
+          mimeType: info.mimeType,
+          loop: info.mediaKind === 'video',
+          label: file.fileName,
+          name: file.fileName,
+          x: Math.round((doc.slideWidth - w) / 2),
+          y: Math.round((doc.slideHeight - h) / 2),
+          width: w,
+          height: h,
+          rotation: 0,
+          opacity: 1,
+        };
+        return {
+          ...doc,
+          assets: nextAssets,
+          slides: doc.slides.map((s, idx) =>
+            idx === activeSession.activeSlideIndex
+              ? { ...s, elements: [...s.elements, mediaEl], dirty: true }
+              : s
+          ),
+        };
+      });
+      showToast(`Inserted ${info.mediaKind}: ${file.fileName}`);
+    },
+    [activeSession.activeSlideIndex, commitDocMutation, showToast]
   );
 
   const handleInsertImageFile = useCallback(
@@ -3351,6 +3427,12 @@ export const App: React.FC = () => {
           if (res) await handleInsertImageFile(res);
           setEditTool('select');
         }}
+        onInsertMedia={async () => {
+          if (!window.slideflow) return;
+          const res = await window.slideflow.openMediaDialog();
+          if (res) await handleInsertMediaFile(res);
+          setMode('reading');
+        }}
         onInsertShape={(kind: ShapeKind) => {
           const el = createShapeElement(kind, 220, 150, 220, 140, activeDoc.theme.colors.accent1, activeDoc.theme.colors.dk2);
           insertElementOnActiveSlide(el, `Insert ${kind}`);
@@ -3560,6 +3642,8 @@ export const App: React.FC = () => {
             onToggleLayerLocked={handleToggleLayerLocked}
             onClearActiveLayer={handleClearActiveLayer}
             onBlockedLockedLayer={handleBlockedLockedLayer}
+            mediaStates={mediaStates}
+            onMediaCommand={handleMediaCommand}
             annotationSettings={annotationSettings}
             onChangeAnnotationSettings={handleChangeAnnotationSettings}
             onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -3684,6 +3768,8 @@ export const App: React.FC = () => {
           onToggleLayerLocked={handleToggleLayerLocked}
           onClearActiveLayer={handleClearActiveLayer}
           onBlockedLockedLayer={handleBlockedLockedLayer}
+          mediaStates={mediaStates}
+          onMediaCommand={handleMediaCommand}
           annotationSettings={annotationSettings}
           onChangeAnnotationSettings={handleChangeAnnotationSettings}
           onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -4143,6 +4229,8 @@ export const App: React.FC = () => {
                   canNextSlide={
                     activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
                   }
+                  mediaStates={mediaStates}
+                  onMediaCommand={handleMediaCommand}
                 />
               </div>
 
@@ -4238,6 +4326,8 @@ export const App: React.FC = () => {
                         quickOverlayStrokes={quickInkBySlide[compareSlide.id]}
                         onAddQuickOverlayStroke={(stroke) => handleAddQuickOverlayStroke(compareSlide.id, stroke)}
                         canPrevSlide={compareIdx > 0}
+                        mediaStates={mediaStates}
+                        onMediaCommand={handleMediaCommand}
                         canNextSlide={compareIdx < activeDoc.slides.length - 1}
                       />
                     </div>

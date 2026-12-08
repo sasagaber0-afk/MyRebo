@@ -60,6 +60,7 @@ const DOC_ID_IPC_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'dialog:open-presentation': 'studio',
   'dialog:open-image': 'studio',
+  'dialog:open-media': 'studio',
   'file:open-session-dialog': 'studio',
   'dialog:save-file': 'studio',
   'dialog:confirm-overwrite': 'studio',
@@ -167,6 +168,7 @@ export function buildRendererCsp(devServerUrl?: string): string {
       `worker-src 'self' blob:${devToken}`,
       `style-src 'self' 'unsafe-inline'${devToken}`,
       `img-src 'self' data: blob:${devToken}`,
+      `media-src 'self' blob: data:${devToken}`,
       `font-src 'self' data:${devToken}`,
       `connect-src 'self' data: blob: ws: wss:${devToken}`,
       `object-src 'none'`,
@@ -182,6 +184,7 @@ export function buildRendererCsp(devServerUrl?: string): string {
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' blob: data:",
     "font-src 'self' data:",
     "connect-src 'self' data: blob:",
     "object-src 'none'",
@@ -444,6 +447,7 @@ const AUDIENCE_INPUT_TYPES = new Set([
   'whiteboard-toggle',
   'split-toggle',
   'pins-reveal-all',
+  'media-command',
 ]);
 
 export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {

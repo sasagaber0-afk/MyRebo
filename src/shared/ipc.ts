@@ -1,4 +1,5 @@
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
+import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
 
 export interface DisplayDescriptor {
   id: number;
@@ -131,6 +132,7 @@ export interface LivePresenterState {
   normalizedViewport?: NormalizedAudienceViewport | null;
   compareNormalizedViewport?: NormalizedAudienceViewport | null;
   radiologyFilter?: RadiologyFilter;
+  mediaStates?: Record<string, MediaPlaybackState>;
   elapsedSeconds: number;
   countdownSeconds: number;
   timerRunning: boolean;
@@ -159,7 +161,8 @@ export type AudienceInputPayload =
   | { type: 'annotations-visible'; visible: boolean }
   | { type: 'whiteboard-toggle'; active?: boolean }
   | { type: 'split-toggle'; active?: boolean }
-  | { type: 'pins-reveal-all'; revealed: boolean };
+  | { type: 'pins-reveal-all'; revealed: boolean }
+  | { type: 'media-command'; command: MediaControlCommand };
 
 export type AudienceInputEvent = AudienceInputPayload & {
   source?: ControlSourceRole;

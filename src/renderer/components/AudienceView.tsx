@@ -622,6 +622,12 @@ export const AudienceView: React.FC = () => {
             onPrevSlide={
               caps.canInteract ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 }) : undefined
             }
+            mediaStates={effPState.mediaStates}
+            onMediaCommand={
+              caps.canInteract
+                ? (command) => window.slideflow?.sendAudienceInput({ type: 'media-command', command })
+                : undefined
+            }
             readOnly={!caps.canInteract}
           />
         </div>
@@ -638,6 +644,7 @@ export const AudienceView: React.FC = () => {
               annotations={cmpAnnotations}
               radiologyFilter={effPState.radiologyFilter}
               hideAnnotations={effPState.annotationsVisible === false}
+              mediaStates={effPState.mediaStates}
               readOnly
             />
           </div>

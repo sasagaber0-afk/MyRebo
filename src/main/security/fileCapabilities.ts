@@ -34,7 +34,15 @@ export class FileCapabilityError extends Error {
   }
 }
 
-export const PRESENTATION_EXTENSIONS = new Set(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
+export const MEDIA_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg']);
+export const PRESENTATION_EXTENSIONS = new Set([
+  'pptx',
+  'ppsx',
+  'pptm',
+  'ppt',
+  'pdf',
+  ...MEDIA_EXTENSIONS,
+]);
 export const WRITABLE_PRESENTATION_EXTENSIONS = new Set(['pptx']);
 export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif']);
 

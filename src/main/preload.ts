@@ -19,6 +19,7 @@ import type { AppSettings } from '../shared/settings';
 export interface SlideFlowBridge {
   openPresentationDialog: () => Promise<FileOpenResult | null>;
   openImageDialog: () => Promise<FileOpenResult | null>;
+  openMediaDialog: () => Promise<FileOpenResult | null>;
   openSessionDialog: () => Promise<SessionFileOpenResult | null>;
   readAuthorizedFile: (fileToken: string) => Promise<FileOpenResult>;
   saveFileDialog: (options: SaveFileOptions) => Promise<SaveFileResult | null>;
@@ -70,6 +71,7 @@ export interface SlideFlowBridge {
 const api: SlideFlowBridge = {
   openPresentationDialog: () => ipcRenderer.invoke('dialog:open-presentation'),
   openImageDialog: () => ipcRenderer.invoke('dialog:open-image'),
+  openMediaDialog: () => ipcRenderer.invoke('dialog:open-media'),
   openSessionDialog: () => ipcRenderer.invoke('file:open-session-dialog'),
   readAuthorizedFile: (fileToken) => ipcRenderer.invoke('file:read-authorized', fileToken),
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),

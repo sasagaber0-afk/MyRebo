@@ -40,6 +40,7 @@ import type {
   SplitCompareState,
   WhiteboardState,
 } from '@shared/ipc';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
 import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import { formatMenuShortcut } from '@shared/platform';
@@ -156,6 +157,8 @@ interface PresenterDashboardProps {
   onToggleLayerLocked?: (id: AnnotationLayerId) => void;
   onClearActiveLayer?: () => void;
   onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -267,6 +270,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onToggleLayerLocked,
   onClearActiveLayer,
   onBlockedLockedLayer,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const [notesFontSize, setNotesFontSize] = useState(15);
   const [localLeftOpen, setLocalLeftOpen] = useState(true);
@@ -1090,6 +1095,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 }
                 canPrevSlide={presenterState.currentSlideIndex > 0}
                 canNextSlide={presenterState.currentSlideIndex < doc.slides.length - 1}
+                mediaStates={mediaStates ?? presenterState.mediaStates}
+                onMediaCommand={onMediaCommand}
               />
             </div>
 
@@ -1130,6 +1137,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     }
                     smartBoardSettings={smartBoardSettings}
                     controlsModes={controlsModes}
+                    mediaStates={mediaStates ?? presenterState.mediaStates}
+                    onMediaCommand={onMediaCommand}
                     onPaneFocus={() => onPaneFocus?.('compare')}
                     quickOverlayStrokes={compareQuickOverlayStrokes}
                     onAddQuickOverlayStroke={

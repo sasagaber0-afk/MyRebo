@@ -1,4 +1,5 @@
 import type { AnnotationItem, SlideFlowDocument } from '../shared/documentModel';
+import type { MediaPlaybackState } from '../shared/mediaPlayback';
 import {
   applyAnnotationDeltaToMap,
   type AnnotationDeltaOp,
@@ -62,6 +63,7 @@ export class MultiDisplaySyncCoordinator {
   private cachedDoc: SlideFlowDocument | null = null;
   private cachedAnnotations: Record<string, AnnotationItem[]> | undefined = undefined;
   private cachedPdfBytesBase64: string | null | undefined = undefined;
+  private cachedMediaStates: Record<string, MediaPlaybackState> | undefined = undefined;
   private cachedPresenterState: LivePresenterState | null = null;
 
   constructor(initialAuthority: ControlAuthorityMode = 'shared') {
@@ -97,6 +99,7 @@ export class MultiDisplaySyncCoordinator {
     this.cachedDoc = null;
     this.cachedAnnotations = undefined;
     this.cachedPdfBytesBase64 = undefined;
+    this.cachedMediaStates = undefined;
     this.cachedPresenterState = null;
     this.viewportOwner = null;
     this.viewportOwnerDisplayId = null;
@@ -127,6 +130,9 @@ export class MultiDisplaySyncCoordinator {
     }
     if (payload.pdfBytesBase64 !== undefined) {
       this.cachedPdfBytesBase64 = payload.pdfBytesBase64;
+    }
+    if (payload.presenterState.mediaStates !== undefined) {
+      this.cachedMediaStates = structuredClone(payload.presenterState.mediaStates);
     }
     if (payload.annotationDelta !== undefined) {
       this.applyDelta(payload.annotationDelta);
@@ -166,6 +172,9 @@ export class MultiDisplaySyncCoordinator {
     const outboundPresenterState: LivePresenterState = {
       ...payload.presenterState,
       ...(effectiveVp !== undefined ? { normalizedViewport: effectiveVp } : {}),
+      ...(this.cachedMediaStates !== undefined && payload.presenterState.mediaStates === undefined
+        ? { mediaStates: structuredClone(this.cachedMediaStates) }
+        : {}),
       controlAuthority: this.controlAuthority,
     };
     this.cachedPresenterState = outboundPresenterState;
@@ -196,7 +205,8 @@ export class MultiDisplaySyncCoordinator {
         ev.type === 'slide-jump' ||
         ev.type === 'pointer' ||
         ev.type === 'whiteboard-toggle' ||
-        ev.type === 'split-toggle')
+        ev.type === 'split-toggle' ||
+        ev.type === 'media-command')
     ) {
       return { accepted: false, reason: 'operator-priority' };
     }
@@ -238,6 +248,7 @@ export class MultiDisplaySyncCoordinator {
       ...(this.lastNormalizedViewport
         ? { normalizedViewport: { ...this.lastNormalizedViewport } }
         : {}),
+      ...(this.cachedMediaStates !== undefined ? { mediaStates: structuredClone(this.cachedMediaStates) } : {}),
       controlAuthority: this.controlAuthority,
     };
     return {

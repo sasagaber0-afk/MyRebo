@@ -6,12 +6,15 @@ import {
   type AnnotationLayerId,
   type AnnotationPoint,
   type ImageElement,
+  type MediaElement,
   type ShapeElement,
   type SlideElement,
   type SlideFlowDocument,
   type SlideModel,
   type TextElement,
 } from '@shared/documentModel';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import { MediaOverlayPlayerSurface, MediaOverlayTransport } from './MediaOverlayPlayer';
 import type {
   GestureActionId,
   GestureSettings,
@@ -149,6 +152,8 @@ interface SlideCanvasProps {
   onAddQuickOverlayStroke?: (stroke: QuickInkStroke) => void;
   canPrevSlide?: boolean;
   canNextSlide?: boolean;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
 function drawQuickOverlayOnContext(
@@ -325,6 +330,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAddQuickOverlayStroke,
   canPrevSlide,
   canNextSlide,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -336,6 +343,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [isPanningUi, setIsPanningUi] = useState(false);
   const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
   const [sliceScrubHud, setSliceScrubHud] = useState(false);
+  const [mediaDurations, setMediaDurations] = useState<Record<string, number>>({});
+  const [mediaLocalTimes, setMediaLocalTimes] = useState<Record<string, number>>({});
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
   const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
@@ -2471,6 +2480,31 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             pointerEvents: 'none',
           }}
         />
+        {mode !== 'edit' &&
+          !whiteboard?.active &&
+          slide.elements
+            .filter(
+              (el): el is MediaElement =>
+                el.type === 'media' && Boolean(el.mediaAssetId && doc.assets[el.mediaAssetId])
+            )
+            .map((med) => (
+              <MediaOverlayPlayerSurface
+                key={med.id}
+                element={med}
+                slideId={slide.id}
+                asset={doc.assets[med.mediaAssetId!]}
+                viewport={viewport}
+                playbackState={mediaStates?.[med.id]}
+                onReportDuration={(dur) =>
+                  setMediaDurations((prev) =>
+                    prev[med.id] === dur ? prev : { ...prev, [med.id]: dur }
+                  )
+                }
+                onLocalTimeUpdate={(t) =>
+                  setMediaLocalTimes((prev) => ({ ...prev, [med.id]: t }))
+                }
+              />
+            ))}
       </div>
       <canvas
         ref={overlayCanvasRef}
@@ -2482,6 +2516,27 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           pointerEvents: 'none',
         }}
       />
+      {mode !== 'edit' &&
+        !whiteboard?.active &&
+        !readOnly &&
+        onMediaCommand &&
+        slide.elements
+          .filter(
+            (el): el is MediaElement =>
+              el.type === 'media' && Boolean(el.mediaAssetId && doc.assets[el.mediaAssetId])
+          )
+          .map((med) => (
+            <MediaOverlayTransport
+              key={`${med.id}-transport`}
+              element={med}
+              slideId={slide.id}
+              viewport={viewport}
+              playbackState={mediaStates?.[med.id]}
+              liveTimeSec={mediaLocalTimes[med.id] ?? 0}
+              durationSec={mediaDurations[med.id] ?? 0}
+              onCommand={onMediaCommand}
+            />
+          ))}
 
       {/* Edge Tap Zones (Smart Board 1x Navigation) */}
       {showEdgeTapZones && (

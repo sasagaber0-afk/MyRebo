@@ -1,4 +1,4 @@
-export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'new';
+export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'media' | 'new';
 
 export type SlideLayoutKind =
   | 'title'
@@ -251,6 +251,11 @@ export interface MediaElement extends BaseElement {
   type: 'media';
   mediaKind: 'video' | 'audio';
   assetId?: string;
+  mediaAssetId?: string;
+  mimeType?: string;
+  loop?: boolean;
+  muted?: boolean;
+  autoplay?: boolean;
   label: string;
 }
 

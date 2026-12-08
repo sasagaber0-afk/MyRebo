@@ -1,4 +1,6 @@
-import type { SlideFlowDocument } from '@shared/documentModel';
+import type { MediaElement, SlideFlowDocument } from '@shared/documentModel';
+import { inferMediaMimeType } from '@shared/mediaPlayback';
+import { createBlankDocument, makeId } from '@engine/document/documentFactory';
 import { parseLegacyPptBuffer } from './legacyPptParser';
 import { parsePdfBuffer } from './pdfParser';
 import { parsePptxBuffer } from './pptxParser';
@@ -40,6 +42,43 @@ export async function loadDocumentFromBytes(
   }
   if (ext === 'pptx' || ext === 'pptm' || ext === 'ppsx') {
     return parsePptxBuffer(bytes, { ...options, extension: ext });
+  }
+  const mediaInfo = inferMediaMimeType(ext);
+  if (mediaInfo) {
+    const cleanTitle = options.fileName.replace(/\.[^.]+$/, '') || 'Medical Video Clip';
+    const doc = createBlankDocument(cleanTitle);
+    const assetId = makeId('medasset');
+    doc.sourceFormat = 'media';
+    doc.readOnlySource = true;
+    doc.filePath = options.filePath;
+    doc.dirty = false;
+    doc.assets[assetId] = {
+      id: assetId,
+      fileName: options.fileName,
+      mimeType: mediaInfo.mimeType,
+      dataBase64: uint8ArrayToBase64(bytes),
+    };
+    const slide = doc.slides[0];
+    slide.title = cleanTitle;
+    slide.background = { type: 'solid', color: '#020617', opacity: 1 };
+    const mediaEl: MediaElement = {
+      id: makeId('med'),
+      type: 'media',
+      mediaKind: mediaInfo.mediaKind,
+      mediaAssetId: assetId,
+      mimeType: mediaInfo.mimeType,
+      loop: mediaInfo.mediaKind === 'video',
+      label: cleanTitle,
+      name: cleanTitle,
+      x: 0,
+      y: 0,
+      width: doc.slideWidth,
+      height: doc.slideHeight,
+      rotation: 0,
+      opacity: 1,
+    };
+    slide.elements = [mediaEl];
+    return doc;
   }
   throw new Error(`Unsupported presentation format: .${ext}`);
 }

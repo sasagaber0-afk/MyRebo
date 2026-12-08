@@ -88,6 +88,7 @@ interface TopBarProps {
   onAddSlideLayout: (layout: SlideLayoutKind) => void;
   onInsertTextBox: () => void;
   onInsertImage: () => void;
+  onInsertMedia?: () => void;
   onInsertShape: (kind: ShapeKind) => void;
   onInsertLine: (arrow: boolean, connector?: boolean) => void;
   onFormatText: (action: 'bold' | 'italic' | 'underline' | 'strike' | 'left' | 'center' | 'right' | 'bullet' | 'number' | 'incSize' | 'decSize') => void;
@@ -167,6 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onAddSlideLayout,
   onInsertTextBox,
   onInsertImage,
+  onInsertMedia,
   onInsertShape,
   onInsertLine,
   onFormatText,
@@ -258,6 +260,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'd1', label: '', divider: true },
     { id: 'txt', label: 'Text Box', onSelect: onInsertTextBox },
     { id: 'img', label: 'Image (PNG / JPEG / SVG / WebP)…', onSelect: onInsertImage },
+    ...(onInsertMedia ? [{ id: 'med', label: 'Video / Ultrasound Clip…', onSelect: onInsertMedia }] : []),
     { id: 'd2', label: '', divider: true },
     { id: 'rect', label: 'Rectangle', onSelect: () => onInsertShape('rect') },
     { id: 'rrect', label: 'Rounded Rectangle', onSelect: () => onInsertShape('roundRect') },

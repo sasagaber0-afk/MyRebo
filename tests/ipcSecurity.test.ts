@@ -508,12 +508,14 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
         'audience:sync',
         'shell:open-external-safe',
         'file:open-session-dialog',
+        'dialog:open-media',
         'app:print',
       ];
       for (const ch of studioAdminChannels) {
         expectIpcErrorCode(() => guard.authorizeEvent(ch, audience.event), 'ROLE_DENIED');
       }
       expect(guard.authorizeEvent('file:open-session-dialog', studio.event).role).toBe('studio');
+      expect(guard.authorizeEvent('dialog:open-media', studio.event).role).toBe('studio');
     });
 
     it('16. allows Audience on Audience/shared channels and enforces role isolation for Audience-only channels', () => {
@@ -602,6 +604,9 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
       expect(prodCsp).not.toContain("'unsafe-eval'");
       expect(prodCsp).toContain("object-src 'none'");
       expect(prodCsp).toContain("worker-src 'self' blob:");
+      expect(prodCsp).toContain("media-src 'self' blob: data:");
+      const devCsp = buildRendererCsp('http://127.0.0.1:5173');
+      expect(devCsp).toContain("media-src 'self' blob: data:");
     });
 
     it('20. validates and rejects malformed or oversized IPC payloads cleanly', () => {

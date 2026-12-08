@@ -21,6 +21,7 @@ import { MultiDisplaySyncCoordinator } from './syncCoordinator';
 import {
   FileCapabilityManager,
   IMAGE_EXTENSIONS,
+  MEDIA_EXTENSIONS,
   PRESENTATION_EXTENSIONS,
   WRITABLE_PRESENTATION_EXTENSIONS,
   isPathInsideRoot,
@@ -563,12 +564,16 @@ function buildAppMenu(): void {
 
 async function openPresentationFileDialog(ownerWindowId: number): Promise<FileOpenResult | null> {
   const opts: Electron.OpenDialogOptions = {
-    title: 'Open Presentation or PDF',
+    title: 'Open Presentation, PDF, or Video',
     properties: ['openFile'],
     filters: [
-      { name: 'Presentations & PDF', extensions: ['pptx', 'ppsx', 'pptm', 'ppt', 'pdf'] },
+      {
+        name: 'Presentations, PDF & Video',
+        extensions: ['pptx', 'ppsx', 'pptm', 'ppt', 'pdf', 'mp4', 'm4v', 'webm', 'mov'],
+      },
       { name: 'PowerPoint Files', extensions: ['pptx', 'ppsx', 'pptm', 'ppt'] },
       { name: 'PDF Documents', extensions: ['pdf'] },
+      { name: 'Medical Video & Cine Clips', extensions: ['mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg'] },
     ],
   };
   const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
@@ -637,6 +642,45 @@ function registerIpcHandlers(): void {
     const ext = path.extname(canonicalPath).replace('.', '').toLowerCase();
     if (!IMAGE_EXTENSIONS.has(ext)) {
       throw new Error(`Unsupported image extension: .${ext}`);
+    }
+    const buf = await fs.promises.readFile(canonicalPath);
+    const fileName = path.basename(canonicalPath);
+    return {
+      filePath: fileName,
+      canWrite: false,
+      fileName,
+      extension: ext,
+      base64: buf.toString('base64'),
+      sizeBytes: buf.byteLength,
+    } satisfies FileOpenResult;
+  });
+
+  handleAuthorized('dialog:open-media', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Insert Video / Ultrasound Clip',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Video & Audio Clips',
+          extensions: ['mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg'],
+        },
+      ],
+    };
+    const result = studioWindow ? await dialog.showOpenDialog(studioWindow, opts) : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const validatedPath = validateRawFilePath(result.filePaths[0]);
+    const canonicalPath = await fs.promises.realpath(validatedPath);
+    const stat = await fs.promises.stat(canonicalPath);
+    if (!stat.isFile()) {
+      throw new Error('Selected media target is not a regular file.');
+    }
+    const ext = path.extname(canonicalPath).replace('.', '').toLowerCase();
+    if (!MEDIA_EXTENSIONS.has(ext)) {
+      throw new Error(`Unsupported media extension: .${ext}`);
+    }
+    const MAX_MEDIA_BYTES = 120 * 1024 * 1024;
+    if (stat.size > MAX_MEDIA_BYTES) {
+      throw new Error(`Media file exceeds maximum size (${MAX_MEDIA_BYTES} bytes).`);
     }
     const buf = await fs.promises.readFile(canonicalPath);
     const fileName = path.basename(canonicalPath);

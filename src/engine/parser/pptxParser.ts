@@ -34,6 +34,7 @@ import {
 } from '@shared/documentModel';
 import { makeId } from '@engine/document/documentFactory';
 import { extractSlideTitle } from '@engine/document/searchEngine';
+import { inferMediaMimeType } from '@shared/mediaPlayback';
 import {
   findDescendants,
   findFirstDescendant,
@@ -987,6 +988,44 @@ async function ensureImageAsset(
   return { assetId, mimeType };
 }
 
+const MAX_EMBEDDED_MEDIA_BYTES = 80 * 1024 * 1024;
+
+async function ensureBinaryMediaAsset(
+  zip: JSZip,
+  mediaPath: string,
+  assets: Record<string, MediaAsset>,
+  pathToAssetId: Map<string, string>
+): Promise<{ assetId: string; mimeType: string; mediaKind: 'video' | 'audio' } | null> {
+  const inferred = inferMediaMimeType(mediaPath);
+  if (!inferred) return null;
+  const cacheKey = `media::${mediaPath}`;
+  const existingId = pathToAssetId.get(cacheKey);
+  if (existingId && assets[existingId]) {
+    return { assetId: existingId, mimeType: assets[existingId].mimeType, mediaKind: inferred.mediaKind };
+  }
+  const file = zip.file(mediaPath);
+  if (!file) return null;
+  const bytes = await file.async('uint8array');
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_EMBEDDED_MEDIA_BYTES) {
+    return null;
+  }
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  const base64 = typeof Buffer !== 'undefined' ? Buffer.from(bytes).toString('base64') : btoa(bin);
+  const assetId = makeId('medasset');
+  assets[assetId] = {
+    id: assetId,
+    fileName: mediaPath.split('/').pop() ?? 'media.mp4',
+    mimeType: inferred.mimeType,
+    dataBase64: base64,
+  };
+  pathToAssetId.set(cacheKey, assetId);
+  return { assetId, mimeType: inferred.mimeType, mediaKind: inferred.mediaKind };
+}
+
 async function parseChartXml(zip: JSZip, chartPath: string, theme: PresentationTheme): Promise<Omit<ChartElement, keyof import('@shared/documentModel').BaseElement | 'type'> | null> {
   const file = zip.file(chartPath);
   if (!file) return null;
@@ -1342,13 +1381,29 @@ async function parseSpTreeChildren(
       const stroke = parseStroke(spPr, theme, parseCtx.clrMap);
 
       if (videoRef || audioRef) {
+        const p14Media = nvPr ? findFirstDescendant(nvPr, 'media') : null;
+        const mediaRelId =
+          getAttr(videoRef, 'link') ??
+          getAttr(videoRef, 'embed') ??
+          getAttr(audioRef, 'link') ??
+          getAttr(audioRef, 'embed') ??
+          (p14Media ? getAttr(p14Media, 'embed') ?? getAttr(p14Media, 'link') : null);
+        const mediaTargetPath = mediaRelId ? rels[mediaRelId] : undefined;
+        const resolvedMedia =
+          mediaTargetPath && !/^https?:/i.test(mediaTargetPath)
+            ? await ensureBinaryMediaAsset(zip, mediaTargetPath, assets, pathToAssetId)
+            : null;
+        const mediaKind: 'video' | 'audio' = videoRef ? 'video' : resolvedMedia?.mediaKind ?? 'audio';
         const mediaEl: MediaElement = {
           id: makeId('med'),
           type: 'media',
-          name: getAttr(cNvPr, 'name') ?? (videoRef ? 'Video' : 'Audio'),
-          label: getAttr(cNvPr, 'name') ?? (videoRef ? 'Embedded Video' : 'Embedded Audio'),
-          mediaKind: videoRef ? 'video' : 'audio',
+          name: getAttr(cNvPr, 'name') ?? (mediaKind === 'video' ? 'Video' : 'Audio'),
+          label: getAttr(cNvPr, 'name') ?? (mediaKind === 'video' ? 'Embedded Video' : 'Embedded Audio'),
+          mediaKind,
           assetId: resolved?.assetId,
+          mediaAssetId: resolvedMedia?.assetId,
+          mimeType: resolvedMedia?.mimeType,
+          loop: mediaKind === 'video',
           x,
           y,
           width,
@@ -1360,12 +1415,14 @@ async function parseSpTreeChildren(
           pptxRawXml: serializeXml(child),
         };
         elements.push(mediaEl);
-        warnings.push({
-          code: 'MEDIA_PLACEHOLDER',
-          severity: 'info',
-          slideIndex,
-          message: `Slide ${slideIndex + 1}: Embedded ${mediaEl.mediaKind} "${mediaEl.label}" preserved non-destructively.`,
-        });
+        if (!resolvedMedia) {
+          warnings.push({
+            code: 'MEDIA_PLACEHOLDER',
+            severity: 'info',
+            slideIndex,
+            message: `Slide ${slideIndex + 1}: Embedded ${mediaEl.mediaKind} "${mediaEl.label}" preserved non-destructively (external/unsupported stream).`,
+          });
+        }
       } else if (resolved) {
         const el: ImageElement = {
           id: makeId('img'),

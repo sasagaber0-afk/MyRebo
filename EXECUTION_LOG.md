@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), and 5 (Smart Board Teaching Experience) Complete → Planning Phase 6 (Embedded Media & Medical Video)
+- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), and 6 (Embedded Media & Medical Video) Complete → Planning Phase 7 (Native 2D DICOM Foundation)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,13 +12,28 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–5) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–5 completely. Future DICOM library ADR will be recorded before Phase 7. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–6) | Existing `pdfjs-dist`, `pdf-lib`, `jszip`, `@xmldom/xmldom`, Node `crypto`/`fs`/`path` cover Phases 0–6 completely. Future DICOM library ADR will be recorded before Phase 7. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 5 — Smart Board Teaching Experience & Clinical Parity — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 6 — Embedded Media & Medical Video — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Extended `src/shared/documentModel.ts` (`'media'` source format + `MediaElement.mediaAssetId`/`mimeType`/`loop`/`muted`/`autoplay`) and `src/shared/teachingSession.ts`.
+  - Created pure `src/shared/mediaPlayback.ts` (`inferMediaMimeType`, `clampMediaTime`, `clampPlaybackRate`, `stepMediaFrameTime`, `computeSyncedMediaTime`, `shouldResyncMediaClock`, `applyMediaCommand`).
+  - Upgraded `src/engine/parser/pptxParser.ts` (`ensureBinaryMediaAsset`, `80MB` per-asset cap, extracting `<a:videoFile>`/`<a:audioFile>`/`<p14:media>` binaries while preserving poster thumbnails and exact `rId`/raw XML round-trips) and `src/engine/parser/documentLoader.ts` (standalone video/audio file import).
+  - Hardened IPC & CSP in `src/main/security/fileCapabilities.ts` (`MEDIA_EXTENSIONS`, keeping `WRITABLE_PRESENTATION_EXTENSIONS` strictly `'pptx'`), `src/main/security/ipcAuthorization.ts` (`media-src 'self' blob: data:` CSP, `dialog:open-media` studio-only role policy, `'media-command'` Audience input policy), `src/main/syncCoordinator.ts` (`cachedMediaStates` hydration + authority gating), `src/main/index.ts`, and `src/main/preload.ts` (`openMediaDialog`, `120MB` cap).
+  - Built `src/renderer/components/MediaOverlayPlayer.tsx` (`MediaOverlayPlayerSurface` with `URL.createObjectURL` + `URL.revokeObjectURL` cleanup inside the `radiologyFilter` layer; `MediaOverlayTransport` with Play/Pause, Freeze, `-1f`/`+1f`, Seek, `0.25x..2x` Rate, Loop, Mute) and wired it into `SlideCanvas.tsx`, `TopBar.tsx`, `PresenterDashboard.tsx`, `SmartBoardWorkspace.tsx`, `AudienceView.tsx` (passive projector clean), and `App.tsx`.
+  - Added 5 comprehensive unit/round-trip/coordinator tests in `tests/mediaPlayback.test.ts` and updated `tests/ipcSecurity.test.ts` (`dialog:open-media` + CSP `media-src` assertions).
+- **Independent Review & Verification Results:**
+  - Inspected `MediaOverlayPlayer.tsx`, `AudienceView.tsx`, and `SlideCanvas.tsx` diffs: verified Blob URL revocation on unmount/asset switch, `radiologyFilter` application above video frames while keeping vector annotations sharp, clean passive projector gating (`caps.canInteract`), and zero changes to `package.json`/`package-lock.json`.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`21 / 21` test files passed · `165 / 165` tests passed** (2.36s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 389`).
+
+### [2026-12-08] Phase 5 — Smart Board Teaching Experience & Clinical Parity — Completed, Reviewed & Checkpointed (`2d35cb6`)
 - **Completed Work:**
   - Created pure `src/shared/smartBoardTouch.ts` (`resolveSmartBoardPointerBehavior`, `computeReachDockPlacement`, `computeSliceScrubSteps`) supporting 5 Medical Touch modes (`navigate`, `ink`, `wl-drag`, `slice-scrub`, `touch-lock`), 4 Palm/Stylus policies (`auto`, `stylus-ink-finger-pan`, `touch-and-stylus`, `strict-stylus-only`), and 4 Reach Mode dock presets (`bottom`, `left`, `right`, `floating`), with settings persistence in `src/shared/settings.ts`.
   - Added clinical parity IPC events (`radiology-filter`, `annotations-visible`, `whiteboard-toggle`, `split-toggle`, `pins-reveal-all`) in `src/shared/ipc.ts`, `src/main/security/ipcAuthorization.ts`, `src/main/syncCoordinator.ts`, and `src/renderer/App.tsx` (respecting passive projector isolation and `operator-priority` gating).
@@ -101,7 +116,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 20 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
+| macOS (`darwin`) Dev & Smoke | Verified (`smoke:electron` + Vitest + Vite build) | All 21 test suites & Electron CI smoke pass with `sandbox: true` and CSP. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / Installer Execution | Not Yet Run Locally | `.github/workflows/build-installers.yml` & `release.yml` exist; local host lacks Windows NSIS runtime & signing keys. |
@@ -109,4 +124,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 6 (Embedded Media & Medical Video — real HTML5/Electron video/audio decoding for PPTX embedded media, standalone video & ultrasound cine clips, scrub/loop/speed/frame-step/freeze, and Main-coordinated timestamp sync without IPC byte floods).
+1. Plan and execute Phase 7 (Native 2D DICOM Foundation — write and record the DICOM library ADR comparing candidate JS/WASM codecs, then implement `.dcm`/DICOMDIR/folder Series import, patient-space slice sorting, 16-bit/HU LUT Window/Level presets, bounded memory cache, and clinical privacy controls).
