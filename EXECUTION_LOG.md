@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phases 0 (`0120f84`), 1 (`0120f84`), 2 (`4660b13`), 3 (`4c675a3`), 4 (`4a0f204`), 5 (`2d35cb6`), 6 (`06d3153`), 7 (`bdc9ee0`), 8 (`8458641`), 9 (`f8ce43f`), 10 (`3688e83`), and 11 (Windows & macOS Readiness) Complete → Planning Phase 12 (Final Product Validation & Release)
+- **Current Phase:** **All Phases (0–12) Complete** (`0120f84`, `4660b13`, `4c675a3`, `4a0f204`, `2d35cb6`, `06d3153`, `bdc9ee0`, `8458641`, `f8ce43f`, `3688e83`, `0e3b6d8`, Phase 12 Final Release Validation)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -12,14 +12,25 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–11) | Only `build.fileAssociations` in `package.json` updated for `.dcm`/`.dicom`; `dependencies`, `devDependencies`, and `package-lock.json` untouched across Phases 0–11. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–12) | Only `build.fileAssociations` in `package.json` updated for `.dcm`/`.dicom`; `dependencies`, `devDependencies`, and `package-lock.json` untouched across Phases 0–12. |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
 
-### [2026-12-08] Phase 11 — Windows & macOS Readiness — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 12 — Final Product Validation & Release — Completed & Closed
+- **Completed Work:**
+  - Executed fresh full-suite validation across `feat/windows-migration` at `0e3b6d8` with `0` source modifications needed after Phase 11.
+  - Authored comprehensive [RELEASE_VALIDATION_REPORT.md](RELEASE_VALIDATION_REPORT.md) documenting the complete commit ledger (`1db4662..HEAD`), verified feature inventory, bundle metrics, known DICOM/signing boundaries, physical Windows/Smart Board hardware verification checklist, and reproducible local/CI build commands.
+  - Closed all Phases 0–12 in `SLIDEFLOW_MASTER_ROADMAP.md` and `EXECUTION_LOG.md` without pushing to remote or publishing external releases.
+- **Final Verification Results:**
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`25 / 25` test files passed · `187 / 187` tests passed** (`3.71s`).
+  - `npm run build`: PASS (`vite build` `4.34s` + `tsc -p tsconfig.electron.json`; `dist/assets/index-C0mrQhUt.js` at `475.12 kB` / `120.36 kB` gzip; zero circular chunk or `> 500 kB` warnings).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `canvasCount: 6`, `nonZeroPixels: 6400`, `zoomInputVal: "3600%"`, `exceptions: []`, `loadWaitMs: 556`).
+
+### [2026-12-08] Phase 11 — Windows & macOS Readiness — Completed, Reviewed & Checkpointed (`0e3b6d8`)
 - **Completed Work:**
   - Expanded `SUPPORTED_LAUNCH_EXTENSIONS` in `src/main/platform/launchArgs.ts` to match `PRESENTATION_EXTENSIONS` (`pptx`, `ppsx`, `pptm`, `ppt`, `pdf`, `dcm`, `dicom`, `ima`, `mp4`, `m4v`, `webm`, `mov`, `mp3`, `wav`, `m4a`, `ogg`) for Windows Explorer / `second-instance` CLI handoff and macOS `open-file` events.
   - Added `.dcm` and `.dicom` (`DICOM Medical Image`, `Viewer`) entries to `build.fileAssociations` in `package.json` without altering `dependencies`, `devDependencies`, or `package-lock.json`.
@@ -186,7 +197,7 @@
 
 | Target / Environment | Status | Notes |
 | --- | --- | --- |
-| macOS (`darwin`) Dev, Smoke & Unpacked Package | Verified (`smoke:electron` + `package:dir` + Vitest + Vite build) | All 25 test suites (`187` tests) & Electron CI smoke pass; `package:dir` verified `Info.plist` document types (`pptx`–`pdf`, `dcm`, `dicom`) at `v2.1.0`. |
+| macOS (`darwin`) Dev, Smoke & Unpacked Package | Verified (`smoke:electron` + `package:dir` + Vitest + Vite build) | All 25 test suites (`187` tests, `3.71s`), Vite build (`4.34s`, `0` warnings), & Electron CI smoke (`556ms`, `exceptions: []`) pass; `package:dir` verified `Info.plist` document types (`pptx`–`pdf`, `dcm`, `dicom`) at `v2.1.0`. |
 | Windows Drive / UNC / Lock Retries | Automated Simulation Only | Covered by `tests/ipcSecurity.test.ts` & `tests/windowsMainUtils.test.ts` mock `fsOps` on macOS host. |
 | Physical Windows 10/11 + Smart Board | Not Yet Verified on Hardware | Requires real Windows machine + Samsung/IR interactive board; deferred to Hardware Verification Checklist. |
 | Code Signing / SmartScreen / Gatekeeper | Status Documented (Unsigned Locally) | `release.yml` signs/notarizes when `WIN_CSC_LINK`/`MAC_CSC_LINK`/`APPLE_*` secrets exist; local & secretless CI runs produce unsigned artifacts (Windows SmartScreen / macOS Gatekeeper prompt expected without certs). |
@@ -194,4 +205,4 @@
 ---
 
 ## Exact Next Action
-1. Plan and execute Phase 12 (Final Product Validation & Release — full functional/security/perf/platform test matrix, final verified feature inventory, known limitations, physical hardware verification checklist, and reproducible build instructions).
+1. Complete the physical Windows 10/11 + Smart Board hardware checklist in [RELEASE_VALIDATION_REPORT.md](RELEASE_VALIDATION_REPORT.md) and, when ready to publish, explicitly authorize pushing `feat/windows-migration` or tagging a signed release via `.github/workflows/release.yml`.
