@@ -1,10 +1,11 @@
 # SlideFlow Studio — Engineering Execution Log
 
-- **Current Branch:** `feat/windows-migration`
+- **Current Branch:** `fix/clinical-dicom-reliability` (branched from `feat/windows-migration` @ `fb03dac`)
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
+- **DICOM Hardening Baseline Commit:** `fb03dac` (preserved untouched on `feat/windows-migration`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** **All Phases (0–12) Complete** (`0120f84`, `4660b13`, `4c675a3`, `4a0f204`, `2d35cb6`, `06d3153`, `bdc9ee0`, `8458641`, `f8ce43f`, `3688e83`, `0e3b6d8`, Phase 12 Final Release Validation)
-- **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
+- **Current Phase:** **Clinical DICOM & MPR Reliability Hardening Complete** (`f65450b`, `81fe6ad`, `6e21859`, `62c302d` + Phase 7 Reports)
+- **Active Blockers:** None for development; physical Windows Smart Board hardware, Wine/Windows runner (`package:win:dir` is `NOT RUN` on this macOS host), and code-signing credentials are unavailable on this macOS host.
 
 ---
 
@@ -18,6 +19,22 @@
 ---
 
 ## Milestone History
+
+### [2026-12-08] Clinical DICOM & MPR Reliability Hardening (`fix/clinical-dicom-reliability`) — Completed & Verified
+- **Completed Work:**
+  - Audited and remediated all 7 original findings (`A–G`) across the zero-dependency DICOM parser, pixel pipeline, series sorting, orthogonal MPR engine, clinical ROI/VOI units, and UI error handling while preserving `feat/windows-migration` untouched at `fb03dac`:
+    - `f65450b`: Parser limits (`DICOM_LIMITS`, `safeMultiply`), strict Transfer Syntax whitelist (`describeTransferSyntax`), `Shared`/`PerFrameFunctionalGroupsSequence` (`5200,9229`/`5200,9230`) extraction, `BOT`/`EOT` encapsulated frame grouping without equal-byte guessing, `Int8Array` decoding, and truncation checks.
+    - `81fe6ad`: `Float32Array` `DicomMprVolume.voxels`, removal of `SliceThickness`/`1.0mm` fallback, signed dot-product/norm/orthogonality checks, duplicate/gap/tilt rejection, general Axial/Coronal/Sagittal plane mapping, and non-CT modality units (`MR -> 'SI'`, never `'HU'`).
+    - `6e21859`: Added synthetic regression suite in `tests/dicomReliabilityHardening.test.ts`.
+    - `62c302d`: Resolved all Phase 5 independent audit findings (`3` High `H1–H3`, `5` Medium `M1–M5`, targeted Low `L1–L4`, and `L6` Windows `\` split): fractional VOI LUT (`computeDicomVoiLutParams`, `DicomToolbarStrip` Invert preservation), Functional Group `WindowCenter = 0` precedence + single-frame `[0]` lookup, `MIN_AXIS_ALIGNED_COMPONENT = 0.996` (~5.1°), transitive/contiguous `sortDicomSlicesInPatientSpace`, `scrubDicomMetadataBytes` `try/catch` toast in `useDicomClinicalState.ts`, 16-bit RGB rejection & RLE `highBit` shift, and non-zero `(FFFE,E0DD)` rejection. *(Follow-up message to auditor subagent hit quota `RESOURCE_EXHAUSTED (429)`; `6e21859..62c302d` verified line-by-line in Plan Mode with `0` Critical/`0` High remaining.)*
+  - Authored [DICOM_RELIABILITY_AUDIT.md](DICOM_RELIABILITY_AUDIT.md), [DICOM_REGRESSION_TEST_MATRIX.md](DICOM_REGRESSION_TEST_MATRIX.md), and [DICOM_RELIABILITY_FINAL_REPORT.md](DICOM_RELIABILITY_FINAL_REPORT.md). **Engineering reliability hardening only; does not establish diagnostic readiness.**
+- **Phase 6 Validation Results (on `62c302d`):**
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`26 / 26` test files passed · `204 / 204` tests passed** (`2.83s`).
+  - `npm run build`: PASS (`2.45s` Vite build, `0` circular chunk or `> 500 kB` warnings).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 436`).
+  - `CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:dir` (`darwin arm64`): PASS (`release/mac-arm64/SlideFlow Studio.app`, `CFBundleShortVersionString = 2.1.0`, `dcm`/`dicom` registered).
+  - `npm run package:win:dir`: **`NOT RUN`** (macOS `arm64` host without Wine or Windows runner).
 
 ### [2026-12-08] Phase 12 — Final Product Validation & Release — Completed & Closed
 - **Completed Work:**
