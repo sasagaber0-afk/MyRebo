@@ -4,21 +4,34 @@ import { createBlankDocument, makeId } from '@engine/document/documentFactory';
 import { parseDicomPart10, type ParsedDicomFrame } from './dicomParser';
 import { dicomRuntimeStore, DicomSliceStore } from './dicomPixelPipeline';
 
-function computeNormalDotDistance(meta: DicomSliceMeta): number | null {
-  const ipp = meta.imagePositionPatient;
-  const iop = meta.imageOrientationPatient;
-  if (!ipp) return null;
-  if (iop) {
-    // Row cosines r = (iop[0..2]), Column cosines c = (iop[3..5]), slice normal n = r x c
-    const nx = iop[1] * iop[5] - iop[2] * iop[4];
-    const ny = iop[2] * iop[3] - iop[0] * iop[5];
-    const nz = iop[0] * iop[4] - iop[1] * iop[3];
-    const mag = Math.hypot(nx, ny, nz);
-    if (mag > 1e-6) {
-      return (ipp[0] * nx + ipp[1] * ny + ipp[2] * nz) / mag;
+function resolveSeriesReferenceNormal(group: Array<{ meta: DicomSliceMeta }>): [number, number, number] {
+  for (const entry of group) {
+    const iop = entry.meta.imageOrientationPatient;
+    if (!iop || iop.length < 6) continue;
+    const rMag = Math.hypot(iop[0], iop[1], iop[2]);
+    const cMag = Math.hypot(iop[3], iop[4], iop[5]);
+    const dot = iop[0] * iop[3] + iop[1] * iop[4] + iop[2] * iop[5];
+    if (
+      Math.abs(rMag - 1) <= 1e-3 &&
+      Math.abs(cMag - 1) <= 1e-3 &&
+      Math.abs(dot) <= 1e-3
+    ) {
+      const nx = iop[1] * iop[5] - iop[2] * iop[4];
+      const ny = iop[2] * iop[3] - iop[0] * iop[5];
+      const nz = iop[0] * iop[4] - iop[1] * iop[3];
+      const mag = Math.hypot(nx, ny, nz);
+      if (mag > 1e-6) {
+        return [nx / mag, ny / mag, nz / mag];
+      }
     }
   }
-  return ipp[2];
+  return [0, 0, 1];
+}
+
+function computeNormalDotDistance(meta: DicomSliceMeta, seriesNormal: [number, number, number]): number | null {
+  const ipp = meta.imagePositionPatient;
+  if (!ipp) return null;
+  return ipp[0] * seriesNormal[0] + ipp[1] * seriesNormal[1] + ipp[2] * seriesNormal[2];
 }
 
 export function sortDicomSlicesInPatientSpace<T extends { meta: DicomSliceMeta }>(entries: T[]): T[] {
@@ -39,11 +52,12 @@ export function sortDicomSlicesInPatientSpace<T extends { meta: DicomSliceMeta }
 
   const sortedAll: T[] = [];
   for (const group of seriesGroups) {
+    const seriesNormal = resolveSeriesReferenceNormal(group);
     group.sort((a, b) => {
       const ma = a.meta;
       const mb = b.meta;
-      const na = computeNormalDotDistance(ma);
-      const nb = computeNormalDotDistance(mb);
+      const na = computeNormalDotDistance(ma, seriesNormal);
+      const nb = computeNormalDotDistance(mb, seriesNormal);
       if (na !== null && nb !== null && Math.abs(na - nb) > 1e-4) {
         return na - nb;
       }

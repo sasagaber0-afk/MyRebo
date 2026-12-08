@@ -38,6 +38,7 @@ export interface DicomSliceMeta {
   frameIndex: number;
   totalFramesInInstance: number;
   frameTimeMs?: number;
+  multiFrameGeometryStatus?: 'per-frame' | 'missing-per-frame' | 'malformed-functional-groups';
   modality: string;
   rows: number;
   columns: number;
@@ -85,6 +86,32 @@ export interface DicomCornerOverlayText {
   topRight: string[];
   bottomLeft: string[];
   bottomRight: string[];
+}
+
+export function resolveDicomValueUnit(
+  meta?: Pick<DicomSliceMeta, 'modality' | 'rescaleType' | 'samplesPerPixel'> | null
+): { unit: string; isHounsfield: boolean } {
+  if (!meta) return { unit: 'val', isHounsfield: false };
+  if (meta.samplesPerPixel === 3) return { unit: 'RGB', isHounsfield: false };
+  const mod = (meta.modality || '').trim().toUpperCase();
+  const rt = meta.rescaleType?.trim() || '';
+  const rtUpper = rt.toUpperCase();
+
+  if (mod === 'CT') {
+    if (!rt || rtUpper === 'HU' || rtUpper === 'H') {
+      return { unit: 'HU', isHounsfield: true };
+    }
+    return { unit: rt, isHounsfield: false };
+  }
+
+  // Non-CT modalities (e.g. MR, US, PT, NM) must never mislabel raw/rescaled intensity values as CT Hounsfield Units.
+  if (rt && rtUpper !== 'HU' && rtUpper !== 'H' && rtUpper !== 'HOUNSFIELD') {
+    return { unit: rt, isHounsfield: false };
+  }
+  if (mod === 'MR') {
+    return { unit: 'SI', isHounsfield: false };
+  }
+  return { unit: 'val', isHounsfield: false };
 }
 
 export function getEffectivePixelSpacing(

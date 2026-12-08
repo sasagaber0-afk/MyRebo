@@ -378,7 +378,7 @@ describe('Phase 7 — Native 2D DICOM Engine, 16-bit LUT & Clinical Privacy', ()
   });
 
   it('3. sorts multi-series DICOM slices in 3D patient space & loads via documentLoader', async () => {
-    const px = new Uint8Array(8);
+    const px = new Uint8Array(32);
     // Intentionally supply out-of-order z coordinates (z=30, z=-10, z=10) + multi-frame series 2
     const fZ30 = buildSyntheticDicom({
       sopUid: '1.1.3',
