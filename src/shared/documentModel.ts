@@ -197,8 +197,11 @@ export interface TableCell {
   textColor?: string;
   bold?: boolean;
   align?: 'left' | 'center' | 'right';
+  fontSize?: number;
   colSpan?: number;
   rowSpan?: number;
+  hMerge?: boolean;
+  vMerge?: boolean;
 }
 
 export interface TableElement extends BaseElement {
@@ -275,6 +278,13 @@ export interface SlideTransition {
   rawXml?: string;
 }
 
+export interface PptxRelEntry {
+  id: string;
+  type: string;
+  target: string;
+  targetMode?: string;
+}
+
 export interface SlideModel {
   id: string;
   index: number;
@@ -289,9 +299,11 @@ export interface SlideModel {
   animationsCount: number;
   animationsRawXml?: string;
   pptxPartPath?: string;
+  pptxLayoutPath?: string;
   pptxRawSlideXml?: string;
   pptxNotesPath?: string;
   pptxRels?: Record<string, string>;
+  pptxRelEntries?: PptxRelEntry[];
   pdfPageIndex?: number;
   pdfHasSelectableText?: boolean;
   dirty?: boolean;

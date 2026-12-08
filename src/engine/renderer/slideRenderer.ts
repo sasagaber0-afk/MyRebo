@@ -637,6 +637,23 @@ export class SlideRenderer {
     Map<string, ComputedTextBoxLayout>
   >();
 
+  public renderAnnotationsOverlay(
+    ctx: CanvasRenderingContext2D,
+    doc: SlideFlowDocument,
+    viewport: ViewportState,
+    dpr: number,
+    annotations: AnnotationItem[]
+  ): void {
+    if (!annotations || annotations.length === 0) return;
+    ctx.save();
+    ctx.setTransform(dpr * viewport.zoom, 0, 0, dpr * viewport.zoom, dpr * viewport.panX, dpr * viewport.panY);
+    ctx.beginPath();
+    ctx.rect(0, 0, doc.slideWidth, doc.slideHeight);
+    ctx.clip();
+    this.drawAnnotations(ctx, annotations, doc.slideWidth, doc.slideHeight, viewport.zoom);
+    ctx.restore();
+  }
+
   public renderSlideToCanvas(
     ctx: CanvasRenderingContext2D,
     doc: SlideFlowDocument,

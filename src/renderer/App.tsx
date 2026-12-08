@@ -2827,6 +2827,7 @@ export const App: React.FC = () => {
             includeAnnotations: opts.includeAnnotations,
             annotationsBySlide: annotationStore.getAll(),
             layout: opts.layout ?? 'standard',
+            radiologyFilter,
           });
           if (window.slideflow) {
             const out = await window.slideflow.saveFileDialog({
@@ -2858,7 +2859,7 @@ export const App: React.FC = () => {
                 opts.format,
                 opts.scaleFactor,
                 opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined,
-                { pdfBundle: batchPdfLease?.bundle }
+                { pdfBundle: batchPdfLease?.bundle, radiologyFilter }
               );
               if (window.slideflow) {
                 const out = await window.slideflow.saveFileDialog({
@@ -2880,7 +2881,7 @@ export const App: React.FC = () => {
         showToast(formatFileWriteErrorMessage(err, { action: 'export', fileName: activeDoc.title }), 6500);
       }
     },
-    [activeDoc, activeSession, annotationStore, showToast]
+    [activeDoc, activeSession, annotationStore, radiologyFilter, showToast]
   );
 
   return (

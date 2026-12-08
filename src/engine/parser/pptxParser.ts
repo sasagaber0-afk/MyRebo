@@ -12,6 +12,8 @@ import {
   type ImageElement,
   type LineConnectorElement,
   type MediaAsset,
+  type MediaElement,
+  type PptxRelEntry,
   type PresentationTheme,
   type ShapeElement,
   type ShapeKind,
@@ -116,20 +118,35 @@ function mapLayoutKind(layoutName: string): SlideLayoutKind {
   return 'titleAndContent';
 }
 
-async function parseRels(zip: JSZip, partPath: string): Promise<Record<string, string>> {
+async function parseRelEntries(zip: JSZip, partPath: string): Promise<PptxRelEntry[]> {
   const dir = partPath.includes('/') ? partPath.slice(0, partPath.lastIndexOf('/')) : '';
   const file = partPath.includes('/') ? partPath.slice(partPath.lastIndexOf('/') + 1) : partPath;
   const relsPath = dir ? `${dir}/_rels/${file}.rels` : `_rels/${file}.rels`;
   const entry = zip.file(relsPath);
-  const map: Record<string, string> = {};
-  if (!entry) return map;
+  const list: PptxRelEntry[] = [];
+  if (!entry) return list;
   const xml = parseXml(await entry.async('string'));
   for (const rel of findDescendants(xml, 'Relationship')) {
     const id = getAttr(rel, 'Id');
+    const type = getAttr(rel, 'Type') ?? '';
     const target = getAttr(rel, 'Target');
+    const targetMode = getAttr(rel, 'TargetMode') ?? undefined;
     if (id && target) {
-      map[id] = getAttr(rel, 'TargetMode') === 'External' ? target : resolveZipPath(partPath, target);
+      list.push({ id, type, target, targetMode });
     }
+  }
+  return list;
+}
+
+async function parseRels(
+  zip: JSZip,
+  partPath: string,
+  preloadedEntries?: PptxRelEntry[]
+): Promise<Record<string, string>> {
+  const entries = preloadedEntries ?? (await parseRelEntries(zip, partPath));
+  const map: Record<string, string> = {};
+  for (const rel of entries) {
+    map[rel.id] = rel.targetMode === 'External' ? rel.target : resolveZipPath(partPath, rel.target);
   }
   return map;
 }
@@ -1297,6 +1314,9 @@ async function parseSpTreeChildren(
       const nvPicPr = getFirstChild(child, 'nvPicPr');
       const cNvPr = nvPicPr ? getFirstChild(nvPicPr, 'cNvPr') : null;
       const cNvPicPr = nvPicPr ? getFirstChild(nvPicPr, 'cNvPicPr') : null;
+      const nvPr = nvPicPr ? getFirstChild(nvPicPr, 'nvPr') : null;
+      const videoRef = nvPr ? getFirstChild(nvPr, 'videoFile') : null;
+      const audioRef = nvPr ? getFirstChild(nvPr, 'audioFile') : null;
       const picLocks = cNvPicPr ? getFirstChild(cNvPicPr, 'picLocks') : null;
       const lockAspectRatio = getAttr(picLocks, 'noChangeAspect') !== '0';
 
@@ -1321,7 +1341,32 @@ async function parseSpTreeChildren(
       const { x, y, width, height, rotation, flipH, flipV } = parseXfrm(spPr);
       const stroke = parseStroke(spPr, theme, parseCtx.clrMap);
 
-      if (resolved) {
+      if (videoRef || audioRef) {
+        const mediaEl: MediaElement = {
+          id: makeId('med'),
+          type: 'media',
+          name: getAttr(cNvPr, 'name') ?? (videoRef ? 'Video' : 'Audio'),
+          label: getAttr(cNvPr, 'name') ?? (videoRef ? 'Embedded Video' : 'Embedded Audio'),
+          mediaKind: videoRef ? 'video' : 'audio',
+          assetId: resolved?.assetId,
+          x,
+          y,
+          width,
+          height,
+          rotation,
+          opacity,
+          protectedUnsupported: true,
+          pptxNodeId: getAttr(cNvPr, 'id') ?? undefined,
+          pptxRawXml: serializeXml(child),
+        };
+        elements.push(mediaEl);
+        warnings.push({
+          code: 'MEDIA_PLACEHOLDER',
+          severity: 'info',
+          slideIndex,
+          message: `Slide ${slideIndex + 1}: Embedded ${mediaEl.mediaKind} "${mediaEl.label}" preserved non-destructively.`,
+        });
+      } else if (resolved) {
         const el: ImageElement = {
           id: makeId('img'),
           type: 'image',
@@ -1506,9 +1551,12 @@ async function parseSpTreeChildren(
               fillColor,
               textColor: firstRun?.color ?? theme.colors.dk1,
               bold: firstRun?.bold,
+              fontSize: firstRun?.fontSize,
               align: parsed.paragraphs[0]?.align === 'center' ? 'center' : parsed.paragraphs[0]?.align === 'right' ? 'right' : 'left',
               colSpan: getIntAttr(tc, 'gridSpan', 1),
               rowSpan: getIntAttr(tc, 'rowSpan', 1),
+              hMerge: getAttr(tc, 'hMerge') === '1' || getAttr(tc, 'hMerge') === 'true' || undefined,
+              vMerge: getAttr(tc, 'vMerge') === '1' || getAttr(tc, 'vMerge') === 'true' || undefined,
             };
           })
         );
@@ -1553,6 +1601,23 @@ async function parseSpTreeChildren(
           };
           elements.push(chartEl);
         } else {
+          const chartLabel = getAttr(cNvPr, 'name') ?? 'Chart';
+          elements.push({
+            id: makeId('unsup'),
+            type: 'unsupported',
+            name: chartLabel,
+            label: chartLabel,
+            reason: 'Complex PowerPoint chart preserved intact from original XML.',
+            x,
+            y,
+            width,
+            height,
+            rotation: 0,
+            opacity: 1,
+            protectedUnsupported: true,
+            pptxNodeId: getAttr(cNvPr, 'id') ?? undefined,
+            pptxRawXml: serializeXml(child),
+          });
           warnings.push({
             code: 'CHART_FALLBACK',
             severity: 'info',
@@ -1745,7 +1810,8 @@ export async function parsePptxBuffer(
 
     const rawSlideXml = await slideFile.async('string');
     const slideXml = parseXml(rawSlideXml);
-    const slideRels = await parseRels(zip, slidePath);
+    const slideRelEntries = await parseRelEntries(zip, slidePath);
+    const slideRels = await parseRels(zip, slidePath, slideRelEntries);
 
     // Check layout & master inheritance (cached per layout/master part path)
     let layoutInfo: ParsedLayoutInfo | null = null;
@@ -1876,9 +1942,11 @@ export async function parsePptxBuffer(
       animationsCount,
       animationsRawXml,
       pptxPartPath: slidePath,
+      pptxLayoutPath: layoutRelPath,
       pptxRawSlideXml: rawSlideXml,
       pptxNotesPath: notesRelPath,
       pptxRels: slideRels,
+      pptxRelEntries: slideRelEntries,
       dirty: false,
     };
     slideModel.title = extractSlideTitle(slideModel);

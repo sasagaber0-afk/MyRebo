@@ -24,7 +24,13 @@ import {
   type QuickInkStroke,
 } from '@shared/controlsModes';
 import { TouchGestureRecognizer } from '@engine/input/gestureEngine';
-import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
+import {
+  DEFAULT_RADIOLOGY_FILTER,
+  buildRadiologyCssFilter,
+  type AudienceOutputState,
+  type RadiologyFilter,
+  type WhiteboardState,
+} from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
@@ -2284,16 +2290,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       ? (selectedElements[0] as ImageElement)
       : null;
 
-  const cssFilter = useMemo(() => {
-    const f = radiologyFilter;
-    if (!f) return undefined;
-    const parts: string[] = [];
-    if (Math.abs(f.brightness - 1) > 0.005) parts.push(`brightness(${f.brightness})`);
-    if (Math.abs(f.contrast - 1) > 0.005) parts.push(`contrast(${f.contrast})`);
-    if (f.grayscale) parts.push('grayscale(1)');
-    if (f.invert) parts.push('invert(1)');
-    return parts.length > 0 ? parts.join(' ') : undefined;
-  }, [radiologyFilter]);
+  const cssFilter = useMemo(() => buildRadiologyCssFilter(radiologyFilter), [radiologyFilter]);
 
   const activeTool = annotationSettings?.tool ?? 'none';
   const fitVpEdge = fitSlide(viewport.viewportWidth, viewport.viewportHeight, doc.slideWidth, doc.slideHeight, 32);

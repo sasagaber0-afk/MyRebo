@@ -27,6 +27,16 @@ export const DEFAULT_RADIOLOGY_FILTER: RadiologyFilter = {
   grayscale: false,
 };
 
+export function buildRadiologyCssFilter(filter?: RadiologyFilter | null): string | undefined {
+  if (!filter) return undefined;
+  const parts: string[] = [];
+  if (Math.abs(filter.brightness - 1) > 0.005) parts.push(`brightness(${filter.brightness})`);
+  if (Math.abs(filter.contrast - 1) > 0.005) parts.push(`contrast(${filter.contrast})`);
+  if (filter.grayscale) parts.push('grayscale(1)');
+  if (filter.invert) parts.push('invert(1)');
+  return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
 export interface NormalizedAudienceViewport {
   centerSlideX: number;
   centerSlideY: number;

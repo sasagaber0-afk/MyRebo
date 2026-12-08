@@ -3,7 +3,7 @@
 - **Current Branch:** `feat/windows-migration`
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** Phase 0 (PDF Lifecycle) & Phase 1 (Electron IPC Security) Complete → Executing Phase 2 (PPTX Round-Trip & Export Fidelity)
+- **Current Phase:** Phase 0 (commit `0120f84`), Phase 1 (commit `0120f84`), and Phase 2 (PPTX Round-Trip & Filtered Export Fidelity) Complete → Executing Phase 3 (Unified Annotations & Persistent Teaching Sessions)
 - **Active Blockers:** None for development; physical Windows Smart Board hardware & code-signing credentials are unavailable on this macOS host (tracked explicitly for Phase 11/12 checklists).
 
 ---
@@ -18,7 +18,21 @@
 
 ## Milestone History
 
-### [2026-12-08] Phase 0 (PDF Lifecycle) & Phase 1 (IPC Security) — Completed, Reviewed & Checkpointed
+### [2026-12-08] Phase 2 — PPTX Round-Trip Fidelity & Filtered Export — Completed, Reviewed & Checkpointed
+- **Completed Work:**
+  - Extended `src/shared/documentModel.ts` with `PptxRelEntry`, `TableCell.fontSize`/`hMerge`/`vMerge`, and `SlideModel.pptxLayoutPath`/`pptxRelEntries`; shared `buildRadiologyCssFilter` in `src/shared/ipc.ts` (reused by `SlideCanvas.tsx` and `exportEngine.ts`).
+  - Hardened `src/engine/parser/pptxParser.ts` to capture full relationship entries (`parseRelEntries`), table spans/merges (`gridSpan`, `rowSpan`, `hMerge`, `vMerge`, `fontSize`), fallback `UnsupportedElement` raw XML for unparsed charts, and non-destructive `MediaElement` raw XML for `<a:videoFile>` / `<a:audioFile>`.
+  - Upgraded `src/engine/serializer/pptxWriter.ts` with `reserveExactRel`, `addExternalRel`, `resolveSlideJumpTarget`, `<a:hlinkClick>` external URL & internal slide-jump serialization, table cell spans/merges/alignment/fontSize, `collectReferencedRelIds` preserving exact Chart/SmartArt/OLE/media `rId`s before layout/asset allocation, `[Content_Types].xml` diagram & preserved custom overrides, and index-accurate emitted notes part tracking.
+  - Upgraded `src/engine/renderer/slideRenderer.ts` (`renderAnnotationsOverlay`) and `src/engine/export/exportEngine.ts` + `src/renderer/App.tsx` to apply active `radiologyFilter` to base slide/PDF pixels while keeping vector annotations sharp, plus synchronous grouped image preloading (`collectSlideAssetsToPreload`) preserving PDF lease microtask timing.
+  - Expanded `tests/pptxRoundTrip.test.ts` to 6 comprehensive round-trip and filtered export tests.
+- **Independent Review & Verification Results:**
+  - Independent diff review verified `emittedPartNames` notes indexing fix, canvas cleanup in `finally` blocks, zero `rId` collisions, clean `git diff --check`, and unchanged `package.json`/`package-lock.json`.
+  - `npm run typecheck`: PASS (`0` errors).
+  - `npm test`: **`17 / 17` test files passed · `145 / 145` tests passed** (2.11s).
+  - `npm run build`: PASS (`vite build` + `tsc -p tsconfig.electron.json`).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin`): PASS (`loadedSampleTitle: true`, `hasPresenter: true`, `hasAudienceWindow: true`, `exceptions: []`, `loadWaitMs: 362`).
+
+### [2026-12-08] Phase 0 (PDF Lifecycle) & Phase 1 (IPC Security) — Completed, Reviewed & Checkpointed (`0120f84`)
 - **Completed Work:**
   - **Phase 0 (Prompt 01 + 01R + 02 Part A):**
     - Implemented ref-counted `PdfLease` lifecycle in `src/engine/parser/pdfParser.ts`, viewport-bounded PDF rendering + offline `standard_fonts` support (`vite.config.ts`), `SlideThumbnailService` generation/eviction guards (`src/engine/renderer/thumbnailCache.ts`), batch export lease preservation (`src/engine/export/exportEngine.ts`), and `AudiencePdfLifecycleController` (`src/engine/parser/audiencePdfController.ts`).
@@ -53,4 +67,4 @@
 ---
 
 ## Exact Next Action
-1. Execute Phase 2 (PDF, PPTX Round-Trip Fidelity & Filtered Export Integrity) and validate complex round-trip and export fidelity tests.
+1. Execute Phase 3 (Unified Annotations, Persistent Layers & Versioned `.sfsession` Teaching Sessions) and validate layer locks, migration, remapping, recovery, and export parity tests.

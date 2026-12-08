@@ -1,5 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
-import type { AnnotationItem, SlideFlowDocument, SlideModel } from '@shared/documentModel';
+import type { AnnotationItem, MediaAsset, SlideElement, SlideFlowDocument, SlideModel } from '@shared/documentModel';
+import { buildRadiologyCssFilter, type RadiologyFilter } from '@shared/ipc';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { fitSlide } from '@engine/zoom/zoomEngine';
 import { acquirePdfLease, getPdfBundle, type ParsedPdfBundle } from '@engine/parser/pdfParser';
@@ -11,6 +12,36 @@ export interface ExportOptions {
   includeAnnotations: boolean;
   annotationsBySlide: Record<string, AnnotationItem[]>;
   layout?: 'standard' | 'handout';
+  radiologyFilter?: RadiologyFilter;
+}
+
+function collectSlideAssetsToPreload(doc: SlideFlowDocument, slide: SlideModel): MediaAsset[] {
+  const assets: MediaAsset[] = [];
+  const seenIds = new Set<string>();
+  const addAsset = (assetId?: string) => {
+    if (!assetId || seenIds.has(assetId)) return;
+    const asset = doc.assets[assetId];
+    if (asset) {
+      seenIds.add(assetId);
+      assets.push(asset);
+    }
+  };
+  const collectElements = (elements: SlideElement[]) => {
+    for (const el of elements) {
+      if (el.type === 'image') {
+        addAsset(el.assetId);
+      } else if (el.type === 'media' && el.assetId) {
+        addAsset(el.assetId);
+      } else if (el.type === 'group') {
+        collectElements(el.children);
+      }
+    }
+  };
+  collectElements(slide.elements);
+  if (slide.background.type === 'image') {
+    addAsset(slide.background.imageAssetId);
+  }
+  return assets;
 }
 
 async function renderSlideToDataUrl(
@@ -20,7 +51,8 @@ async function renderSlideToDataUrl(
   scaleFactor: number,
   mime: 'image/png' | 'image/jpeg',
   annotations?: AnnotationItem[],
-  activePdfBundle?: ParsedPdfBundle
+  activePdfBundle?: ParsedPdfBundle,
+  radiologyFilter?: RadiologyFilter
 ): Promise<{ bytes: Uint8Array; widthPx: number; heightPx: number }> {
   const w = Math.max(64, Math.round(doc.slideWidth * scaleFactor));
   const h = Math.max(64, Math.round(doc.slideHeight * scaleFactor));
@@ -31,37 +63,69 @@ async function renderSlideToDataUrl(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to create offscreen 2D canvas for export');
 
-    // Preload image assets used on this slide before exporting
-    for (const el of slide.elements) {
-      if (el.type === 'image' && doc.assets[el.assetId]) {
-        await renderer.imageCache.ensureLoaded(doc.assets[el.assetId]);
-      }
-    }
-    if (slide.background.type === 'image' && slide.background.imageAssetId && doc.assets[slide.background.imageAssetId]) {
-      await renderer.imageCache.ensureLoaded(doc.assets[slide.background.imageAssetId]);
+    const assetsToPreload = collectSlideAssetsToPreload(doc, slide);
+    for (const asset of assetsToPreload) {
+      await renderer.imageCache.ensureLoaded(asset);
     }
 
-    // Render underlying PDF page if source was PDF
+    const cssFilter = buildRadiologyCssFilter(radiologyFilter);
     const pdfBundle = activePdfBundle ?? (doc.sourceFormat === 'pdf' ? getPdfBundle(doc.id) : undefined);
-    let isPdfBackdrop = false;
-    if (slide.pdfPageIndex && doc.sourceFormat === 'pdf') {
-      if (!pdfBundle || pdfBundle.isReleased()) {
-        throw new Error('PDF resources are unavailable or have been released during export');
-      }
-      await pdfBundle.renderPageToCanvas(slide.pdfPageIndex - 1, canvas, scaleFactor);
-      isPdfBackdrop = true;
-    }
-
     const vp = fitSlide(doc.slideWidth, doc.slideHeight, doc.slideWidth, doc.slideHeight, 0);
-    renderer.renderSlideToCanvas(
-      ctx,
-      doc,
-      slide,
-      vp,
-      scaleFactor,
-      { skipBaseBackdrop: isPdfBackdrop, preserveCanvas: isPdfBackdrop },
-      annotations
-    );
+
+    const renderBaseContent = async (
+      targetCanvas: HTMLCanvasElement,
+      targetCtx: CanvasRenderingContext2D,
+      slideAnnotations?: AnnotationItem[]
+    ) => {
+      let isPdfBackdrop = false;
+      if (slide.pdfPageIndex && doc.sourceFormat === 'pdf') {
+        if (!pdfBundle || pdfBundle.isReleased()) {
+          throw new Error('PDF resources are unavailable or have been released during export');
+        }
+        await pdfBundle.renderPageToCanvas(slide.pdfPageIndex - 1, targetCanvas, scaleFactor);
+        isPdfBackdrop = true;
+      }
+
+      renderer.renderSlideToCanvas(
+        targetCtx,
+        doc,
+        slide,
+        vp,
+        scaleFactor,
+        { skipBaseBackdrop: isPdfBackdrop, preserveCanvas: isPdfBackdrop },
+        slideAnnotations
+      );
+    };
+
+    if (cssFilter) {
+      const contentCanvas = document.createElement('canvas');
+      contentCanvas.width = w;
+      contentCanvas.height = h;
+      try {
+        const contentCtx = contentCanvas.getContext('2d');
+        if (!contentCtx) throw new Error('Unable to create offscreen filter canvas for export');
+        await renderBaseContent(contentCanvas, contentCtx, undefined);
+
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+        ctx.filter = cssFilter;
+        ctx.drawImage(contentCanvas as unknown as CanvasImageSource, 0, 0, w, h);
+        ctx.restore();
+      } finally {
+        contentCanvas.width = 0;
+        contentCanvas.height = 0;
+      }
+
+      if (annotations && annotations.length > 0) {
+        ctx.save();
+        ctx.filter = 'none';
+        renderer.renderAnnotationsOverlay(ctx, doc, vp, scaleFactor, annotations);
+        ctx.restore();
+      }
+    } else {
+      await renderBaseContent(canvas, ctx, annotations);
+    }
 
     const blob: Blob = await new Promise((resolve, reject) => {
       canvas.toBlob(
@@ -84,7 +148,8 @@ async function renderHandoutPageToPngBytes(
   slide: SlideModel,
   scaleFactor: number,
   annotations?: AnnotationItem[],
-  activePdfBundle?: ParsedPdfBundle
+  activePdfBundle?: ParsedPdfBundle,
+  radiologyFilter?: RadiologyFilter
 ): Promise<{ bytes: Uint8Array; pageW: number; pageH: number }> {
   // Portrait handout page (pt): slide frame on top + pin legend & notes below (UTF-8 Arabic+English via Canvas 2D)
   const pageW = 794;
@@ -118,7 +183,8 @@ async function renderHandoutPageToPngBytes(
       Math.max(2, scaleFactor),
       'image/png',
       forcedPins,
-      activePdfBundle
+      activePdfBundle,
+      radiologyFilter
     );
     const blobUrl = URL.createObjectURL(new Blob([slidePng as unknown as BlobPart], { type: 'image/png' }));
     try {
@@ -231,7 +297,8 @@ export async function exportSlidesToPdfBytes(
           slide,
           options.scaleFactor,
           annotations,
-          pdfLease?.bundle
+          pdfLease?.bundle,
+          options.radiologyFilter
         );
         const embedded = await pdfDoc.embedPng(bytes);
         const page = pdfDoc.addPage([pageW, pageH]);
@@ -244,7 +311,8 @@ export async function exportSlidesToPdfBytes(
           Math.max(2, options.scaleFactor),
           'image/png',
           annotations,
-          pdfLease?.bundle
+          pdfLease?.bundle,
+          options.radiologyFilter
         );
         const embedded = await pdfDoc.embedPng(bytes);
         const page = pdfDoc.addPage([doc.slideWidth, doc.slideHeight]);
@@ -270,7 +338,7 @@ export async function exportSlideToImageBytes(
   format: 'png' | 'jpeg',
   scaleFactor: number,
   annotations?: AnnotationItem[],
-  options?: { pdfBundle?: ParsedPdfBundle }
+  options?: { pdfBundle?: ParsedPdfBundle; radiologyFilter?: RadiologyFilter }
 ): Promise<Uint8Array> {
   const slide = doc.slides[slideIndex];
   if (!slide) throw new Error(`Slide index ${slideIndex} out of range`);
@@ -292,7 +360,8 @@ export async function exportSlideToImageBytes(
       scaleFactor,
       mime,
       annotations,
-      activeBundle
+      activeBundle,
+      options?.radiologyFilter
     );
     return bytes;
   } finally {
