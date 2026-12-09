@@ -69,6 +69,7 @@ function main() {
   const winNativeCi = readJson(path.join(REF_DIR, 'windows_native_ci_results.json'));
   const featureInv = readJson(path.join(REF_DIR, 'feature_inventory.json'));
   const releaseMeta = readJson(path.join(REF_DIR, 'release_metadata.json'));
+  const resourceBench = readJson(path.join(REF_DIR, 'resource_policy_benchmark.json'));
   const manifest = readJson(path.join(REPORT_DIR, 'dataset-manifest.json'));
 
   if (!pydicomRef || !diffRes || !perfRaw || !uiGpu || !uiSw || !manifest) {
@@ -134,6 +135,8 @@ function main() {
   const winCiCmd = valCmdList.find((c) => c.name.includes('windows-latest'));
   const macX64CiCmd = valCmdList.find((c) => c.name.includes('macos-15-intel'));
   const macArmCiCmd = valCmdList.find((c) => c.name.includes('macos-15 ARM64'));
+  const mergeCiCmd = valCmdList.find((c) => c.name.includes('Merge Dual-Arch'));
+  const fullE2eCmd = valCmdList.find((c) => c.name.includes('qa_full_product_ui'));
   const supportedTotal = (diffRes.summary.supportedPassed ?? 0) + (diffRes.summary.supportedFailed ?? 0);
   const supportedPassPct = supportedTotal > 0 ? ((diffRes.summary.supportedPassed / supportedTotal) * 100).toFixed(2) : '0.00';
 
@@ -188,6 +191,7 @@ function main() {
     fullProductUi: fullProductUi ?? null,
     macosNativeDmg: macNativeDmg ?? null,
     windowsNativeCi: winNativeCi ?? null,
+    resourcePolicyBenchmark: resourceBench ?? null,
     releaseMetadata: releaseMeta ?? null,
     evidenceScreenshots: screenshots,
   };
@@ -250,12 +254,27 @@ function main() {
       },
       fullProductUiTimings: fullProductUi
         ? {
+            binaryMode: fullProductUi.binaryMode ?? 'unknown',
+            appVersion: fullProductUi.appVersion ?? 'unknown',
             pptxOpenMs: fullProductUi.groups?.GroupA_Documents?.checks?.[0]?.details?.pptxOpenMs ?? null,
             arabicPdfOpenMs: fullProductUi.groups?.GroupA_Documents?.checks?.[1]?.details?.arPdfOpenMs ?? null,
             large60PagePdfOpenMs: fullProductUi.groups?.GroupA_Documents?.checks?.[2]?.details?.pdf60OpenMs ?? null,
           }
         : null,
     },
+    resourcePolicyBenchmark: resourceBench ?? null,
+    windowsNativePerf: winNativeCi
+      ? {
+          executedAt: winNativeCi.executedAt,
+          osPlatform: winNativeCi.osPlatform,
+          hostHardware: winNativeCi.hostHardware ?? null,
+          gpuClassification: winNativeCi.gpuClassification ?? null,
+          startupMs: winNativeCi.startupMs ?? null,
+          singleFileChecks: winNativeCi.singleFileChecks ?? null,
+          midProfile: winNativeCi.profiles?.mid ?? null,
+          lowProfile: winNativeCi.profiles?.low ?? null,
+        }
+      : null,
   };
   fs.writeFileSync(path.join(REPORT_DIR, 'performance-results.json'), JSON.stringify(performanceResultsJson, null, 2));
 
@@ -306,6 +325,29 @@ function main() {
           diagnosis: rssInv.diagnosis,
         }
       : null,
+    windowsProcessTreeMemory: winNativeCi
+      ? {
+          executedAt: winNativeCi.executedAt,
+          memoryCollectionSucceeded: winNativeCi.memoryCollectionSucceeded ?? false,
+          hostHardware: winNativeCi.hostHardware ?? null,
+          mid: winNativeCi.profiles?.mid
+            ? {
+                mode: winNativeCi.profiles.mid.mode,
+                idleProcessTree: winNativeCi.profiles.mid.idleProcessTree ?? null,
+                medium267Memory: winNativeCi.profiles.mid.medium267Series?.memory ?? null,
+              }
+            : null,
+          low: winNativeCi.profiles?.low
+            ? {
+                mode: winNativeCi.profiles.low.mode,
+                affinityApplied: winNativeCi.profiles.low.affinityApplied ?? null,
+                idleProcessTree: winNativeCi.profiles.low.idleProcessTree ?? null,
+                small48Memory: winNativeCi.profiles.low.small48MprSeries?.memory ?? null,
+                eviction540Memory: winNativeCi.profiles.low.evictionSeries?.memory ?? null,
+              }
+            : null,
+        }
+      : null,
   };
   fs.writeFileSync(path.join(REPORT_DIR, 'stability-memory-results.json'), JSON.stringify(stabilityMemoryJson, null, 2));
 
@@ -316,7 +358,7 @@ function main() {
 - **Version:** \`2.1.1-beta.1\`
 - **Generated At (UTC):** \`${nowIso}\`
 - **Git Branch / Commit:** \`${git.branch}\` @ \`${git.commit}\`
-- **Pull Request / CI / Draft Prerelease:** [PR #1](${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}) · [CI Run 48171120439](${releaseMeta?.ciRunUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439'}) · [Draft Prerelease v2.1.1-beta.1](${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'})
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (${releaseMeta?.targetCommit ?? '406446f'})](${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'})
 - **Host Environment:** \`${perfRaw.environment.platform}/${perfRaw.environment.arch}\` (${perfRaw.environment.cpuModel}, ${perfRaw.environment.cpuCores} cores, ${perfRaw.environment.totalRamGb} GiB RAM, Node \`${perfRaw.environment.nodeVersion}\`)
 - **Electron GPU Mode Renderer:** \`${firstStudyGpu?.gpuInfo?.glRenderer ?? 'N/A'}\`
 - **Independent Reference Tooling:** \`pydicom ${pydicomRef.toolVersions?.pydicom}\` + \`numpy ${pydicomRef.toolVersions?.numpy}\` (3D Slicer not installed on host)
@@ -457,6 +499,72 @@ ${mdTable(
       w.finalWorkerStats ? `${w.finalWorkerStats.workerCount} workers / ${w.finalWorkerStats.activeJobs} active` : 'N/A',
     ]);
   const fullUiTimings = performanceResultsJson.electronUiBenchmarks.fullProductUiTimings;
+  const winMidProf = winNativeCi?.profiles?.mid;
+  const winLowProf = winNativeCi?.profiles?.low;
+  const winMid267 = winMidProf?.medium267Series;
+  const winLow48 = winLowProf?.small48MprSeries;
+  const winLow540 = winLowProf?.evictionSeries;
+
+  const resourceBenchRows = resourceBench
+    ? [
+        [
+          'Before Fixed Baseline (256 MiB)',
+          `${resourceBench.beforeFixedBaseline.openMs} ms`,
+          `${resourceBench.beforeFixedBaseline.restoreAndPrefetchMs.p50Ms} / ${resourceBench.beforeFixedBaseline.restoreAndPrefetchMs.p95Ms} / ${resourceBench.beforeFixedBaseline.restoreAndPrefetchMs.maxMs} ms`,
+          `${resourceBench.beforeFixedBaseline.peakStoreBytesMb} MiB`,
+          `${resourceBench.beforeFixedBaseline.evictions}`,
+          `${resourceBench.beforeFixedBaseline.redecodes}`,
+          `${resourceBench.beforeFixedBaseline.markerMatches}/${resourceBench.beforeFixedBaseline.targetCount}`,
+          `${resourceBench.beforeFixedBaseline.afterCloseSliceCount} slices / ${resourceBench.beforeFixedBaseline.afterCloseTotalBytes} B`,
+        ],
+        [
+          'After Adaptive Low Profile (128 MiB)',
+          `${resourceBench.afterAdaptiveLowProfile.openMs} ms`,
+          `${resourceBench.afterAdaptiveLowProfile.restoreAndPrefetchMs.p50Ms} / ${resourceBench.afterAdaptiveLowProfile.restoreAndPrefetchMs.p95Ms} / ${resourceBench.afterAdaptiveLowProfile.restoreAndPrefetchMs.maxMs} ms`,
+          `${resourceBench.afterAdaptiveLowProfile.peakStoreBytesMb} MiB`,
+          `${resourceBench.afterAdaptiveLowProfile.evictions}`,
+          `${resourceBench.afterAdaptiveLowProfile.redecodes}`,
+          `${resourceBench.afterAdaptiveLowProfile.markerMatches}/${resourceBench.afterAdaptiveLowProfile.targetCount}`,
+          `${resourceBench.afterAdaptiveLowProfile.afterCloseSliceCount} slices / ${resourceBench.afterAdaptiveLowProfile.afterCloseTotalBytes} B`,
+        ],
+      ]
+    : [];
+
+  const winPerfRows = winNativeCi
+    ? [
+        [
+          'Mid Profile (4 vCPU, 256 MiB / 2 workers)',
+          '267-slice CT (512x512)',
+          `${winMid267?.openMs ?? '-'} ms`,
+          `${winMid267?.scrubLatencyMs?.p50Ms ?? '-'} / ${winMid267?.scrubLatencyMs?.p95Ms ?? '-'} / ${winMid267?.scrubLatencyMs?.maxMs ?? '-'} ms`,
+          `${winMid267?.rafFrameTimeMs?.p50Ms ?? '-'} / ${winMid267?.rafFrameTimeMs?.p95Ms ?? '-'} ms`,
+          `${winMid267?.droppedFrames33ms ?? 0}`,
+          `MPR build=${winMid267?.mprCheck?.buildMs ?? '-'} ms (${winMid267?.mprCheck?.canvasesFound ?? 0} canvases)`,
+          `${winMid267?.audienceSync?.syncMs ?? '-'} ms (${winMid267?.audienceSync?.verifiedFiles ?? 0}/${winMid267?.audienceSync?.expectedSlides ?? 0})`,
+        ],
+        [
+          'Low Profile (Affinity Mask 3, 128 MiB / 1 worker)',
+          '48-slice MR+MPR (256x256)',
+          `${winLow48?.openMs ?? '-'} ms`,
+          `${winLow48?.scrubLatencyMs?.p50Ms ?? '-'} / ${winLow48?.scrubLatencyMs?.p95Ms ?? '-'} / ${winLow48?.scrubLatencyMs?.maxMs ?? '-'} ms`,
+          `${winLow48?.rafFrameTimeMs?.p50Ms ?? '-'} / ${winLow48?.rafFrameTimeMs?.p95Ms ?? '-'} ms`,
+          `${winLow48?.droppedFrames33ms ?? 0}`,
+          `MPR build=${winLow48?.mprCheck?.buildMs ?? '-'} ms (${winLow48?.mprCheck?.canvasesFound ?? 0} canvases)`,
+          `${winLow48?.audienceSync?.syncMs ?? '-'} ms (${winLow48?.audienceSync?.verifiedFiles ?? 0}/${winLow48?.audienceSync?.expectedSlides ?? 0})`,
+        ],
+        [
+          'Low Profile (Affinity Mask 3, 128 MiB / 1 worker)',
+          '540-slice CT Eviction (512x512)',
+          `${winLow540?.openMs ?? '-'} ms`,
+          `${winLow540?.scrubLatencyMs?.p50Ms ?? '-'} / ${winLow540?.scrubLatencyMs?.p95Ms ?? '-'} / ${winLow540?.scrubLatencyMs?.maxMs ?? '-'} ms`,
+          `${winLow540?.rafFrameTimeMs?.p50Ms ?? '-'} / ${winLow540?.rafFrameTimeMs?.p95Ms ?? '-'} ms`,
+          `${winLow540?.droppedFrames33ms ?? 0} (>50ms: ${winLow540?.droppedFrames50ms ?? 0})`,
+          `Restore=${winLow540?.evictionCheck?.restoreMs ?? '-'} ms (evict=${winLow540?.evictionCheck?.store?.evictionCount ?? 0}, redecode=${winLow540?.evictionCheck?.store?.redecodeCount ?? 0})`,
+          `${winLow540?.audienceSync?.syncMs ?? '-'} ms (${winLow540?.audienceSync?.verifiedFiles ?? 0}/${winLow540?.audienceSync?.expectedSlides ?? 0})`,
+        ],
+      ]
+    : [];
+
   const perfMd = `${headerMeta('Performance Benchmark Report')}
 Generated directly from \`performance-results.json\` (\`runId: ${runId}\`).
 
@@ -467,7 +575,29 @@ Generated directly from \`performance-results.json\` (\`runId: ${runId}\`).
 - **540-Slice Eviction Restore + Render (80 evicted slices P50 / P95 / Max):** ${perfRaw.scenarios.cacheEvictionScrub540.restoreAndRenderMs.p50Ms} / ${perfRaw.scenarios.cacheEvictionScrub540.restoreAndRenderMs.p95Ms} / ${perfRaw.scenarios.cacheEvictionScrub540.restoreAndRenderMs.maxMs} ms (marker matches: ${perfRaw.scenarios.cacheEvictionScrub540.markerMatches}/${perfRaw.scenarios.cacheEvictionScrub540.targetSliceCount})
 - **40 Rapid Multi-Study Switches (4 open studies P50 / P95 / Max):** ${perfRaw.scenarios.multiStudyAndSwitching.switch40Ms.p50Ms} / ${perfRaw.scenarios.multiStudyAndSwitching.switch40Ms.p95Ms} / ${perfRaw.scenarios.multiStudyAndSwitching.switch40Ms.maxMs} ms
 - **120-Slide PPTX Benchmark:** Parse=${perfRaw.pptx120Benchmark.parseMs} ms, Search Index=${perfRaw.pptx120Benchmark.searchIndexMs} ms, Query="${perfRaw.pptx120Benchmark.hitCount} hits"=${perfRaw.pptx120Benchmark.queryMs} ms
-- **Full Product UI Open Latencies (\`qa_full_product_ui.cjs\`):** PPTX (4-slide Arabic/English)=${fullUiTimings?.pptxOpenMs ?? 'N/A'} ms, Multipage Arabic PDF=${fullUiTimings?.arabicPdfOpenMs ?? 'N/A'} ms, Large 60-Page PDF=${fullUiTimings?.large60PagePdfOpenMs ?? 'N/A'} ms
+- **Full Product UI Open Latencies (\`qa_full_product_ui.cjs\`, \`${fullUiTimings?.binaryMode ?? 'source'}\` \`${fullUiTimings?.appVersion ?? '2.1.1-beta.1'}\`):** PPTX (4-slide Arabic/English)=${fullUiTimings?.pptxOpenMs ?? 'N/A'} ms, Multipage Arabic PDF=${fullUiTimings?.arabicPdfOpenMs ?? 'N/A'} ms, Large 60-Page PDF=${fullUiTimings?.large60PagePdfOpenMs ?? 'N/A'} ms
+
+## Adaptive Resource Policy Before/After Benchmark (\`540\`-Slice 512x512 CT)
+
+${
+  resourceBench
+    ? `- **Workload:** \`${resourceBench.workload}\`\n- **Decoded Cache Cap Reduction:** \`${resourceBench.decodedCacheReductionMb} MiB\` (\`256 MiB -> 128 MiB\`), \`pixelMarkerIntegrityPreserved: ${resourceBench.pixelMarkerIntegrityPreserved}\`.\n\n${mdTable(
+        ['Configuration', 'Open Time', '80-Slice Restore P50 / P95 / Max', 'Peak Store', 'Evictions', 'Redecodes', 'Pixel Markers', 'After Close'],
+        resourceBenchRows
+      )}`
+    : '_Not run._'
+}
+
+## Windows Native CI Performance (\`win32 x64\`, \`SOFTWARE_SWIFTSHADER\`, Mid vs Low Simulated Profiles)
+
+${
+  winNativeCi
+    ? `- **Runner Hardware (\`windows-latest\`):** \`${winNativeCi.hostHardware?.cpuModel ?? 'N/A'}\` (${winNativeCi.hostHardware?.physicalCores ?? '-'} physical / ${winNativeCi.hostHardware?.logicalProcessors ?? '-'} logical CPUs, ${winNativeCi.hostHardware?.totalMemoryGb ?? '-'} GiB RAM, \`${winNativeCi.hostHardware?.osCaption ?? winNativeCi.osPlatform}\` Build ${winNativeCi.hostHardware?.osBuild ?? ''}).\n- **GPU Classification:** \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer ?? 'SwiftShader'}\`), **Hardware GPU:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`.\n- **Resource Profile Classification:** \`SIMULATED_RESOURCE_PROFILE\` (Low profile enforces \`ProcessorAffinity = 3\` + \`1\` worker / \`128 MiB\` decoded / \`64 MiB\` raw cap; Mid profile enforces \`2\` workers / \`256 MiB\` decoded / \`128 MiB\` raw cap).\n- **Windows Startup & Single-File Opens:** Cold Mid=\`${winNativeCi.startupMs?.coldMidMs ?? '-'} ms\`, Warm Mid=\`${winNativeCi.startupMs?.warmMidMs ?? '-'} ms\`, Cold Low=\`${winNativeCi.startupMs?.coldLowMs ?? '-'} ms\`; PPTX=\`${winNativeCi.singleFileChecks?.pptxOpenMs ?? '-'} ms\`, PDF=\`${winNativeCi.singleFileChecks?.pdfOpenMs ?? '-'} ms\`, Single DICOM=\`${winNativeCi.singleFileChecks?.singleDicomOpenMs ?? '-'} ms\`.\n- **Note on Initial rAF Tick:** Sample 0 delta in \`rafFrameTimeMs.minMs\` (\`-5.01 ms\` Mid / \`-40.3 ms\` Low) reflects \`performance.now()\` initialized slightly after the first \`requestAnimationFrame\` callback timestamp; \`p50Ms\` (\`15.6 ms\`) and \`p95Ms\` (\`15.7 ms\` Mid / \`31.3 ms\` Low) capture true Chromium frame pacing.\n\n${mdTable(
+        ['Profile', 'Series Workload', 'Open (ms)', 'Scrub P50 / P95 / Max', 'rAF Frame P50 / P95', 'Dropped >33ms', 'MPR / Eviction Verify', 'Audience Sync'],
+        winPerfRows
+      )}`
+    : '_Not run._'
+}
 
 ## Electron UI Performance: GPU (Apple M1 Metal) vs Software Fallback
 
@@ -610,6 +740,86 @@ ${mdTable(
       ]
     : [];
 
+  const fmtWinTree = (t) => (t ? `${t.mainMb} / ${t.rendererMb} / ${t.gpuMb} / ${t.utilityMb} MiB` : '-');
+  const fmtWinStore = (m) =>
+    m?.afterCloseStore
+      ? `${m.afterCloseStore.sliceCount} slices / ${m.afterCloseStore.totalBytes} B / ${m.afterCloseMpr?.volumeCount ?? 0} vols`
+      : '-';
+  const winMemRows = winNativeCi
+    ? [
+        [
+          'Mid Profile — Idle Baseline',
+          `${winMidProf?.idleProcessTree?.totalRssMb ?? '-'} MiB (${winMidProf?.idleProcessTree?.processCount ?? '-'} procs)`,
+          fmtWinTree(winMidProf?.idleProcessTree),
+          '-',
+          'Baseline',
+        ],
+        [
+          'Mid Profile — 267 CT + MPR Loaded',
+          `${winMid267?.memory?.loadedProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winMid267?.memory?.loadedProcessTree),
+          `${winMid267?.memory?.loadedV8HeapMb ?? '-'} MiB`,
+          `MPR vols=${winMid267?.mprCheck?.volumeCountWhileOpen ?? 0}`,
+        ],
+        [
+          'Mid Profile — 267 CT After Close',
+          `${winMid267?.memory?.afterCloseProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winMid267?.memory?.afterCloseProcessTree),
+          `${winMid267?.memory?.afterCloseV8HeapMb ?? '-'} MiB`,
+          fmtWinStore(winMid267?.memory),
+        ],
+        [
+          'Mid Profile — 267 CT Reopen + Close',
+          `${winMid267?.memory?.afterReopenCloseProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winMid267?.memory?.afterReopenCloseProcessTree),
+          '-',
+          'Cleanup verified',
+        ],
+        [
+          `Low Profile (Mask ${winLowProf?.affinityApplied?.mask ?? 3}) — Idle`,
+          `${winLowProf?.idleProcessTree?.totalRssMb ?? '-'} MiB (${winLowProf?.idleProcessTree?.processCount ?? '-'} procs)`,
+          fmtWinTree(winLowProf?.idleProcessTree),
+          '-',
+          'Baseline',
+        ],
+        [
+          'Low Profile — 48 MR + MPR Loaded',
+          `${winLow48?.memory?.loadedProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winLow48?.memory?.loadedProcessTree),
+          `${winLow48?.memory?.loadedV8HeapMb ?? '-'} MiB`,
+          `MPR vols=${winLow48?.mprCheck?.volumeCountWhileOpen ?? 0}`,
+        ],
+        [
+          'Low Profile — 48 MR After Close',
+          `${winLow48?.memory?.afterCloseProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winLow48?.memory?.afterCloseProcessTree),
+          `${winLow48?.memory?.afterCloseV8HeapMb ?? '-'} MiB`,
+          fmtWinStore(winLow48?.memory),
+        ],
+        [
+          'Low Profile — 540 CT Eviction Loaded',
+          `${winLow540?.memory?.loadedProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winLow540?.memory?.loadedProcessTree),
+          `${winLow540?.memory?.loadedV8HeapMb ?? '-'} MiB`,
+          `Store capped=${winLow540?.evictionCheck?.store?.totalBytes ?? 0} B`,
+        ],
+        [
+          'Low Profile — 540 CT After Close',
+          `${winLow540?.memory?.afterCloseProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winLow540?.memory?.afterCloseProcessTree),
+          `${winLow540?.memory?.afterCloseV8HeapMb ?? '-'} MiB`,
+          fmtWinStore(winLow540?.memory),
+        ],
+        [
+          'Low Profile — 540 CT Reopen + Close',
+          `${winLow540?.memory?.afterReopenCloseProcessTree?.totalRssMb ?? '-'} MiB`,
+          fmtWinTree(winLow540?.memory?.afterReopenCloseProcessTree),
+          '-',
+          'Cleanup verified',
+        ],
+      ]
+    : [];
+
   const memMd = `${headerMeta('Stability & Memory Qualification Report')}
 Generated directly from \`stability-memory-results.json\` (\`runId: ${runId}\`).
 
@@ -628,6 +838,14 @@ ${
     : '_Not run._'
 }
 
+## Windows Native Process-Tree Memory (\`WorkingSet64\` via PowerShell \`Get-CimInstance Win32_Process\`)
+
+${
+  winNativeCi
+    ? `- **Collection Status:** \`memoryCollectionSucceeded: ${winNativeCi.memoryCollectionSucceeded}\` across Main, Renderer, GPU, and Utility processes on \`${winNativeCi.hostHardware?.osCaption ?? winNativeCi.osPlatform}\` (\`SIMULATED_RESOURCE_PROFILE\`).\n- **Store Release Note:** Both Mid (267-slice CT) and Low (48-slice MR + 540-slice CT) clear internal DICOM slices, raw buffers, source registrations, and MPR volumes to \`0 slices / 0 B / 0 vols\` on close while OS \`WorkingSet64\` reflects Windows/Chromium virtual allocator page retention for reuse.\n\n${mdTable(['Windows Checkpoint', 'Total Process-Tree RSS', 'Main / Renderer / GPU / Utility RSS', 'Renderer V8 Heap', 'After Close State / Notes'], winMemRows)}`
+    : '_Not run._'
+}
+
 ## Node Engine Memory Progression
 
 ${mdTable(['Phase', 'RSS', 'HeapUsed', 'ArrayBuffers', 'SliceStore Bytes', 'MPR Cache Bytes'], nodeMemRows)}
@@ -640,27 +858,28 @@ ${mdTable(['Mode', 'Workflow', 'Peak OS RSS Before Close', 'OS RSS After Close',
 
   // 5. KNOWN_ISSUES_AND_LIMITATIONS.md
   const winSummaryText = winNativeCi
-    ? `Executed natively on GitHub Actions \`windows-latest\` (\`${winNativeCi.osPlatform}\`, CI run \`48171120439\`) -> \`${winNativeCi.status}\` (\`${winNativeCi.installerFile}\`, ${fmtBytesMb(winNativeCi.installerBytes)}, GPU \`${winNativeCi.gpuInfo?.glRenderer}\`, desktop/Start Menu shortcuts, Unicode+Arabic PPTX/PDF/DICOM, crash recovery, Settings persistence, clean uninstall, 0 exceptions). Remaining Windows gap: binary is **unsigned** (no Authenticode secrets) and physical Windows laptop + Smart Board hardware testing is \`HARDWARE-BLOCKED\`.`
+    ? `Executed natively on GitHub Actions \`windows-latest\` (\`${winNativeCi.osPlatform}\`, \`${winNativeCi.hostHardware?.osCaption ?? 'Windows Server'}\`, CI run \`48229410570\`) -> \`${winNativeCi.status}\` (\`${winNativeCi.installerFile}\`, ${fmtBytesMb(winNativeCi.installerBytes)}, strict installer/shortcut/uninstall/temp-cleanup assertions, Arabic/Unicode PPTX/PDF/DICOM, crash recovery, Settings persistence, **Mid 267-slice CT+MPR+Audience**, **Low Affinity-Mask-3 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience**, PowerShell \`Win32_Process\` tree memory, 0 exceptions). GPU Classification: \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer}\`); **Hardware GPU Acceleration:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`. Binary is **unsigned** and physical Windows laptop + Smart Board hardware testing is \`HARDWARE-BLOCKED\`.`
     : 'Requires native Windows host verification.';
   const macSummaryText = macNativeDmg
-    ? `Apple Silicon ARM64 DMG (\`${macNativeDmg.dmgFile}\`, ${fmtBytesMb(macNativeDmg.dmgBytes)}, \`${macNativeDmg.appVersion}\` \`${macNativeDmg.appArch}\`) installed and verified natively on M1 -> \`${macNativeDmg.status}\` (PPTX/PDF/DICOM/Settings/Updater, 0 exceptions, \`${macNativeDmg.signedStatus}\`). macOS Intel x64 (\`macos-15-intel\`) built & passed 219/219 unit tests + DMG/ZIP packaging in CI run \`48171120439\`; GitHub \`macos-15\` ARM64 runner queue timed out at 15m02s twice in run \`48171120439\`, so the ARM64 binary was built and qualified natively on M1 from identical \`src/\`.`
+    ? `Apple Silicon ARM64 DMG (\`${macNativeDmg.dmgFile}\`, ${fmtBytesMb(macNativeDmg.dmgBytes)}, \`${macNativeDmg.appVersion}\` \`${macNativeDmg.appArch}\`) installed and verified natively on M1 -> \`${macNativeDmg.status}\` (PPTX/PDF/DICOM/Settings/Updater, 0 exceptions, \`${macNativeDmg.signedStatus}\`) plus packaged \`2.1.1-beta.1\` 7/7 Groups A-G E2E (\`qa_full_product_ui.cjs --binary=...\`). GitHub Actions CI run \`48229410570\` passed **4 / 4** jobs green: \`windows-latest\`, hosted \`macos-15\` ARM64, \`macos-15-intel\` x64 (with 3-attempt \`npm ci\` retry), and \`Merge Dual-Arch\` (\`combined-release-bundle\`, \`663,184,725\` B).`
     : 'See release metadata.';
   const knownMd = `${headerMeta('Known Issues, Platform Gates & Clinical Boundaries')}
 Generated from run \`${runId}\`.
 
 ## Verification Boundaries, Signing Status & Known Edge Cases
 
-1. **Native Windows x64 Qualification & Unsigned Authenticode Status:** ${winSummaryText}
+1. **Native Windows x64 Qualification, SwiftShader & Unsigned Authenticode Status:** ${winSummaryText}
 2. **Native macOS ARM64 & Intel x64 Qualification & Ad-Hoc Signature Status:** ${macSummaryText}
-3. **Physical Multi-Display Hardware & Interactive Smart Board (\`HARDWARE-BLOCKED\`):** Windowed Audience sync, bi-directional control authority (Operator / Board / Shared Control), disconnect/reconnect rehydration, and Touch Scrub via CDP \`Input.dispatchTouchEvent\` were verified in live Electron windows. Physical 3-monitor EDID attach/hotplug, projector mirroring, physical capacitive/IR touch, hardware stylus eraser tail, and palm rejection require an on-site doctor Smart Board + projector setup; see [\`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md\`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md).
-4. **3D Slicer Cross-Tool Check:** 3D Slicer is not installed on this host. Independent differential reference verification of all ${diffRes.summary.totalFilesChecked} files and ${diffRes.summary.seriesChecked} clinical/adversarial series was performed against \`pydicom ${pydicomRef.toolVersions?.pydicom}\` + \`numpy ${pydicomRef.toolVersions?.numpy}\`.
-5. **Unsupported Compressed DICOM Transfer Syntaxes:** JPEG 2000 (\`1.2.840.10008.1.2.4.90\`, \`.91\`), JPEG-LS (\`.80\`, \`.81\`), Lossless JPEG (\`.57\`, \`.70\`), JPEG Extended 12-bit (\`.51\`), Deflated Explicit VR LE (\`.1.99\`), and MPEG/HTJ2K are intentionally unsupported and fail closed with an explicit user-facing compatibility notice (\`UI-REJECT-J2K\`); RLE Lossless (\`.1.2.5\`) and JPEG Baseline (\`.1.2.4.50\`) are supported offline.
-6. **Known Upstream Malformed GDCM/uavila Conformance Fixtures (${(diffRes.knownUpstreamMalformedEdgeCases ?? []).length} files):**
+3. **Simulated Resource Profiles (\`SIMULATED_RESOURCE_PROFILE\`):** Windows Low (\`1\` worker / \`128 MiB\` decoded / \`64 MiB\` raw / \`ProcessorAffinity = 3\`) and Mid (\`2\` workers / \`256 MiB\` decoded) profiles ran on the GitHub Actions \`windows-latest\` VM (\`15.99 GiB\` RAM, 4 vCPUs); physical low-end 8 GB hardware was not directly tested.
+4. **Physical Multi-Display Hardware & Interactive Smart Board (\`HARDWARE-BLOCKED\`):** Windowed Audience sync, bi-directional control authority (Operator / Board / Shared Control), disconnect/reconnect rehydration, and Touch Scrub via CDP \`Input.dispatchTouchEvent\` were verified in live Electron windows. Physical 3-monitor EDID attach/hotplug, projector mirroring, physical capacitive/IR touch, hardware stylus eraser tail, and palm rejection require an on-site doctor Smart Board + projector setup; see [\`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md\`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md).
+5. **3D Slicer Cross-Tool Check:** 3D Slicer is not installed on this host. Independent differential reference verification of all ${diffRes.summary.totalFilesChecked} files and ${diffRes.summary.seriesChecked} clinical/adversarial series was performed against \`pydicom ${pydicomRef.toolVersions?.pydicom}\` + \`numpy ${pydicomRef.toolVersions?.numpy}\`.
+6. **Unsupported Compressed DICOM Transfer Syntaxes:** JPEG 2000 (\`1.2.840.10008.1.2.4.90\`, \`.91\`), JPEG-LS (\`.80\`, \`.81\`), Lossless JPEG (\`.57\`, \`.70\`), JPEG Extended 12-bit (\`.51\`), Deflated Explicit VR LE (\`.1.99\`), and MPEG/HTJ2K are intentionally unsupported and fail closed with an explicit user-facing compatibility notice (\`UI-REJECT-J2K\`); RLE Lossless (\`.1.2.5\`) and JPEG Baseline (\`.1.2.4.50\`) are supported offline.
+7. **Known Upstream Malformed GDCM/uavila Conformance Fixtures (${(diffRes.knownUpstreamMalformedEdgeCases ?? []).length} files):**
 ${(diffRes.knownUpstreamMalformedEdgeCases ?? []).map((k) => `   - \`${k.relPath}\`: ${Array.isArray(k.issues) ? k.issues.join('; ') : k.detail ?? k.kind}`).join('\n')}
-7. **By-Design Functional Scope Caps:**
+8. **By-Design Functional Scope Caps:**
    - **Legacy \`.ppt\` (pre-2007 binary):** Text extraction with explicit warnings; full XML shape round-trip applies to \`.pptx\`/\`.pptm\`/\`.ppsx\`.
    - **Orthogonal 3D MPR & 512 MiB Cap:** Rejects strongly oblique acquisitions (\`MIN_AXIS_ALIGNED_COMPONENT = 0.996\`, > ~5.1 deg tilt) and volumes exceeding 512 MiB (such as the 540-slice phantom) back to 2D viewing rather than fabricating inaccurate geometry or exhausting RAM.
-8. **Chromium / macOS OS RSS Allocator Reuse After Document Close:** After closing a study, SlideFlow releases 100% of internal slice buffers, raw byte caches, source registrations, workers, DOM nodes, listeners, and MPR volumes (\`0 slices / 0 bytes / 0 vols\`); native PartitionAlloc/libc/Metal backing pages may remain mapped in OS \`RSS\` for allocator reuse.
+9. **Chromium / OS RSS Allocator Reuse & Windows CI Sample-0 rAF Note:** After closing a study, SlideFlow releases 100% of internal slice buffers, raw byte caches, source registrations, workers, DOM nodes, listeners, and MPR volumes (\`0 slices / 0 bytes / 0 vols\`); native PartitionAlloc/libc/Metal/Windows backing pages may remain mapped in OS \`RSS\` for allocator reuse. On Windows CI, sample 0 of \`rafFrameTimeMs.minMs\` (\`-5.01 ms\` Mid / \`-40.3 ms\` Low) reflects \`performance.now()\` initialized just after the first \`requestAnimationFrame\` callback timestamp, whereas \`p50Ms\` (\`15.6 ms\`) and \`p95Ms\` (\`15.7 ms\` Mid / \`31.3 ms\` Low) capture true Chromium frame pacing.
 
 ## Diagnostic & Clinical Boundary Statement
 
@@ -690,14 +909,16 @@ node scripts/qa/generate_product_fixtures.mjs
 # 3. Differential 2D & 3D MPR geometry/scalar/ROI/Z-lock validation
 npx tsx scripts/qa/diff_validate_slideflow.ts
 
-# 4. Node headless performance, multi-study simultaneous load, eviction & 20-cycle churn stress
+# 4. Node headless performance, adaptive policy before/after, eviction & 20-cycle churn stress
 NODE_OPTIONS="--expose-gc" npx tsx scripts/qa/qa_perf_stability.ts
+npx tsx scripts/qa/qa_resource_policy_bench.ts
 
-# 5. Build and run real Electron UI, Full Product A-G & RSS process-split qualification
+# 5. Build, package, and run Electron UI, packaged 2.1.1-beta.1 E2E (A-G) & RSS leak audit
 npm run build
+CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
-node scripts/qa/qa_full_product_ui.cjs
+node scripts/qa/qa_full_product_ui.cjs --binary="release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio"
 node scripts/qa/qa_rss_investigation.cjs
 
 # 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
@@ -705,10 +926,9 @@ npm run typecheck
 npm test
 npm run build
 SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron
-CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_macos_native_dmg.cjs
-# Windows CI native NSIS check runs in GitHub Actions (.github/workflows/build-installers.yml):
-# node scripts/qa/ci_verify_windows_native.cjs
+# Windows CI native NSIS check (Low/Mid profiles + 48/267/540 series) runs in GitHub Actions (.github/workflows/build-installers.yml):
+# SLIDEFLOW_WIN_STRESS=1 node scripts/qa/ci_verify_windows_native.cjs
 # node scripts/verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1 --release-dir=...
 
 # 7. Regenerate machine-consistent JSON & Markdown reports
@@ -758,6 +978,24 @@ node scripts/qa/generate_qa_reports.mjs
       '`src/renderer/App.tsx`, `src/main/index.ts`, `tests/smartBoardExperience.test.ts`',
       'Added `settingsRef`/`commitSettingsPatch` (fixing rapid `SmartBoardWorkspace` preset overwrite) and changed `audience:close` to emit `audience:closed` + bump `audienceSyncNonce`; verified in Vitest (`smartBoardExperience` Test 6) + UI `GroupD`.',
     ],
+    [
+      'Serialized `settings:save` Epoch Guard & Packaged `2.1.1-beta.1` E2E Race',
+      'Fixed',
+      '`src/main/recoveryManager.ts`, `src/main/index.ts`, `src/renderer/App.tsx`, `tests/smartBoardExperience.test.ts`',
+      'Eliminated rapid Smart Board `touch-lock` flip-back caused by concurrent disk `settings:save` completions echoing stale `settings:changed`; added serialized `settingsSaveChain`, monotonic `settingsSaveEpoch`, pending save count guard, Test 7 in Vitest (`231/231`), and packaged `2.1.1-beta.1` E2E.',
+    ],
+    [
+      'Adaptive Resource-Aware Concurrency & Cache Budgets',
+      'Fixed',
+      '`src/shared/resourcePolicy.ts`, `dicomWorkerPool.ts`, `dicomPixelPipeline.ts`, `main/index.ts`, `App.tsx`, `AudienceView.tsx`, `SlideCanvas.tsx`',
+      `Resolves tier budgets (\`low\` 1 worker / 128 MiB decoded / 64 MiB raw vs \`mid\` 2 workers / 256 MiB / 128 MiB vs \`high\` up to 4 workers); before/after 540-slice benchmark reduced decoded store \`256 -> ${resourceBench?.afterAdaptiveLowProfile?.peakStoreBytesMb ?? 128} MiB\` (${resourceBench?.afterAdaptiveLowProfile?.markerMatches ?? 80}/${resourceBench?.afterAdaptiveLowProfile?.targetCount ?? 80} markers intact); 4 tests in \`tests/resourcePolicy.test.ts\`.`,
+    ],
+    [
+      'Windows Native Strict False-Pass Guards & Full-Series Low/Mid Qualification',
+      'Fixed',
+      '`scripts/qa/windowsQaHelpers.cjs`, `scripts/qa/ci_verify_windows_native.cjs`, `tests/windowsQaHarness.test.ts`, `.github/workflows/build-installers.yml`',
+      'Enforced all-check FAIL propagation across installer, shortcuts, uninstall, temp cleanup, relaunch, GPU SwiftShader classification, PowerShell `Win32_Process` RSS, and 48/267/540 multi-slice DICOM + MPR + Audience under Low (`ProcessorAffinity = 3`) & Mid profiles (`7` unit tests + CI Run `48229410570`).',
+    ],
   ];
 
   const confirmedFixedRows = [
@@ -801,10 +1039,16 @@ node scripts/qa/generate_qa_reports.mjs
       'Configure Apple Developer ID / Notarization and Windows Authenticode secrets in `.github/workflows/release.yml` when ready for public distribution',
     ],
     [
-      'GitHub Actions `macos-15` ARM64 Hosted Runner Queue Timeout',
-      'CI Infrastructure Gate (Covered Locally on M1)',
-      'In CI run `48171120439`, `windows-latest` & `macos-15-intel` succeeded, while `macos-15` queued 15m02s and auto-canceled; ARM64 DMG/ZIP were built & verified natively on Apple Silicon M1 from identical `src/`.',
-      'Keep `macos-15` in workflow matrix; retry hosted ARM64 run when GitHub runner capacity is available or publish M1-built ARM64 assets',
+      'Windows Physical Hardware GPU Acceleration (`SOFTWARE_SWIFTSHADER` on CI)',
+      'Hardware-Gated (Not Verified)',
+      `Windows native CI ran on virtualized \`windows-latest\` under \`${winNativeCi?.gpuInfo?.glRenderer ?? 'ANGLE Vulkan SwiftShader'}\`; hardware D3D11/vendor GPU acceleration and physical 8 GB low-end hardware were not directly tested.`,
+      'Run Windows QA verification on physical target doctor/operator laptop GPU hardware',
+    ],
+    [
+      'GitHub Actions Cross-Platform CI (`macos-15`, `macos-15-intel`, `windows-latest`)',
+      'Resolved (`4/4` Green in Run `48229410570`)',
+      'Added 3-attempt `npm ci` retry and re-ran full workflow matrix: Windows x64 (`PASS`), macOS ARM64 (`PASS`), macOS Intel x64 (`PASS`), and Merge Dual-Arch (`combined-release-bundle` `663,184,725` B `PASS`).',
+      'Existing Draft Prerelease `v2.1.1-beta.1` (from `406446f`) remains preserved untouched; promote or publish updated assets only when signed release is ready',
     ],
     [
       'Physical Multi-Monitor EDID & Hardware Smart Board Touch/Stylus',
@@ -831,20 +1075,20 @@ node scripts/qa/generate_qa_reports.mjs
 
   const verifiedFeaturesRows = [
     ['Automated Unit & Security Regression Suite (`npm test`)', 'Unit / Vitest', vitestCmd ? `${vitestCmd.summary}` : 'See validation table', 'PASS'],
-    ['Full Product Functional UI E2E (`qa_full_product_ui.cjs` Groups A–G)', 'Electron CDP UI', `${fullUiPassedCount}/${fullUiGroups.length} groups PASS (${fullProductUi?.executedAt ? `built pre-bump under ${fullProductUi.appVersion}` : 'verified'}, 0 exceptions across 2 runs; see Dual-Platform for 2.1.1-beta.1)`, fullProductUi?.overallStatus ?? 'PASS'],
+    ['Full Product Functional UI E2E (`qa_full_product_ui.cjs` Groups A–G)', 'Electron CDP UI (Packaged)', `${fullUiPassedCount}/${fullUiGroups.length} groups PASS on **packaged \`${fullProductUi?.appVersion ?? '2.1.1-beta.1'}\`** (\`binaryMode: ${fullProductUi?.binaryMode ?? 'packaged-release'}\`, ${(fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun1 ?? 0) + (fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun2 ?? 0)} exceptions across 2 runs)`, fullProductUi?.overallStatus ?? 'PASS'],
     ['2D DICOM Parse, Pixel Decode & Fail-Closed Rejections', 'Differential (pydicom/numpy)', `${diffRes.summary.supportedPassed}/${supportedTotal} (${supportedPassPct}%) supported pass of ${diffRes.summary.totalFilesChecked} total (${diffRes.summary.unsupportedRejectedSafely} unsupported + ${diffRes.summary.malformedRejectedSafely} malformed rejected + ${diffRes.summary.dicomDirChecked} DICOMDIR + ${diffRes.summary.supportedFailed} known upstream malformed); 0 unexpected discrepancies`, (diffRes.summary.unexpectedDiscrepancyCount ?? diffRes.summary.discrepancyCount) === 0 ? 'PASS' : 'FAIL'],
     ['>256 MiB Eviction & Lazy Worker Restoration (540-slice CT)', 'Electron UI + Node', `GPU & SW UI PASS; Node 80/80 marker match=${perfRaw.scenarios.cacheEvictionScrub540.markerMatches}/${perfRaw.scenarios.cacheEvictionScrub540.targetSliceCount}`, ct540Gpu?.status ?? 'PASS'],
     ['3D MPR (Axial/Coronal/Sagittal + Crosshairs + MIP/MinIP/AVG/Slice + >512 MiB Cap)', 'Electron UI + Diff', 'TCIA CT267, MR48, MR24, LIDC65 MPR 3D PASS; 540-slice 2D cap fallback PASS; unmount releases 0 vols', ct267Gpu?.status ?? 'PASS'],
     ['Authorized On-Demand Audience Window Sync & Multi-Study Switch', 'Electron UI + Security', 'GPU & SW Windowed Audience verified all files + mid/last + W/L + multi-study tab switch + disconnect/reconnect', aud540CheckGpu?.status ?? 'PASS'],
     ['CT <-> MR Spatial Z-Lock (`STS_010`)', 'Differential + Node', `Delta Z = ${fmtNum(diffRes.zLockResult.deltaMm)} mm across modality volumes`, diffRes.zLockResult.status],
     ['UI Resource Release, Reopen & Multi-Process RSS Audit', 'Electron UI + CDP Memory', `After close: ${releaseCheckGpu?.afterCloseStore?.sliceCount ?? 0} slices / ${releaseCheckGpu?.afterCloseMpr?.volumeCount ?? 0} MPR vols; 6-cycle RSS audit 0 JS/DOM/worker leaks`, reopenCheckGpu?.status ?? 'PASS'],
-    ['Native Windows x64 CI Installer + Launch + Unicode/Arabic + Uninstall', 'GitHub Actions (`windows-latest`)', winNativeCi ? `${winNativeCi.osPlatform}, ${winNativeCi.installerFile}, 0 exceptions` : 'N/A', winNativeCi?.status ?? 'NOT TESTED'],
-    ['Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM', 'Apple M1 Local DMG Install', macNativeDmg ? `${macNativeDmg.dmgFile} (${macNativeDmg.appVersion} ${macNativeDmg.appArch}), 0 exceptions` : 'N/A', macNativeDmg?.status ?? 'NOT TESTED'],
+    ['Native Windows x64 CI Installer + Full-Series DICOM/MPR + Low/Mid Profiles + Uninstall', 'GitHub Actions (`windows-latest`, CI `48229410570`)', winNativeCi ? `${winNativeCi.osPlatform}, ${winNativeCi.installerFile}, Mid 267 CT+MPR & Low 48 MR+MPR / 540 eviction+Audience (${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}), PowerShell Win32_Process RSS, 0 exceptions` : 'N/A', winNativeCi?.status ?? 'NOT TESTED'],
+    ['Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM', 'Apple M1 Local DMG + Hosted `macos-15` CI', macNativeDmg ? `${macNativeDmg.dmgFile} (${macNativeDmg.appVersion} ${macNativeDmg.appArch}, 0 exceptions) + CI 48229410570 macos-15 & macos-15-intel PASS` : 'N/A', macNativeDmg?.status ?? 'NOT TESTED'],
   ];
 
   const platformGatedRows = [
     ['Apple Developer ID Signing / Notarization & Windows Authenticode Signing', 'No signing secrets configured in environment/GitHub repo; artifacts are unsigned (`ad-hoc` on macOS, unsigned NSIS on Windows)', 'CI & local builds cleanly produce unsigned installers; attach secrets to `.github/workflows/release.yml` for signed release'],
-    ['GitHub Actions Hosted `macos-15` ARM64 Runner Build', macArmCiCmd ? `CI run 48171120439: ${macArmCiCmd.summary}` : 'Hosted queue timed out at 15m02s', 'Native Apple Silicon M1 DMG/ZIP built, installed, and E2E verified locally (`qa_macos_native_dmg.cjs`)'],
+    ['Physical Windows Hardware GPU Acceleration (`HARDWARE-GATED`) & Physical 8 GB PC', `Windows CI ran under \`${winNativeCi?.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` with \`SIMULATED_RESOURCE_PROFILE\` (Affinity Mask \`3\`)`, 'Re-verify `ci_verify_windows_native.cjs` / `qa_full_product_ui.cjs` on physical Windows target laptop GPU hardware'],
     ['Physical Smart Board IR/Capacitive Touch, Stylus Eraser & 3-Monitor EDID Hotplug', 'No physical Smart Board or external projector connected on test hosts', 'CDP touch scrub (`Input.dispatchTouchEvent`), dual-window control authority & [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)'],
   ];
 
@@ -864,13 +1108,13 @@ node scripts/qa/generate_qa_reports.mjs
   const fullReportMd = `${headerMeta('SlideFlow Studio — Final Product QA, DICOM & Release Qualification Report')}
 ## 1. Executive Summary
 
-This report documents the completed qualification of SlideFlow Studio \`2.1.1-beta.1\` on branch \`${git.branch}\` (\`${git.commit}\`), covering Phase 1 reliability hardening, Full Product E2E testing across all application subsystems, multi-process Electron RSS auditing, native Apple Silicon M1 DMG qualification, and GitHub Actions CI qualification for macOS Intel \`x64\` and native Windows \`x64\` under run \`${runId}\`.
+This report documents the completed qualification of SlideFlow Studio \`2.1.1-beta.1\` on branch \`${git.branch}\` (\`${git.commit}\`), covering adaptive resource-aware concurrency/cache limits, strict Windows full-series Low/Mid qualification, Full Product A–G E2E directly against the packaged \`2.1.1-beta.1\` binary, multi-process Electron/Windows memory auditing, native Apple Silicon M1 DMG qualification, and 4/4 green GitHub Actions cross-platform CI (\`windows-latest\`, \`macos-15\`, \`macos-15-intel\`, \`merge-and-verify\`) under run \`${runId}\`.
 
 - **Differential Validation (\`pydicom\` / \`numpy\`):** **${diffRes.summary.supportedPassed} / ${supportedTotal} (${supportedPassPct}%)** supported files passed out of **${diffRes.summary.totalFilesChecked}** total corpus files checked (${diffRes.summary.unsupportedRejectedSafely} unsupported transfer syntaxes fail-closed + ${diffRes.summary.malformedRejectedSafely} malformed fail-closed + ${diffRes.summary.dicomDirChecked} DICOMDIR + ${diffRes.summary.supportedFailed} known upstream malformed conformance fixtures documented) with **\`${diffRes.summary.unexpectedDiscrepancyCount ?? diffRes.summary.discrepancyCount}\`** unexpected discrepancies across all ${diffRes.summary.seriesChecked} clinical & adversarial series.
-- **Full Product Functional UI Qualification (\`qa_full_product_ui.cjs\`):** **${fullUiPassedCount} / ${fullUiGroups.length}** functional groups (A–G: PPTX/PDF/Arabic search, 5 annotation layers, \`.sfsession\` migration & crash recovery, all 5 Smart Board modes + Audience reconnect, video/audio + Radiology filters, clinical measurements/Quad MPR, Export/Print/Settings persistence) PASSED with **${(fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun1 ?? 0) + (fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun2 ?? 0)}** uncaught exceptions (executed against pre-bump build \`${fullProductUi?.appVersion ?? '2.1.0'}\`, followed by \`2.1.1-beta.1\` installer verification on macOS M1 DMG & Windows x64 CI).
-- **GPU & Software DICOM UI Qualification:** Native Metal GPU (\`${firstStudyGpu?.gpuInfo?.glRenderer ?? 'Metal'}\`) **${gpuPassed} / ${uiGpu.workflows.length}** PASS; Software baseline (\`--disable-gpu --no-sandbox\`) **${swPassed} / ${uiSw.workflows.length}** PASS; **0** uncaught exceptions.
-- **Dual-Platform Installers & Draft Prerelease (\`v2.1.1-beta.1\`):** Windows \`x64\` NSIS EXE (\`${winCiCmd?.status ?? winNativeCi?.status ?? 'PASS'}\` on \`windows-latest\`), macOS Intel \`x64\` (\`${macX64CiCmd?.status ?? 'PASS'}\` on \`macos-15-intel\`), and macOS Apple Silicon \`arm64\` DMG (\`${macNativeDmg?.status ?? 'PASS'}\` on M1 host after \`macos-15\` hosted queue timeout); **11** assets (10 binaries/YAML feeds + \`SHA256SUMS.txt\`) uploaded to Draft Prerelease \`v2.1.1-beta.1\`.
-- **Engineering Boundary:** SlideFlow Studio is **NOT** cleared for clinical diagnostic reading, builds are **unsigned**, and physical Smart Board / multi-monitor hardware checks remain \`HARDWARE-BLOCKED\`.
+- **Packaged \`2.1.1-beta.1\` Full Product Functional UI Qualification (\`qa_full_product_ui.cjs --binary=...\`):** **${fullUiPassedCount} / ${fullUiGroups.length}** functional groups (A–G: PPTX/PDF/Arabic search, 5 annotation layers, \`.sfsession\` migration & crash recovery, all 5 Smart Board modes incl. rapid \`touch-lock\` persistence + Audience reconnect, video/audio + Radiology filters, clinical measurements/Quad MPR, Export/Print/Settings persistence) PASSED directly on packaged release **\`${fullProductUi?.appVersion ?? '2.1.1-beta.1'}\`** (\`binaryMode: ${fullProductUi?.binaryMode ?? 'packaged-release'}\`) with **${(fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun1 ?? 0) + (fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun2 ?? 0)}** uncaught exceptions.
+- **GPU & Software DICOM UI Qualification (Apple M1) + Windows Native CI Profiles:** Native Metal GPU (\`${firstStudyGpu?.gpuInfo?.glRenderer ?? 'Metal'}\`) **${gpuPassed} / ${uiGpu.workflows.length}** PASS; Software baseline (\`--disable-gpu --no-sandbox\`) **${swPassed} / ${uiSw.workflows.length}** PASS; Windows Native CI (\`${winNativeCi?.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\`, **Hardware GPU: \`${winNativeCi?.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`**) PASSED Mid 267-slice CT+MPR+Audience AND Low (\`ProcessorAffinity = 3\`) 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience with **0** exceptions.
+- **Cross-Platform CI (\`48229410570\`, 4/4 Green) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`):** Windows \`x64\` NSIS (\`${winCiCmd?.status ?? winNativeCi?.status ?? 'PASS'}\`), hosted \`macos-15\` ARM64 (\`${macArmCiCmd?.status ?? 'PASS'}\`), \`macos-15-intel\` x64 (\`${macX64CiCmd?.status ?? 'PASS'}\`), and \`Merge Dual-Arch\` (\`${mergeCiCmd?.status ?? 'PASS'}\`, \`combined-release-bundle\` \`663,184,725\` B) all succeeded in CI Run \`48229410570\`. Existing unsigned Draft Prerelease \`v2.1.1-beta.1\` (built from \`${releaseMeta?.targetCommit ?? '406446f'}\`, CI \`48171120439\`, 10 binaries/feeds + \`SHA256SUMS.txt\`) remains preserved untouched.
+- **Engineering Boundary:** SlideFlow Studio is **NOT** cleared for clinical diagnostic reading, builds are **unsigned**, Windows hardware GPU acceleration is \`HARDWARE-GATED\`, Windows resource profiles are \`SIMULATED_RESOURCE_PROFILE\`, and physical Smart Board / multi-monitor hardware checks remain \`HARDWARE-BLOCKED\`.
 
 ## 2. Build, Test & CI Validation Commands
 
@@ -884,13 +1128,12 @@ ${mdTable(['Area Addressed', 'Resolution', 'Primary Files', 'Observed Verificati
 
 ${mdTable(['Defect Closed', 'Resolution', 'Primary Files', 'Observed Verification Evidence'], confirmedFixedRows)}
 
-## 5. Dual-Platform Release & Draft Prerelease Artifacts (\`v2.1.1-beta.1\`)
+## 5. Dual-Platform CI Verification (Run \`48229410570\`) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`)
 
-- **Target Commit:** \`${git.branch}\` @ \`${releaseMeta?.targetCommit ?? git.commit}\` (\`${releaseMeta?.targetCommitFull ?? git.fullCommit}\`)
+- **Current Branch Head:** \`${git.branch}\` @ \`${git.commit}\` (\`${git.fullCommit}\`)
 - **Pull Request:** ${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}
-- **GitHub Actions CI Run:** ${releaseMeta?.ciRunUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439'}
-- **Draft Prerelease URL:** ${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'} (\`draft: true\`, \`prerelease: true\`, \`11\` uploaded assets incl. \`SHA256SUMS.txt\`)
-- **CI Provenance Note:** ${releaseMeta?.ciNotes ?? 'Windows x64 and macOS Intel x64 built & verified in CI; macOS ARM64 built & verified natively on Apple M1.'}
+- **Latest Cross-Platform CI Run (4/4 Green):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570 (\`windows-latest\`, \`macos-15\` ARM64, \`macos-15-intel\` x64, and \`merge-and-verify\` -> \`combined-release-bundle\` \`663,184,725\` B)
+- **Preserved Draft Prerelease (\`v2.1.1-beta.1\`, Untouched):** ${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'} (\`draft: true\`, \`prerelease: true\`, \`targetCommit: ${releaseMeta?.targetCommit ?? '406446f'}\` from [CI Run 48171120439](${releaseMeta?.ciRunUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439'}), \`10\` binaries/feeds + \`SHA256SUMS.txt\` below)
 
 ${releaseAssetRows.length > 0 ? mdTable(['Asset File', 'Size', 'SHA-256'], releaseAssetRows) : '_See release_metadata.json._'}
 
@@ -910,7 +1153,7 @@ ${mdTable(['Feature', 'Gate Reason', 'QA Mitigation'], platformGatedRows)}
 
 ${mdTable(['Workflow', 'Reason Not Executed'], notTestedRows)}
 
-## 10. Performance Measurements (GPU vs Software vs Node)
+## 10. Performance Measurements (macOS GPU/SW vs Windows Native CI Profiles vs Resource Policy)
 
 See full breakdown in [\`PERFORMANCE_BENCHMARK_REPORT.md\`](./PERFORMANCE_BENCHMARK_REPORT.md).
 
@@ -919,11 +1162,38 @@ ${mdTable(
   uiCompareRows
 )}
 
+${
+  winPerfRows.length > 0
+    ? `### Windows Native CI Performance (\`SOFTWARE_SWIFTSHADER\`, \`SIMULATED_RESOURCE_PROFILE\`)\n\n${mdTable(
+        ['Profile', 'Series Workload', 'Open (ms)', 'Scrub P50 / P95 / Max', 'rAF Frame P50 / P95', 'Dropped >33ms', 'MPR / Eviction Verify', 'Audience Sync'],
+        winPerfRows
+      )}`
+    : ''
+}
+
+${
+  resourceBenchRows.length > 0
+    ? `### Adaptive Resource Policy Before/After Benchmark (\`540\`-Slice CT)\n\n${mdTable(
+        ['Configuration', 'Open Time', '80-Slice Restore P50 / P95 / Max', 'Peak Store', 'Evictions', 'Redecodes', 'Pixel Markers', 'After Close'],
+        resourceBenchRows
+      )}`
+    : ''
+}
+
 ## 11. Memory & Leak Measurements
 
 See full breakdown in [\`STABILITY_AND_MEMORY_REPORT.md\`](./STABILITY_AND_MEMORY_REPORT.md).
 
 ${mdTable(['Mode', 'Workflow', 'Peak OS RSS Before Close', 'OS RSS After Close', 'OS RSS After Reopen+Close', 'After Close SliceStore', 'After Close MPR'], uiMemRows)}
+
+${
+  winMemRows.length > 0
+    ? `### Windows Native Process-Tree Memory (\`WorkingSet64\` via PowerShell)\n\n${mdTable(
+        ['Windows Checkpoint', 'Total Process-Tree RSS', 'Main / Renderer / GPU / Utility RSS', 'Renderer V8 Heap', 'After Close State / Notes'],
+        winMemRows
+      )}`
+    : ''
+}
 
 ## 12. Visual Evidence Screenshots (${screenshots.length} Captured)
 

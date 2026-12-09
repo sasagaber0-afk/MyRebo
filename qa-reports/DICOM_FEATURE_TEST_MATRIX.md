@@ -1,17 +1,17 @@
 # DICOM Feature & UI Verification Matrix
 
-- **Run ID:** `QA-FINAL-20261209T034709Z`
+- **Run ID:** `QA-FINAL-20261209T044512Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T03:47:09.029Z`
-- **Git Branch / Commit:** `fix/qa-final-stability-and-reproducibility` @ `406446f`
-- **Pull Request / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **Generated At (UTC):** `2026-12-09T04:45:12.439Z`
+- **Git Branch / Commit:** `qa/windows-performance-and-release-closure` @ `58e8bb8`
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-Generated directly from `test-results.json` (`runId: QA-FINAL-20261209T034709Z`).
+Generated directly from `test-results.json` (`runId: QA-FINAL-20261209T044512Z`).
 
 ## Differential Validation vs pydicom 3.0.2 + numpy 2.5.5
 

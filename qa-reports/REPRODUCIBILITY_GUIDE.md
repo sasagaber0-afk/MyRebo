@@ -1,10 +1,10 @@
 # QA Closure & Release Reproducibility Guide
 
-- **Run ID:** `QA-FINAL-20261209T034709Z`
+- **Run ID:** `QA-FINAL-20261209T044512Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T03:47:09.029Z`
-- **Git Branch / Commit:** `fix/qa-final-stability-and-reproducibility` @ `406446f`
-- **Pull Request / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **Generated At (UTC):** `2026-12-09T04:45:12.439Z`
+- **Git Branch / Commit:** `qa/windows-performance-and-release-closure` @ `58e8bb8`
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
@@ -30,14 +30,16 @@ node scripts/qa/generate_product_fixtures.mjs
 # 3. Differential 2D & 3D MPR geometry/scalar/ROI/Z-lock validation
 npx tsx scripts/qa/diff_validate_slideflow.ts
 
-# 4. Node headless performance, multi-study simultaneous load, eviction & 20-cycle churn stress
+# 4. Node headless performance, adaptive policy before/after, eviction & 20-cycle churn stress
 NODE_OPTIONS="--expose-gc" npx tsx scripts/qa/qa_perf_stability.ts
+npx tsx scripts/qa/qa_resource_policy_bench.ts
 
-# 5. Build and run real Electron UI, Full Product A-G & RSS process-split qualification
+# 5. Build, package, and run Electron UI, packaged 2.1.1-beta.1 E2E (A-G) & RSS leak audit
 npm run build
+CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
-node scripts/qa/qa_full_product_ui.cjs
+node scripts/qa/qa_full_product_ui.cjs --binary="release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio"
 node scripts/qa/qa_rss_investigation.cjs
 
 # 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
@@ -45,10 +47,9 @@ npm run typecheck
 npm test
 npm run build
 SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron
-CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_macos_native_dmg.cjs
-# Windows CI native NSIS check runs in GitHub Actions (.github/workflows/build-installers.yml):
-# node scripts/qa/ci_verify_windows_native.cjs
+# Windows CI native NSIS check (Low/Mid profiles + 48/267/540 series) runs in GitHub Actions (.github/workflows/build-installers.yml):
+# SLIDEFLOW_WIN_STRESS=1 node scripts/qa/ci_verify_windows_native.cjs
 # node scripts/verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1 --release-dir=...
 
 # 7. Regenerate machine-consistent JSON & Markdown reports
@@ -59,5 +60,5 @@ node scripts/qa/generate_qa_reports.mjs
 
 - Machine JSONs: [`dataset-manifest.json`](./dataset-manifest.json), [`test-results.json`](./test-results.json), [`performance-results.json`](./performance-results.json), [`stability-memory-results.json`](./stability-memory-results.json)
 - Raw Electron & CI logs: [`evidence/logs/`](./evidence/logs/)
-- UI Screenshots (23 PNGs, incl. macOS M1 DMG & Windows x64 CI): [`evidence/screenshots/`](./evidence/screenshots/)
+- UI Screenshots (25 PNGs, incl. macOS M1 DMG & Windows x64 CI): [`evidence/screenshots/`](./evidence/screenshots/)
 - Physical Hardware Acceptance Checklist: [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)

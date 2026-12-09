@@ -1,6 +1,6 @@
 {
-  "runId": "QA-FINAL-20261209T034709Z",
-  "generatedAt": "2026-12-09T03:47:09.029Z",
+  "runId": "QA-FINAL-20261209T044512Z",
+  "generatedAt": "2026-12-09T04:45:12.439Z",
   "environment": {
     "platform": "darwin",
     "arch": "arm64",
@@ -2103,6 +2103,190 @@
         "maxBytes": 536870912
       },
       "finalWorkerTargets": 0
+    }
+  },
+  "windowsProcessTreeMemory": {
+    "executedAt": "2026-12-09T04:36:57.205Z",
+    "memoryCollectionSucceeded": true,
+    "hostHardware": {
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "physicalCores": 2,
+      "logicalProcessors": 4,
+      "totalMemoryGb": 15.99,
+      "freeMemoryGb": 13.07,
+      "osCaption": "Microsoft Windows Server 2025 Datacenter",
+      "osBuild": "26100"
+    },
+    "mid": {
+      "mode": "SIMULATED_RESOURCE_PROFILE",
+      "idleProcessTree": {
+        "processCount": 4,
+        "totalRssMb": 364.76,
+        "mainMb": 113.43,
+        "rendererMb": 130.94,
+        "gpuMb": 74.05,
+        "utilityMb": 46.33
+      },
+      "medium267Memory": {
+        "loadedProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 683,
+          "mainMb": 125.03,
+          "rendererMb": 431.32,
+          "gpuMb": 79.84,
+          "utilityMb": 46.81
+        },
+        "afterCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 643.73,
+          "mainMb": 125.04,
+          "rendererMb": 396.14,
+          "gpuMb": 75.75,
+          "utilityMb": 46.8
+        },
+        "afterReopenCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 697.8,
+          "mainMb": 159.09,
+          "rendererMb": 417.27,
+          "gpuMb": 74.86,
+          "utilityMb": 46.59
+        },
+        "loadedV8HeapMb": 13.62,
+        "afterCloseV8HeapMb": 22.68,
+        "afterCloseStore": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 268435456,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "afterCloseMpr": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
+    },
+    "low": {
+      "mode": "SIMULATED_RESOURCE_PROFILE",
+      "affinityApplied": {
+        "applied": true,
+        "updatedCount": 4,
+        "mask": 3
+      },
+      "idleProcessTree": {
+        "processCount": 4,
+        "totalRssMb": 362.43,
+        "mainMb": 113.93,
+        "rendererMb": 132.77,
+        "gpuMb": 70.27,
+        "utilityMb": 45.45
+      },
+      "small48Memory": {
+        "loadedProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 444.67,
+          "mainMb": 119.98,
+          "rendererMb": 204.81,
+          "gpuMb": 74.25,
+          "utilityMb": 45.62
+        },
+        "afterCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 431.88,
+          "mainMb": 119.98,
+          "rendererMb": 195.98,
+          "gpuMb": 70.3,
+          "utilityMb": 45.62
+        },
+        "afterReopenCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 439.94,
+          "mainMb": 121.29,
+          "rendererMb": 203.17,
+          "gpuMb": 69.86,
+          "utilityMb": 45.62
+        },
+        "loadedV8HeapMb": 6.81,
+        "afterCloseV8HeapMb": 15.58,
+        "afterCloseStore": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 134217728,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 67108864,
+          "maxRawBytesPerDoc": 33554432,
+          "evictionCount": 0,
+          "rawEvictionCount": 0,
+          "redecodeCount": 0,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "afterCloseMpr": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      },
+      "eviction540Memory": {
+        "loadedProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 798.85,
+          "mainMb": 129.48,
+          "rendererMb": 555.16,
+          "gpuMb": 68.57,
+          "utilityMb": 45.64
+        },
+        "afterCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 556.52,
+          "mainMb": 129.48,
+          "rendererMb": 311.83,
+          "gpuMb": 69.57,
+          "utilityMb": 45.64
+        },
+        "afterReopenCloseProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 935.95,
+          "mainMb": 142.49,
+          "rendererMb": 679.2,
+          "gpuMb": 69.11,
+          "utilityMb": 45.14
+        },
+        "loadedV8HeapMb": 16.02,
+        "afterCloseV8HeapMb": 9.63,
+        "afterCloseStore": {
+          "sliceCount": 0,
+          "rawFileCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 134217728,
+          "rawBytesTotal": 0,
+          "maxRawBytes": 67108864,
+          "maxRawBytesPerDoc": 33554432,
+          "evictionCount": 300,
+          "rawEvictionCount": 0,
+          "redecodeCount": 16,
+          "inFlightCount": 0,
+          "sourceDocCount": 0,
+          "indexedSliceCount": 0
+        },
+        "afterCloseMpr": {
+          "volumeCount": 0,
+          "totalBytes": 0,
+          "maxBytes": 536870912
+        }
+      }
     }
   }
 }

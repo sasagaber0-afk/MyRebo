@@ -1,8 +1,8 @@
 {
-  "runId": "QA-FINAL-20261209T034709Z",
-  "generatedAt": "2026-12-09T03:47:09.029Z",
-  "gitBranch": "fix/qa-final-stability-and-reproducibility",
-  "gitCommit": "406446f",
+  "runId": "QA-FINAL-20261209T044512Z",
+  "generatedAt": "2026-12-09T04:45:12.439Z",
+  "gitBranch": "qa/windows-performance-and-release-closure",
+  "gitCommit": "58e8bb8",
   "gitWorkingTreeDirty": true,
   "independentOracle": {
     "pydicomVersion": "3.0.2",
@@ -16,63 +16,77 @@
       "cmd": "npm run typecheck",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on 406446f"
+      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on 58e8bb8"
     },
     {
       "name": "npm test",
       "cmd": "npm test",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "27/27 files, 219/219 tests PASS (6.48s) on 406446f"
+      "summary": "29/29 files, 231/231 tests PASS (5.92s) on 58e8bb8"
     },
     {
-      "name": "npm run build",
-      "cmd": "npm run build",
+      "name": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
+      "cmd": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "vite build (3.83s, index-BzXH8xkz.js 486.61 kB / 124.38 kB gzip) + tsc electron PASS on 406446f"
+      "summary": "vite build + tsc electron + SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,167,234 B) PASS on M1 (58e8bb8)"
     },
     {
       "name": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "cmd": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=356, 0 exceptions) on 406446f"
+      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=477, 0 exceptions) on 58e8bb8"
     },
     {
       "name": "node scripts/qa/qa_macos_native_dmg.cjs",
       "cmd": "node scripts/qa/qa_macos_native_dmg.cjs",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "Native M1 ARM64 DMG install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions)"
+      "summary": "Native M1 ARM64 DMG (2.1.1-beta.1 arm64) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions)"
     },
     {
-      "name": "node scripts/verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1",
-      "cmd": "node scripts/verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1",
+      "name": "node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64",
+      "cmd": "node scripts/qa/qa_full_product_ui.cjs --binary=\"release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio\"",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "Verified 11 release assets across macOS arm64 + macOS x64 + Windows x64 + merged beta-mac.yml + beta.yml"
+      "summary": "Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 0 exceptions across 2 runs"
     },
     {
-      "name": "GitHub Actions CI Run 48171120439 (windows-latest)",
-      "cmd": "gh run view 48171120439 (Build & Verify Windows x64)",
+      "name": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
+      "cmd": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "219/219 tests + NSIS EXE + ci_verify_windows_native.cjs PASS (win32 x64 10.0.26100, ANGLE SwiftShader, Arabic/Unicode, uninstall)"
+      "summary": "540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved"
     },
     {
-      "name": "GitHub Actions CI Run 48171120439 (macos-15-intel)",
-      "cmd": "gh run view 48171120439 (Build & Verify macOS Intel x64)",
+      "name": "GitHub Actions CI Run 48229410570 (windows-latest)",
+      "cmd": "gh run view 48229410570 (Build & Verify Windows x64)",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "219/219 tests + DMG/ZIP/blockmap/x64-beta-mac.yml PASS"
+      "summary": "231/231 tests + NSIS EXE + ci_verify_windows_native.cjs (Mid 267 CT + Low 48 MPR + Low 540 eviction + Audience + Shortcuts + Uninstall + Win32_Process memory, ANGLE SwiftShader, 0 exceptions)"
     },
     {
-      "name": "GitHub Actions CI Run 48171120439 (macos-15 ARM64)",
-      "cmd": "gh run view 48171120439 (Build & Verify macOS ARM64)",
-      "exitCode": 1,
-      "status": "HOST_QUEUE_TIMEOUT",
-      "summary": "GitHub macos-15 runner queued 15m02s and auto-canceled; covered natively on Apple M1 host instead"
+      "name": "GitHub Actions CI Run 48229410570 (macos-15 ARM64)",
+      "cmd": "gh run view 48229410570 (Build & Verify macOS ARM64)",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "231/231 tests + macOS arm64 DMG/ZIP/blockmap + verifyReleaseArtifacts PASS on hosted macos-15"
+    },
+    {
+      "name": "GitHub Actions CI Run 48229410570 (macos-15-intel)",
+      "cmd": "gh run view 48229410570 (Build & Verify macOS Intel x64)",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "231/231 tests (3-attempt npm ci retry) + macOS x64 DMG/ZIP/blockmap + verifyReleaseArtifacts PASS on macos-15-intel"
+    },
+    {
+      "name": "GitHub Actions CI Run 48229410570 (Merge Dual-Arch)",
+      "cmd": "gh run view 48229410570 (Merge Dual-Arch macOS YML & Verify All Artifacts)",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "Merged beta-mac.yml + SHA256SUMS + combined-release-bundle (663,184,725 B) PASS"
     }
   ],
   "differentialValidation": {
@@ -6980,8 +6994,9 @@
     }
   },
   "fullProductUi": {
-    "executedAt": "2026-12-08T21:14:05.781Z",
-    "appVersion": "2.1.0",
+    "executedAt": "2026-12-09T04:32:25.331Z",
+    "appVersion": "2.1.1-beta.1",
+    "binaryMode": "packaged-release",
     "platform": "darwin arm64",
     "groups": {
       "GroupA_Documents": {
@@ -6991,7 +7006,7 @@
             "name": "A1_pptx_open_navigation_arabic_search",
             "status": "PASS",
             "details": {
-              "pptxOpenMs": 404.11,
+              "pptxOpenMs": 931.83,
               "pptxSlides": 4,
               "pptxCanvas": 1,
               "afterNextIdx": 1,
@@ -7008,7 +7023,7 @@
             "name": "A2_multipage_arabic_pdf_search_and_norm",
             "status": "PASS",
             "details": {
-              "arPdfOpenMs": 418.21,
+              "arPdfOpenMs": 1005.16,
               "pdfSearchStats": {
                 "foundBar": true,
                 "arMatched": true,
@@ -7022,7 +7037,7 @@
             "name": "A3_large_60page_pdf_open_and_jump",
             "status": "PASS",
             "details": {
-              "pdf60OpenMs": 393.9,
+              "pdf60OpenMs": 1023.68,
               "pdf60Idx": 59,
               "openDocCount": 4
             }
@@ -7032,7 +7047,7 @@
             "status": "PASS",
             "details": {
               "openDocCount": 4,
-              "activeDocId": "pdfdoc_mxf75unl_2q_bivk",
+              "activeDocId": "pdfdoc_mxfmtmy3_2q_mga5",
               "hasToastOrMsg": true
             }
           }
@@ -7228,10 +7243,10 @@
                 "sliceCount": 0,
                 "rawFileCount": 0,
                 "totalBytes": 0,
-                "maxBytes": 268435456,
+                "maxBytes": 134217728,
                 "rawBytesTotal": 0,
-                "maxRawBytes": 134217728,
-                "maxRawBytesPerDoc": 67108864,
+                "maxRawBytes": 67108864,
+                "maxRawBytesPerDoc": 33554432,
                 "evictionCount": 0,
                 "rawEvictionCount": 0,
                 "redecodeCount": 0,
@@ -7265,8 +7280,10 @@
                 "checkedDiag": true,
                 "updaterHasRepo": true,
                 "updaterHasCheckBtn": true,
-                "appVersion": "2.1.0"
+                "appVersion": "2.1.1-beta.1"
               },
+              "launchAppVersion": "2.1.1-beta.1",
+              "binaryMode": "packaged-release",
               "persistedSetting": {
                 "showDiagnostics": true,
                 "autosaveEnabled": true
@@ -7284,12 +7301,13 @@
       "qa-reports/evidence/screenshots/full_qa_media_player.png",
       "qa-reports/evidence/screenshots/full_qa_dicom_measurements_split.png"
     ],
+    "actualAppVersion": "2.1.1-beta.1",
     "overallStatus": "PASS"
   },
   "macosNativeDmg": {
-    "executedAt": "2026-12-09T03:35:25.915Z",
+    "executedAt": "2026-12-09T04:32:24.757Z",
     "dmgFile": "SlideFlow-Studio-2.1.1-beta.1-arm64.dmg",
-    "dmgBytes": 138184377,
+    "dmgBytes": 138167747,
     "appVersion": "2.1.1-beta.1",
     "appArch": "arm64",
     "codesignStatus": [
@@ -7319,36 +7337,601 @@
     "status": "PASS"
   },
   "windowsNativeCi": {
-    "executedAt": "2026-12-08T22:00:09.493Z",
+    "executedAt": "2026-12-09T04:36:57.205Z",
     "osPlatform": "win32 x64 10.0.26100",
+    "hostHardware": {
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "physicalCores": 2,
+      "logicalProcessors": 4,
+      "totalMemoryGb": 15.99,
+      "freeMemoryGb": 13.07,
+      "osCaption": "Microsoft Windows Server 2025 Datacenter",
+      "osBuild": "26100"
+    },
     "installerFile": "SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe",
-    "installerBytes": 109241223,
+    "installerBytes": 109242592,
     "appVersion": "2.1.1-beta.1",
     "launchMode": "gpu",
     "gpuInfo": {
       "glVendor": "Google Inc. (Google)",
       "glRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
     },
-    "desktopShortcutCreated": true,
-    "startMenuShortcutCreated": true,
-    "unicodePathsTested": {
-      "pptx": "دراسة_سريرية_CT_اختبار_αβ/فحص_الصدر_αβ.pptx",
-      "pdf": "دراسة_سريرية_CT_اختبار_αβ/تقرير_الأشعة_αβ.pdf",
-      "dicom": "دراسة_سريرية_CT_اختبار_αβ/حزمة_DICOM_αβ/slice_0001_اختبار.dcm"
+    "gpuClassification": {
+      "classification": "SOFTWARE_SWIFTSHADER",
+      "isAngle": true,
+      "backend": "vulkan-swiftshader",
+      "glVendor": "Google Inc. (Google)",
+      "glRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "isSwiftShader": true,
+      "isSoftwareRenderer": true,
+      "hardwareGpuVerified": false,
+      "hardwareGpuQualification": "HARDWARE-GATED (Not Verified)",
+      "swiftShaderVerified": true,
+      "softwareRenderingCompatibilityVerified": true,
+      "gpuProcessFailures": 0,
+      "webglContextLost": 0,
+      "canvasRenderFailures": 0
     },
-    "pptxRendered": true,
-    "pdfRendered": true,
-    "dicomRendered": true,
-    "recoveryFound": true,
-    "persistedShowDiagnostics": true,
-    "uninstallerRan": true,
-    "uninstalledCleanly": true,
+    "expectedShortcuts": {
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SlideFlow Studio"
+    },
+    "installerChecks": {
+      "installerSucceeded": true,
+      "installedExeExists": true,
+      "desktopShortcutCreated": true,
+      "startMenuShortcutCreated": true,
+      "uninstallerRan": true,
+      "uninstalledCleanly": true,
+      "desktopShortcutRemoved": true,
+      "startMenuShortcutRemoved": true,
+      "tempCleanupSucceeded": true
+    },
+    "startupMs": {
+      "coldMidMs": 2171.24,
+      "warmMidMs": 644.32,
+      "coldLowMs": 644.4
+    },
+    "singleFileChecks": {
+      "pptxOpenMs": 253.46,
+      "pptxRendered": true,
+      "pdfOpenMs": 253.25,
+      "pdfRendered": true,
+      "singleDicomOpenMs": 252.74,
+      "dicomSingleRendered": true,
+      "recoveryFound": true,
+      "persistedShowDiagnostics": true
+    },
+    "stressPreflight": {
+      "requested": true,
+      "eligible": true,
+      "freeDiskGb": 25.56,
+      "freeRamGb": 12.71,
+      "generated": true
+    },
+    "profiles": {
+      "mid": {
+        "mode": "SIMULATED_RESOURCE_PROFILE",
+        "resourcePolicy": {
+          "tier": "mid",
+          "source": "override",
+          "maxWorkers": 2,
+          "maxDecodedBytes": 268435456,
+          "maxRawBytes": 134217728,
+          "maxRawBytesPerDoc": 67108864,
+          "prefetchOffsets": [
+            1,
+            -1
+          ],
+          "maxEnsureConcurrency": 3,
+          "cpuCores": 4,
+          "totalMemoryGb": 15.99,
+          "freeMemoryGb": 12.55
+        },
+        "workerConfig": {
+          "workerCount": 0,
+          "maxWorkers": 2,
+          "activeJobs": 0,
+          "queuedJobs": 0,
+          "cancelledQueuedJobs": 0,
+          "cancelledActiveJobs": 0,
+          "workerRecycles": 0,
+          "mode": "worker",
+          "workerInitError": null
+        },
+        "idleProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 364.76,
+          "mainMb": 113.43,
+          "rendererMb": 130.94,
+          "gpuMb": 74.05,
+          "utilityMb": 46.33
+        },
+        "medium267Series": {
+          "passed": true,
+          "expectedSlides": 267,
+          "openMs": 959.91,
+          "firstMidLast": {
+            "first": 20.2,
+            "mid": 44.2,
+            "last": 25.3
+          },
+          "scrubLatencyMs": {
+            "count": 20,
+            "minMs": 25.09,
+            "p50Ms": 34.47,
+            "p95Ms": 45.28,
+            "maxMs": 51.3,
+            "meanMs": 34.63
+          },
+          "rafFrameTimeMs": {
+            "count": 59,
+            "minMs": -5.01,
+            "p50Ms": 15.6,
+            "p95Ms": 15.7,
+            "maxMs": 15.7,
+            "meanMs": 15.12
+          },
+          "droppedFrames33ms": 0,
+          "droppedFrames50ms": 0,
+          "wlInvertChanged": true,
+          "thumbnails": {
+            "totalThumbCanvases": 267,
+            "sampledNonBlank": 2
+          },
+          "evictionCheck": {
+            "tested": false,
+            "passed": true,
+            "store": null,
+            "restoreMs": null
+          },
+          "mprCheck": {
+            "tested": true,
+            "passed": true,
+            "canvasesFound": 270,
+            "buildMs": 387.35,
+            "volumeCountWhileOpen": 1,
+            "volumeCountAfterClose": 0
+          },
+          "audienceSync": {
+            "ok": true,
+            "syncMs": 904.37,
+            "verifiedFiles": 267,
+            "expectedSlides": 267,
+            "audLastSlide": 266,
+            "switchOk": true,
+            "audResourcePolicy": {
+              "tier": "mid",
+              "source": "override",
+              "maxWorkers": 2,
+              "maxDecodedBytes": 268435456,
+              "maxRawBytes": 134217728,
+              "maxRawBytesPerDoc": 67108864,
+              "prefetchOffsets": [
+                1,
+                -1
+              ],
+              "maxEnsureConcurrency": 3,
+              "cpuCores": 4,
+              "totalMemoryGb": 15.99,
+              "freeMemoryGb": 12.22
+            },
+            "audExceptions": []
+          },
+          "cleanupVerified": true,
+          "reopenRendered": true,
+          "memory": {
+            "loadedProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 683,
+              "mainMb": 125.03,
+              "rendererMb": 431.32,
+              "gpuMb": 79.84,
+              "utilityMb": 46.81
+            },
+            "afterCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 643.73,
+              "mainMb": 125.04,
+              "rendererMb": 396.14,
+              "gpuMb": 75.75,
+              "utilityMb": 46.8
+            },
+            "afterReopenCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 697.8,
+              "mainMb": 159.09,
+              "rendererMb": 417.27,
+              "gpuMb": 74.86,
+              "utilityMb": 46.59
+            },
+            "loadedV8HeapMb": 13.62,
+            "afterCloseV8HeapMb": 22.68,
+            "afterCloseStore": {
+              "sliceCount": 0,
+              "rawFileCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 268435456,
+              "rawBytesTotal": 0,
+              "maxRawBytes": 134217728,
+              "maxRawBytesPerDoc": 67108864,
+              "evictionCount": 0,
+              "rawEvictionCount": 0,
+              "redecodeCount": 0,
+              "inFlightCount": 0,
+              "sourceDocCount": 0,
+              "indexedSliceCount": 0
+            },
+            "afterCloseMpr": {
+              "volumeCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 536870912
+            }
+          }
+        }
+      },
+      "low": {
+        "mode": "SIMULATED_RESOURCE_PROFILE",
+        "affinityApplied": {
+          "applied": true,
+          "updatedCount": 4,
+          "mask": 3
+        },
+        "resourcePolicy": {
+          "tier": "low",
+          "source": "override",
+          "maxWorkers": 1,
+          "maxDecodedBytes": 134217728,
+          "maxRawBytes": 67108864,
+          "maxRawBytesPerDoc": 33554432,
+          "prefetchOffsets": [
+            1
+          ],
+          "maxEnsureConcurrency": 2,
+          "cpuCores": 4,
+          "totalMemoryGb": 15.99,
+          "freeMemoryGb": 12.56
+        },
+        "workerConfig": {
+          "workerCount": 0,
+          "maxWorkers": 1,
+          "activeJobs": 0,
+          "queuedJobs": 0,
+          "cancelledQueuedJobs": 0,
+          "cancelledActiveJobs": 0,
+          "workerRecycles": 0,
+          "mode": "worker",
+          "workerInitError": null
+        },
+        "idleProcessTree": {
+          "processCount": 4,
+          "totalRssMb": 362.43,
+          "mainMb": 113.93,
+          "rendererMb": 132.77,
+          "gpuMb": 70.27,
+          "utilityMb": 45.45
+        },
+        "small48MprSeries": {
+          "passed": true,
+          "expectedSlides": 48,
+          "openMs": 387.44,
+          "firstMidLast": {
+            "first": 16.7,
+            "mid": 17.4,
+            "last": 15
+          },
+          "scrubLatencyMs": {
+            "count": 20,
+            "minMs": 13.14,
+            "p50Ms": 23.86,
+            "p95Ms": 41.48,
+            "maxMs": 54.77,
+            "meanMs": 27.24
+          },
+          "rafFrameTimeMs": {
+            "count": 48,
+            "minMs": -2.81,
+            "p50Ms": 15.6,
+            "p95Ms": 15.7,
+            "maxMs": 15.7,
+            "meanMs": 14.98
+          },
+          "droppedFrames33ms": 0,
+          "droppedFrames50ms": 0,
+          "wlInvertChanged": true,
+          "thumbnails": {
+            "totalThumbCanvases": 48,
+            "sampledNonBlank": 2
+          },
+          "evictionCheck": {
+            "tested": false,
+            "passed": true,
+            "store": null,
+            "restoreMs": null
+          },
+          "mprCheck": {
+            "tested": true,
+            "passed": true,
+            "canvasesFound": 51,
+            "buildMs": 333.41,
+            "volumeCountWhileOpen": 1,
+            "volumeCountAfterClose": 0
+          },
+          "audienceSync": {
+            "ok": true,
+            "syncMs": 874.12,
+            "verifiedFiles": 48,
+            "expectedSlides": 48,
+            "audLastSlide": 47,
+            "switchOk": true,
+            "audResourcePolicy": {
+              "tier": "low",
+              "source": "override",
+              "maxWorkers": 1,
+              "maxDecodedBytes": 134217728,
+              "maxRawBytes": 67108864,
+              "maxRawBytesPerDoc": 33554432,
+              "prefetchOffsets": [
+                1
+              ],
+              "maxEnsureConcurrency": 2,
+              "cpuCores": 4,
+              "totalMemoryGb": 15.99,
+              "freeMemoryGb": 12.45
+            },
+            "audExceptions": []
+          },
+          "cleanupVerified": true,
+          "reopenRendered": true,
+          "memory": {
+            "loadedProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 444.67,
+              "mainMb": 119.98,
+              "rendererMb": 204.81,
+              "gpuMb": 74.25,
+              "utilityMb": 45.62
+            },
+            "afterCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 431.88,
+              "mainMb": 119.98,
+              "rendererMb": 195.98,
+              "gpuMb": 70.3,
+              "utilityMb": 45.62
+            },
+            "afterReopenCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 439.94,
+              "mainMb": 121.29,
+              "rendererMb": 203.17,
+              "gpuMb": 69.86,
+              "utilityMb": 45.62
+            },
+            "loadedV8HeapMb": 6.81,
+            "afterCloseV8HeapMb": 15.58,
+            "afterCloseStore": {
+              "sliceCount": 0,
+              "rawFileCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 134217728,
+              "rawBytesTotal": 0,
+              "maxRawBytes": 67108864,
+              "maxRawBytesPerDoc": 33554432,
+              "evictionCount": 0,
+              "rawEvictionCount": 0,
+              "redecodeCount": 0,
+              "inFlightCount": 0,
+              "sourceDocCount": 0,
+              "indexedSliceCount": 0
+            },
+            "afterCloseMpr": {
+              "volumeCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 536870912
+            }
+          }
+        },
+        "evictionSeries": {
+          "passed": true,
+          "expectedSlides": 540,
+          "openMs": 2374.5,
+          "firstMidLast": {
+            "first": 24.4,
+            "mid": 88.2,
+            "last": 27.9
+          },
+          "scrubLatencyMs": {
+            "count": 20,
+            "minMs": 57.43,
+            "p50Ms": 70.55,
+            "p95Ms": 116.05,
+            "maxMs": 132.1,
+            "meanMs": 78.84
+          },
+          "rafFrameTimeMs": {
+            "count": 93,
+            "minMs": -40.3,
+            "p50Ms": 15.6,
+            "p95Ms": 31.3,
+            "maxMs": 62.5,
+            "meanMs": 18.89
+          },
+          "droppedFrames33ms": 4,
+          "droppedFrames50ms": 2,
+          "wlInvertChanged": true,
+          "thumbnails": {
+            "totalThumbCanvases": 540,
+            "sampledNonBlank": 2
+          },
+          "evictionCheck": {
+            "tested": true,
+            "passed": true,
+            "evictionCountBefore": 298,
+            "store": {
+              "sliceCount": 256,
+              "rawFileCount": 16,
+              "totalBytes": 134217728,
+              "maxBytes": 134217728,
+              "rawBytesTotal": 8396536,
+              "maxRawBytes": 67108864,
+              "maxRawBytesPerDoc": 33554432,
+              "evictionCount": 300,
+              "rawEvictionCount": 0,
+              "redecodeCount": 16,
+              "inFlightCount": 0,
+              "sourceDocCount": 1,
+              "indexedSliceCount": 540
+            },
+            "restoreMs": 254.61,
+            "rev0": {
+              "ok": true,
+              "ms": 22.3,
+              "uniqueLumas": 69
+            },
+            "rev5": {
+              "ok": true,
+              "ms": 23.5,
+              "uniqueLumas": 69
+            }
+          },
+          "mprCheck": {
+            "tested": false,
+            "passed": true,
+            "buildMs": null,
+            "volumeCount": 0
+          },
+          "audienceSync": {
+            "ok": true,
+            "syncMs": 1090.56,
+            "verifiedFiles": 540,
+            "expectedSlides": 540,
+            "audLastSlide": 539,
+            "switchOk": true,
+            "audResourcePolicy": {
+              "tier": "low",
+              "source": "override",
+              "maxWorkers": 1,
+              "maxDecodedBytes": 134217728,
+              "maxRawBytes": 67108864,
+              "maxRawBytesPerDoc": 33554432,
+              "prefetchOffsets": [
+                1
+              ],
+              "maxEnsureConcurrency": 2,
+              "cpuCores": 4,
+              "totalMemoryGb": 15.99,
+              "freeMemoryGb": 12.25
+            },
+            "audExceptions": []
+          },
+          "cleanupVerified": true,
+          "reopenRendered": true,
+          "memory": {
+            "loadedProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 798.85,
+              "mainMb": 129.48,
+              "rendererMb": 555.16,
+              "gpuMb": 68.57,
+              "utilityMb": 45.64
+            },
+            "afterCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 556.52,
+              "mainMb": 129.48,
+              "rendererMb": 311.83,
+              "gpuMb": 69.57,
+              "utilityMb": 45.64
+            },
+            "afterReopenCloseProcessTree": {
+              "processCount": 4,
+              "totalRssMb": 935.95,
+              "mainMb": 142.49,
+              "rendererMb": 679.2,
+              "gpuMb": 69.11,
+              "utilityMb": 45.14
+            },
+            "loadedV8HeapMb": 16.02,
+            "afterCloseV8HeapMb": 9.63,
+            "afterCloseStore": {
+              "sliceCount": 0,
+              "rawFileCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 134217728,
+              "rawBytesTotal": 0,
+              "maxRawBytes": 67108864,
+              "maxRawBytesPerDoc": 33554432,
+              "evictionCount": 300,
+              "rawEvictionCount": 0,
+              "redecodeCount": 16,
+              "inFlightCount": 0,
+              "sourceDocCount": 0,
+              "indexedSliceCount": 0
+            },
+            "afterCloseMpr": {
+              "volumeCount": 0,
+              "totalBytes": 0,
+              "maxBytes": 536870912
+            }
+          }
+        }
+      }
+    },
+    "memoryCollectionSucceeded": true,
     "exceptions": [],
+    "relaunchExceptions": [],
     "screenshots": [
       "win_native_launch.png",
-      "win_native_unicode_dicom.png"
+      "win_native_unicode_dicom.png",
+      "win_native_mpr.png",
+      "win_native_audience.png"
     ],
+    "failedChecks": [],
     "status": "PASS"
+  },
+  "resourcePolicyBenchmark": {
+    "executedAt": "2026-12-09T04:22:21.957Z",
+    "workload": "540x 512x512 16-bit synthetic CT (270 MiB raw pixels)",
+    "beforeFixedBaseline": {
+      "label": "before_fixed_256mb",
+      "openMs": 1064.26,
+      "restoreAndPrefetchMs": {
+        "count": 80,
+        "p50Ms": 2.83,
+        "p95Ms": 4.324,
+        "maxMs": 10.41
+      },
+      "markerMatches": 80,
+      "targetCount": 80,
+      "peakStoreBytesMb": 256,
+      "afterScrubStoreBytesMb": 256,
+      "evictions": 109,
+      "redecodes": 81,
+      "afterCloseSliceCount": 0,
+      "afterCloseTotalBytes": 0
+    },
+    "afterAdaptiveLowProfile": {
+      "label": "after_adaptive_low_128mb",
+      "openMs": 934.1,
+      "restoreAndPrefetchMs": {
+        "count": 80,
+        "p50Ms": 2.674,
+        "p95Ms": 4.15,
+        "maxMs": 11.135
+      },
+      "markerMatches": 80,
+      "targetCount": 80,
+      "peakStoreBytesMb": 128,
+      "afterScrubStoreBytesMb": 128,
+      "evictions": 365,
+      "redecodes": 81,
+      "afterCloseSliceCount": 0,
+      "afterCloseTotalBytes": 0
+    },
+    "decodedCacheReductionMb": 128,
+    "pixelMarkerIntegrityPreserved": true
   },
   "releaseMetadata": {
     "generatedAt": "2026-12-09T03:42:36.943Z",
@@ -7437,7 +8020,9 @@
     "gpu_reject_truncated.png",
     "macos_native_arm64_dmg_dicom.png",
     "macos_native_arm64_dmg_launch.png",
+    "win_native_audience.png",
     "win_native_launch.png",
+    "win_native_mpr.png",
     "win_native_unicode_dicom.png"
   ]
 }
