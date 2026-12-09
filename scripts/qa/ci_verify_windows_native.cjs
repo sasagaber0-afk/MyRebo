@@ -950,7 +950,9 @@ async function main() {
   const expectedShortcuts = resolveExpectedShortcuts(PKG.build?.nsis);
   const hostHardware = queryWindowsHostHardware();
 
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sf_win_ci_'));
+  const rawTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sf_win_ci_'));
+  const tempRoot =
+    typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(rawTempRoot) : rawTempRoot;
   const installDir = path.join(tempRoot, 'installed_app');
   const userDataMid = path.join(tempRoot, 'userdata_mid');
   const userDataLow = path.join(tempRoot, 'userdata_low');
@@ -977,7 +979,34 @@ async function main() {
   try {
     // 1. Silent NSIS per-user install
     let installerSucceeded = false;
-    execFileSync(installerPath, ['/S', `/D=${installDir}`], { stdio: 'inherit', timeout: 180000 });
+    try {
+      execFileSync(installerPath, ['/S', `/D=${installDir}`], { stdio: 'inherit', timeout: 180000 });
+    } catch (err) {
+      const decStatus = err && typeof err === 'object' && 'status' in err ? err.status : null;
+      const hexStatus =
+        typeof decStatus === 'number' ? `0x${(decStatus >>> 0).toString(16).toUpperCase()}` : 'unknown';
+      console.error(
+        `NSIS silent install failed (status=${String(decStatus)}, hex=${hexStatus}, installDir=${installDir})`
+      );
+      try {
+        const events = execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 | Format-List TimeCreated,Id,ProviderName,Message | Out-String -Width 240",
+          ],
+          { encoding: 'utf8', timeout: 15000 }
+        );
+        console.error('Recent Windows Application Error events:\n' + events);
+      } catch (eventErr) {
+        console.error(
+          'Unable to query Windows Application Event Log:',
+          eventErr instanceof Error ? eventErr.message : String(eventErr)
+        );
+      }
+      throw err;
+    }
     installerSucceeded = true;
 
     let installedExeExists = false;

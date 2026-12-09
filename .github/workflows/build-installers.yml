@@ -2,7 +2,7 @@ name: Build SlideFlow Studio Installers
 
 on:
   push:
-    branches: [main, 'feat/**', 'fix/**', 'qa/**']
+    branches: [main, 'qa/**']
   pull_request:
     branches: [main, 'feat/**', 'fix/**']
   workflow_dispatch:
