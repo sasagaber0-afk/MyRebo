@@ -16,6 +16,7 @@ import type {
 } from '@shared/ipc';
 import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
 import { applyAnnotationDeltaToMap } from '@shared/ipc';
+import { resolveAdaptiveResourcePolicy, type AdaptiveResourcePolicy } from '@shared/resourcePolicy';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   computeReachDockPlacement,
@@ -172,6 +173,7 @@ export const AudienceView: React.FC = () => {
   const pStateRef = useRef<LivePresenterState | null>(null);
   const lastLocalViewportSentAtRef = useRef<number>(0);
   const prevOutputRef = useRef<AudienceOutputState>('normal');
+  const resourcePolicyRef = useRef<AdaptiveResourcePolicy | null>(null);
   const frozenSnapshotRef = useRef<{
     doc: SlideFlowDocument | null;
     annotations: Record<string, AnnotationItem[]>;
@@ -189,6 +191,24 @@ export const AudienceView: React.FC = () => {
   useEffect(() => {
     const api = window.slideflow;
     if (!api) return;
+    void api.getAppInfo?.().then((info) => {
+      const policy = resolveAdaptiveResourcePolicy({
+        cpuCores: info.cpuCores,
+        totalMemoryBytes: info.totalMemoryBytes,
+        freeMemoryBytes: info.freeMemoryBytes,
+        activeDocCount: 1,
+        profileOverride: info.resourceProfileOverride,
+      });
+      resourcePolicyRef.current = policy;
+      dicomWorkerPool.setMaxWorkers(policy.maxWorkers);
+      dicomRuntimeStore.configureBudgets({
+        maxDecodedBytes: policy.maxDecodedBytes,
+        maxRawBytes: policy.maxRawBytes,
+        maxRawBytesPerDoc: policy.maxRawBytesPerDoc,
+        prefetchOffsets: policy.prefetchOffsets,
+        maxEnsureConcurrency: policy.maxEnsureConcurrency,
+      });
+    });
     void api.loadSettings().then((s) => {
       if (!s) return;
       setAppSettings(s);
@@ -393,6 +413,7 @@ export const AudienceView: React.FC = () => {
       store: dicomRuntimeStore.getStats(),
       worker: dicomWorkerPool.getWorkerStats(),
       dicomSync: dicomSyncController.getStatus(),
+      resourcePolicy: resourcePolicyRef.current,
     });
     return () => {
       delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;

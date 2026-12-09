@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AppInfoSnapshot,
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
@@ -89,7 +90,7 @@ export interface SlideFlowBridge {
   setPresentationActive?: (active: boolean) => void;
   onUpdateStateChanged?: (cb: (state: UpdateStateSnapshot) => void) => () => void;
   platform: NodeJS.Platform;
-  getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
+  getAppInfo: () => Promise<AppInfoSnapshot>;
 }
 
 const api: SlideFlowBridge = {

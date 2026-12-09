@@ -48,6 +48,7 @@ import {
   applyAnnotationDeltaToMap,
   resolvePresentationLaunchStrategy,
   type AnnotationDeltaOp,
+  type AppInfoSnapshot,
   type CameraBookmark,
   type ControlAuthorityMode,
   type DicomAudienceSyncStatus,
@@ -67,6 +68,7 @@ import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import { inferMediaMimeType } from '@shared/mediaPlayback';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
+import { resolveAdaptiveResourcePolicy, type AdaptiveResourcePolicy } from '@shared/resourcePolicy';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
 import {
@@ -193,13 +195,46 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
-  const commitSettingsPatch = useCallback((updater: (prev: AppSettings) => AppSettings) => {
-    const next = updater(settingsRef.current);
+  const pendingSettingsSaveCountRef = useRef(0);
+  const persistSettings = useCallback((next: AppSettings) => {
     settingsRef.current = next;
     setSettings(next);
-    void window.slideflow?.saveSettings(next);
+    const savePromise = window.slideflow?.saveSettings(next);
+    if (savePromise) {
+      pendingSettingsSaveCountRef.current += 1;
+      void savePromise.finally(() => {
+        pendingSettingsSaveCountRef.current = Math.max(0, pendingSettingsSaveCountRef.current - 1);
+      });
+    }
   }, []);
+  const commitSettingsPatch = useCallback(
+    (updater: (prev: AppSettings) => AppSettings) => {
+      const next = updater(settingsRef.current);
+      persistSettings(next);
+    },
+    [persistSettings]
+  );
   const [audienceSyncNonce, setAudienceSyncNonce] = useState(0);
+  const appInfoRef = useRef<AppInfoSnapshot | null>(null);
+  const resourcePolicyRef = useRef<AdaptiveResourcePolicy | null>(null);
+  const applyResourcePolicy = useCallback((info: AppInfoSnapshot, activeDocCount: number) => {
+    const policy = resolveAdaptiveResourcePolicy({
+      cpuCores: info.cpuCores,
+      totalMemoryBytes: info.totalMemoryBytes,
+      freeMemoryBytes: info.freeMemoryBytes,
+      activeDocCount,
+      profileOverride: info.resourceProfileOverride,
+    });
+    resourcePolicyRef.current = policy;
+    dicomWorkerPool.setMaxWorkers(policy.maxWorkers);
+    dicomRuntimeStore.configureBudgets({
+      maxDecodedBytes: policy.maxDecodedBytes,
+      maxRawBytes: policy.maxRawBytes,
+      maxRawBytesPerDoc: policy.maxRawBytesPerDoc,
+      prefetchOffsets: policy.prefetchOffsets,
+      maxEnsureConcurrency: policy.maxEnsureConcurrency,
+    });
+  }, []);
   const [displays, setDisplays] = useState<DisplayDescriptor[]>([]);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(DEFAULT_APP_SETTINGS.displays);
 
@@ -410,10 +445,21 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
+  useEffect(() => {
+    if (appInfoRef.current) {
+      applyResourcePolicy(appInfoRef.current, sessions.length);
+    }
+  }, [sessions.length, applyResourcePolicy]);
+
   // Load initial settings, displays, recovery snapshots, and sample deck
   useEffect(() => {
     const api = window.slideflow;
     if (!api) return;
+
+    void api.getAppInfo?.().then((info) => {
+      appInfoRef.current = info;
+      applyResourcePolicy(info, sessionsRef.current.length);
+    });
 
     void api.loadSettings().then((loaded) => {
       settingsRef.current = loaded;
@@ -431,6 +477,7 @@ export const App: React.FC = () => {
       }));
     });
     const unsubSettingsChanged = api.onSettingsChanged?.((updated) => {
+      if (pendingSettingsSaveCountRef.current > 0) return;
       settingsRef.current = updated;
       setSettings(updated);
     });
@@ -605,6 +652,7 @@ export const App: React.FC = () => {
       store: dicomRuntimeStore.getStats(),
       worker: dicomWorkerPool.getWorkerStats(),
       mpr: getMprVolumeCacheStats(),
+      resourcePolicy: resourcePolicyRef.current,
     });
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
@@ -946,22 +994,20 @@ export const App: React.FC = () => {
   );
 
   const toggleShortcutHints = useCallback(() => {
-    setSettings((prev) => {
+    commitSettingsPatch((prev) => {
       const next = { ...prev, showShortcutHints: !prev.showShortcutHints };
-      void window.slideflow?.saveSettings(next);
       showToast(next.showShortcutHints ? 'Shortcut Badges: ON' : 'Shortcut Badges: OFF');
       return next;
     });
-  }, [showToast]);
+  }, [commitSettingsPatch, showToast]);
 
   const toggleAudienceBox = useCallback(() => {
-    setSettings((prev) => {
+    commitSettingsPatch((prev) => {
       const next = { ...prev, showAudienceFrame: !prev.showAudienceFrame };
-      void window.slideflow?.saveSettings(next);
       showToast(next.showAudienceFrame ? 'Audience View Box: ON' : 'Audience View Box: OFF');
       return next;
     });
-  }, [showToast]);
+  }, [commitSettingsPatch, showToast]);
 
   const toggleMirrorMode = useCallback(() => {
     const next = { ...displayPrefsRef.current, mirrorMode: !displayPrefsRef.current.mirrorMode };
@@ -3675,10 +3721,10 @@ export const App: React.FC = () => {
         onRedo={handleRedo}
         onChangeMode={handleChangeMode}
         onToggleTheme={() => {
-          const nextTheme: 'dark' | 'light' = settings.theme === 'dark' ? 'light' : 'dark';
-          const next = { ...settings, theme: nextTheme };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({
+            ...prev,
+            theme: prev.theme === 'dark' ? 'light' : 'dark',
+          }));
         }}
         onOpenExport={() => setExportOpen(true)}
         onPrint={() => void window.slideflow?.printCurrentWindow()}
@@ -3854,9 +3900,7 @@ export const App: React.FC = () => {
           }
         }}
         onUpdateGridSettings={(patch) => {
-          const next = { ...settings, grid: { ...settings.grid, ...patch } };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({ ...prev, grid: { ...prev.grid, ...patch } }));
         }}
         onSetZoomPercent={(pct) =>
           applyViewportAndMirror((vp) => zoomAtPoint(vp, percentToZoom(pct), vp.viewportWidth / 2, vp.viewportHeight / 2))
@@ -5452,8 +5496,7 @@ export const App: React.FC = () => {
         }}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={(next) => {
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          persistSettings(next);
         }}
       />
 
@@ -5466,9 +5509,7 @@ export const App: React.FC = () => {
         gestures={settings.gestures}
         onToggleShortcutHints={toggleShortcutHints}
         onUpdateCustomShortcuts={(nextCustom) => {
-          const next = { ...settings, customShortcuts: nextCustom };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({ ...prev, customShortcuts: nextCustom }));
         }}
         onClose={() => setShortcutsOpen(false)}
       />

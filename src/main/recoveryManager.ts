@@ -15,6 +15,7 @@ import { isPathInsideRoot, resolvePathWithinRoot } from './security/fileCapabili
 export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
   private readonly recoveryDir: string;
+  private settingsSaveChain: Promise<void> = Promise.resolve();
 
   constructor(userDataDir: string) {
     this.settingsFile = path.join(userDataDir, 'slideflow-settings.json');
@@ -47,11 +48,17 @@ export class StorageAndRecoveryManager {
   }
 
   public async saveSettings(settings: AppSettings): Promise<void> {
-    try {
-      await safeWriteFileAtomic(this.settingsFile, JSON.stringify(settings, null, 2));
-    } catch (err) {
-      console.warn('Failed to persist settings:', err instanceof Error ? err.message : err);
-    }
+    const snapshot = structuredClone(settings);
+    this.settingsSaveChain = this.settingsSaveChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await safeWriteFileAtomic(this.settingsFile, JSON.stringify(snapshot, null, 2));
+        } catch (err) {
+          console.warn('Failed to persist settings:', err instanceof Error ? err.message : err);
+        }
+      });
+    return this.settingsSaveChain;
   }
 
   public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {

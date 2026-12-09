@@ -249,4 +249,50 @@ describe('Phase 5 — Smart Board Reach Mode, Medical Touch & Interactive Clinic
     expect(validated.smartBoard.reachDockPreset).toBe('left');
     expect(validated.toolbox.snappedEdge).toBe(leftPlace.snappedEdge);
   });
+
+  it('7. preserves final medicalTouchMode across rapid switches when delayed settings broadcasts are gated by pending save count', async () => {
+    let cur = structuredClone(DEFAULT_APP_SETTINGS);
+    let pendingSaves = 0;
+    const broadcasts: Array<typeof cur.smartBoard.medicalTouchMode> = [];
+    let mainEpoch = 0;
+    let chain = Promise.resolve();
+
+    const saveMain = (snapshot: typeof cur) => {
+      const myEpoch = ++mainEpoch;
+      chain = chain.then(async () => {
+        await new Promise((r) => setTimeout(r, 8));
+        if (myEpoch === mainEpoch) {
+          broadcasts.push(snapshot.smartBoard.medicalTouchMode);
+          if (pendingSaves === 0) cur = snapshot;
+        }
+      });
+      return chain;
+    };
+
+    const sequence: Array<typeof cur.smartBoard.medicalTouchMode> = [
+      'navigate',
+      'ink',
+      'wl-drag',
+      'slice-scrub',
+      'touch-lock',
+    ];
+    const inflight: Promise<void>[] = [];
+    for (const m of sequence) {
+      cur = {
+        ...cur,
+        smartBoard: { ...cur.smartBoard, medicalTouchMode: m, touchLock: m === 'touch-lock' },
+      };
+      pendingSaves += 1;
+      inflight.push(
+        saveMain(cur).finally(() => {
+          pendingSaves = Math.max(0, pendingSaves - 1);
+        })
+      );
+    }
+
+    await Promise.all(inflight);
+    expect(cur.smartBoard.medicalTouchMode).toBe('touch-lock');
+    expect(cur.smartBoard.touchLock).toBe(true);
+    expect(broadcasts).toEqual(['touch-lock']);
+  });
 });

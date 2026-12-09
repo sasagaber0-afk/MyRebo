@@ -26,7 +26,16 @@ fs.mkdirSync(SHOT_DIR, { recursive: true });
 fs.mkdirSync(LOG_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(RESULTS_OUT), { recursive: true });
 
+const CUSTOM_BINARY_ARG = process.argv.find((a) => a.startsWith('--binary='))?.slice('--binary='.length) || process.env.SLIDEFLOW_BINARY || '';
+const CUSTOM_BINARY = CUSTOM_BINARY_ARG ? path.resolve(CUSTOM_BINARY_ARG) : null;
+
 function resolveElectronBinary() {
+  if (CUSTOM_BINARY) {
+    if (!fs.existsSync(CUSTOM_BINARY)) {
+      throw new Error(`Custom release binary not found: ${CUSTOM_BINARY}`);
+    }
+    return CUSTOM_BINARY;
+  }
   return require(path.join(APP_ROOT, 'node_modules/electron'));
 }
 
@@ -153,14 +162,16 @@ async function connectTargetCdp(wsUrl) {
 
 async function launchElectronSession(launchArg, userDataDir, mode = 'gpu') {
   const electronBin = resolveElectronBinary();
+  const isPackaged = Boolean(CUSTOM_BINARY);
+  const entryArgs = isPackaged ? [] : [APP_ROOT];
   const port = await getFreePort();
   const baseFlags = [`--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`];
   const modeFlags = mode === 'software' ? ['--disable-gpu', '--no-sandbox'] : [];
-  const args = launchArg ? [...baseFlags, ...modeFlags, APP_ROOT, launchArg] : [...baseFlags, ...modeFlags, APP_ROOT];
+  const args = launchArg ? [...baseFlags, ...modeFlags, ...entryArgs, launchArg] : [...baseFlags, ...modeFlags, ...entryArgs];
 
   const t0 = performance.now();
   const child = spawn(electronBin, args, {
-    cwd: APP_ROOT,
+    cwd: isPackaged ? path.dirname(electronBin) : APP_ROOT,
     env: { ...process.env, SLIDEFLOW_CI_SMOKE: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -199,8 +210,8 @@ async function launchElectronSession(launchArg, userDataDir, mode = 'gpu') {
   const startupMs = Number((performance.now() - t0).toFixed(2));
 
   const sendSecondInstance = (fileArg) => {
-    const sec = spawn(electronBin, [...baseFlags, ...modeFlags, APP_ROOT, fileArg], {
-      cwd: APP_ROOT,
+    const sec = spawn(electronBin, [...baseFlags, ...modeFlags, ...entryArgs, fileArg], {
+      cwd: isPackaged ? path.dirname(electronBin) : APP_ROOT,
       env: { ...process.env, SLIDEFLOW_CI_SMOKE: '1' },
       stdio: 'ignore',
     });
@@ -394,6 +405,7 @@ async function main() {
   const results = {
     executedAt: new Date().toISOString(),
     appVersion: JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version,
+    binaryMode: CUSTOM_BINARY ? 'packaged-release' : 'dev-build',
     platform: `${os.platform()} ${os.arch()}`,
     groups: {},
     screenshots: [],
@@ -411,6 +423,11 @@ async function main() {
 
   let sess = await launchElectronSession(null, userDataDir, 'gpu');
   const cdp = sess.cdp;
+  const launchAppInfo = await cdp.evalJs(`window.slideflow.getAppInfo()`);
+  results.actualAppVersion = launchAppInfo?.version ?? null;
+  if (launchAppInfo?.version !== results.appVersion) {
+    throw new Error(`Expected app version ${results.appVersion} but launched ${launchAppInfo?.version}`);
+  }
 
   try {
     // =========================================================================
@@ -1241,6 +1258,8 @@ async function main() {
         printCheck.hasPrintIpc &&
         settingsEdit.updaterHasRepo &&
         settingsEdit.updaterHasCheckBtn &&
+        settingsEdit.appVersion === results.appVersion &&
+        results.actualAppVersion === results.appVersion &&
         persistedSetting.showDiagnostics === true &&
         logs1.exceptions.length === 0 &&
         logs2.exceptions.length === 0,
@@ -1248,6 +1267,8 @@ async function main() {
         exportCheck,
         printCheck,
         settingsEdit,
+        launchAppVersion: results.actualAppVersion,
+        binaryMode: results.binaryMode,
         persistedSetting,
         exceptionsRun1: logs1.exceptions.length,
         exceptionsRun2: logs2.exceptions.length,

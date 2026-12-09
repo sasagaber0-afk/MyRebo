@@ -8,6 +8,7 @@ export interface DicomDecodeJobOptions {
 
 export interface DicomWorkerPoolStats {
   workerCount: number;
+  maxWorkers: number;
   activeJobs: number;
   queuedJobs: number;
   cancelledQueuedJobs: number;
@@ -42,7 +43,7 @@ function createAbortError(message = 'DICOM decode cancelled'): Error {
 }
 
 export class DicomDecodeWorkerPool {
-  private readonly maxWorkers: number;
+  private maxWorkers: number;
   private slots: WorkerSlot[] = [];
   private activeJobsById = new Map<number, PendingJob>();
   private queue: PendingJob[] = [];
@@ -190,6 +191,8 @@ export class DicomDecodeWorkerPool {
 
     if (this.canUseWebWorkers()) {
       while (this.queue.length > 0) {
+        const busyCount = this.slots.filter((s) => s.busyJobId !== null).length;
+        if (busyCount >= this.maxWorkers) break;
         let idleSlot = this.slots.find((s) => s.busyJobId === null) ?? null;
         if (!idleSlot && this.slots.length < this.maxWorkers) {
           idleSlot = this.spawnSlot();
@@ -368,9 +371,21 @@ export class DicomDecodeWorkerPool {
     this.fallbackActiveCount = 0;
   }
 
+  public setMaxWorkers(nextMaxWorkers: number): void {
+    const clamped = Math.max(1, Math.min(8, Math.floor(Number.isFinite(nextMaxWorkers) ? nextMaxWorkers : 2)));
+    this.maxWorkers = clamped;
+    while (this.slots.length > this.maxWorkers) {
+      const idleSlot = this.slots.find((s) => s.busyJobId === null);
+      if (!idleSlot) break;
+      this.terminateSlotCleanly(idleSlot);
+    }
+    this.pumpQueue();
+  }
+
   public getWorkerStats(): DicomWorkerPoolStats {
     return {
       workerCount: this.slots.length,
+      maxWorkers: this.maxWorkers,
       activeJobs: this.activeJobsById.size,
       queuedJobs: this.queue.length,
       cancelledQueuedJobs: this.cancelledQueuedJobs,

@@ -305,9 +305,11 @@ function createStoreAbortError(message = 'DICOM slice request cancelled'): Error
 }
 
 export class DicomSliceStore {
-  private readonly maxBytes: number;
-  private readonly maxRawBytes: number;
-  private readonly maxRawBytesPerDoc: number;
+  private maxBytes: number;
+  private maxRawBytes: number;
+  private maxRawBytesPerDoc: number;
+  private prefetchOffsets: number[] = [1, -1];
+  private maxEnsureConcurrency = 4;
   private readonly decodeFileFn: (
     docId: string,
     fileName: string,
@@ -352,6 +354,42 @@ export class DicomSliceStore {
         ((docId, fileName, bytes, opts) =>
           dicomWorkerPool.decodeDicomFile(docId, fileName, bytes, opts));
     }
+  }
+
+  public configureBudgets(opts: {
+    maxDecodedBytes?: number;
+    maxRawBytes?: number;
+    maxRawBytesPerDoc?: number;
+    prefetchOffsets?: number[];
+    maxEnsureConcurrency?: number;
+  }): void {
+    if (opts.maxDecodedBytes !== undefined) {
+      this.maxBytes = Math.max(1024, Math.floor(opts.maxDecodedBytes));
+    }
+    if (opts.maxRawBytes !== undefined) {
+      this.maxRawBytes = Math.max(1024, Math.floor(opts.maxRawBytes));
+    }
+    if (opts.maxRawBytesPerDoc !== undefined) {
+      this.maxRawBytesPerDoc = Math.max(1024, Math.min(this.maxRawBytes, Math.floor(opts.maxRawBytesPerDoc)));
+    } else {
+      this.maxRawBytesPerDoc = Math.min(this.maxRawBytes, this.maxRawBytesPerDoc);
+    }
+    if (Array.isArray(opts.prefetchOffsets)) {
+      this.prefetchOffsets = opts.prefetchOffsets.filter((n) => Number.isInteger(n) && n !== 0);
+    }
+    if (opts.maxEnsureConcurrency !== undefined) {
+      this.maxEnsureConcurrency = Math.max(1, Math.min(8, Math.floor(opts.maxEnsureConcurrency)));
+    }
+
+    this.evictIfNeeded();
+    for (const docId of [...this.docRawKeys.keys()]) {
+      this.evictRawIfNeeded(docId);
+    }
+    this.evictRawIfNeeded('');
+  }
+
+  public getPrefetchOffsets(): number[] {
+    return [...this.prefetchOffsets];
   }
 
   private compositeKey(docId: string, sliceKey: string): string {
@@ -825,7 +863,7 @@ export class DicomSliceStore {
     const results = new Map<string, StoredDicomSlice>();
     let done = 0;
     const total = uniqueKeys.length;
-    const concurrency = Math.max(1, Math.min(8, opts?.concurrency ?? 4));
+    const concurrency = Math.max(1, Math.min(8, opts?.concurrency ?? this.maxEnsureConcurrency));
     let cursor = 0;
 
     const worker = async () => {

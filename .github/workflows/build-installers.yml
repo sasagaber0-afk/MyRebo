@@ -2,7 +2,7 @@ name: Build SlideFlow Studio Installers
 
 on:
   push:
-    branches: [main, 'feat/**', 'fix/**']
+    branches: [main, 'feat/**', 'fix/**', 'qa/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -53,7 +53,21 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          set -e
+          for attempt in 1 2 3; do
+            echo "npm ci attempt ${attempt}/3"
+            if npm ci; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 3 ]; then
+              echo "npm ci failed; retrying in 10s..."
+              sleep 10
+            fi
+          done
+          echo "npm ci failed after 3 attempts"
+          exit 1
 
       - name: Typecheck Renderer and Electron Main
         run: npm run typecheck
@@ -97,6 +111,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           SLIDEFLOW_CI_SMOKE: '1'
+          SLIDEFLOW_WIN_STRESS: '1'
         run: node scripts/qa/ci_verify_windows_native.cjs
 
       - name: Upload Windows Native QA Evidence

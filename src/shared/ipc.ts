@@ -1,6 +1,18 @@
 import type { DicomWindowLevel } from './dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
 import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
+import type { ResourceProfileTier } from './resourcePolicy';
+
+export interface AppInfoSnapshot {
+  version: string;
+  platform: string;
+  arch: string;
+  windowRole: 'studio' | 'audience';
+  cpuCores: number;
+  totalMemoryBytes: number;
+  freeMemoryBytes: number;
+  resourceProfileOverride: ResourceProfileTier | null;
+}
 
 export interface DisplayDescriptor {
   id: number;

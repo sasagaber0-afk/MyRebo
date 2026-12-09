@@ -1112,7 +1112,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     const curIdx = doc.slides.findIndex((s) => s.id === slide.id);
     if (curIdx >= 0) {
-      for (const offset of [1, -1]) {
+      for (const offset of dicomRuntimeStore.getPrefetchOffsets()) {
         const adj = doc.slides[curIdx + offset];
         const am = adj?.dicomMeta;
         if (

@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseResourceProfileOverride } from '../shared/resourcePolicy';
 import type { SlideFlowDocument } from '../shared/documentModel';
 import type {
   DicomFolderOpenResult,
@@ -187,6 +189,8 @@ function broadcastSettingsChanged(settings: AppSettings): void {
     }
   }
 }
+
+let settingsSaveEpoch = 0;
 
 function resolveWindowIconPath(): string | undefined {
   if (process.platform === 'darwin') return undefined;
@@ -1126,7 +1130,11 @@ function registerIpcHandlers(): void {
     const merged = migrateAndValidateSettings(rawSettings);
     // Main owns trusted recentFiles; never accept renderer-injected file paths.
     merged.recentFiles = fileCapabilities.getPersistedRecentFiles();
+    const myEpoch = ++settingsSaveEpoch;
     await storageManager.saveSettings(merged);
+    if (myEpoch !== settingsSaveEpoch) {
+      return;
+    }
     displayManager.updatePreferences(merged.displays);
     syncCoordinator.setControlAuthority(merged.displays.controlAuthority ?? 'shared');
     updateManager?.updateSettings(merged.updates);
@@ -1229,6 +1237,10 @@ function registerIpcHandlers(): void {
     platform: process.platform,
     arch: process.arch,
     windowRole: auth.role,
+    cpuCores: Math.max(1, os.cpus().length),
+    totalMemoryBytes: os.totalmem(),
+    freeMemoryBytes: os.freemem(),
+    resourceProfileOverride: parseResourceProfileOverride(process.env.SLIDEFLOW_RESOURCE_PROFILE),
   }));
 }
 
