@@ -79,6 +79,7 @@ import {
   deriveLegacySplitCompare,
   extractPaneScopedAnnotations,
   findPrimaryVideoElement,
+  mergePaneAnnotationsForExport,
   parsePaneAnnotationScopeKey,
   pruneClosedDocumentFromPanes,
   refreshPaneAnnotationScopes,
@@ -3128,12 +3129,12 @@ export const App: React.FC = () => {
 
   const handleRevealAllPins = useCallback(
     (revealed: boolean) => {
-      const targetId = whiteboard.active ? '__whiteboard__' : activeSlide.id;
+      const targetId = activeAnnotationScopeKeyRef.current;
       annotationStore.setAllPinsRevealed(targetId, revealed);
       setAnnotationsVersion((v) => v + 1);
       showToast(revealed ? 'All quiz pins revealed' : 'All quiz pins hidden');
     },
-    [annotationStore, whiteboard.active, activeSlide.id, showToast]
+    [annotationStore, showToast]
   );
 
   const handleCompleteCalibrationLine = useCallback(
@@ -4347,7 +4348,7 @@ export const App: React.FC = () => {
             slideIndices: indices,
             scaleFactor: opts.scaleFactor,
             includeAnnotations: opts.includeAnnotations,
-            annotationsBySlide: annotationStore.getVisibleAll(),
+            annotationsBySlide: mergePaneAnnotationsForExport(annotationStore.getVisibleAll(), activeDoc),
             visibleLayerIds,
             layout: opts.layout ?? 'standard',
             radiologyFilter,
@@ -4381,7 +4382,7 @@ export const App: React.FC = () => {
                 idx,
                 opts.format,
                 opts.scaleFactor,
-                opts.includeAnnotations ? annotationStore.getVisibleForSlide(slide.id) : undefined,
+                opts.includeAnnotations ? mergePaneAnnotationsForExport(annotationStore.getVisibleAll(), activeDoc)[slide.id] : undefined,
                 { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds }
               );
               if (window.slideflow) {

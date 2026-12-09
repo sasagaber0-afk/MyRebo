@@ -196,3 +196,33 @@ describe('Workstream B — Strict Per-Pane Annotation & Undo/Redo Isolation', ()
     expect(wbPane2).toBe('pane::pane-2::doc1::s1');
   });
 });
+
+import { mergePaneAnnotationsForExport } from '@shared/multiPane';
+import { computeMediaFrameInfo, STANDARD_VIDEO_FPS_PRESETS } from '@shared/mediaPlayback';
+
+describe('export merge of pane-scoped annotations', () => {
+  it('folds pane::scope items back to their slide for the matching doc only', () => {
+    const mk = (id: string, slideId: string) => ({ id, slideId, kind: 'pen' }) as never;
+    const out = mergePaneAnnotationsForExport(
+      {
+        s1: [mk('a', 's1')],
+        'pane::pane-2::docA::s1': [mk('b', 'pane::pane-2::docA::s1')],
+        'pane::pane-3::docB::s1': [mk('c', 'pane::pane-3::docB::s1')],
+      },
+      { id: 'docA' }
+    );
+    expect(out.s1.map((i) => i.id).sort()).toEqual(['a', 'b']);
+    expect(out.s1.every((i) => i.slideId === 's1')).toBe(true);
+  });
+});
+
+describe('frame math across standard CFR presets', () => {
+  it('maps one frame step to the next frame index at every preset', () => {
+    for (const fps of STANDARD_VIDEO_FPS_PRESETS) {
+      const a = computeMediaFrameInfo(10 / fps, 2, fps);
+      const b = computeMediaFrameInfo(11 / fps, 2, fps);
+      expect(b.frameIndex - a.frameIndex).toBe(1);
+      expect(a.totalFrames).toBe(Math.round(2 * fps));
+    }
+  });
+});

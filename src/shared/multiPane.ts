@@ -1065,3 +1065,20 @@ export function resolvePaneContentKind(
   return 'slide';
 }
 
+/** Folds pane-scoped annotations (pane::<pane>::<doc>::<slide>) back onto their slide id for export. */
+export function mergePaneAnnotationsForExport(
+  all: Record<string, AnnotationItem[]>,
+  doc: Pick<SlideFlowDocument, 'id'>
+): Record<string, AnnotationItem[]> {
+  const out: Record<string, AnnotationItem[]> = {};
+  for (const [key, list] of Object.entries(all)) {
+    const parsed = parsePaneAnnotationScopeKey(key);
+    if (!parsed.isPaneScoped) {
+      out[key] = [...(out[key] ?? []), ...list];
+      continue;
+    }
+    if (parsed.documentId !== doc.id) continue;
+    out[parsed.slideId] = [...(out[parsed.slideId] ?? []), ...list.map((it) => ({ ...it, slideId: parsed.slideId }))];
+  }
+  return out;
+}
