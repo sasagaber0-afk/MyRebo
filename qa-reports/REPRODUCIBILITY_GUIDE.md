@@ -1,10 +1,10 @@
 # QA Closure & Release Reproducibility Guide
 
-- **Run ID:** `QA-FINAL-20261209T044512Z`
+- **Run ID:** `QA-FINAL-20261209T143838Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T04:45:12.439Z`
-- **Git Branch / Commit:** `qa/windows-performance-and-release-closure` @ `58e8bb8`
-- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
@@ -40,6 +40,7 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
 node scripts/qa/qa_full_product_ui.cjs --binary="release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio"
+SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke
 node scripts/qa/qa_rss_investigation.cjs
 
 # 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
@@ -60,5 +61,6 @@ node scripts/qa/generate_qa_reports.mjs
 
 - Machine JSONs: [`dataset-manifest.json`](./dataset-manifest.json), [`test-results.json`](./test-results.json), [`performance-results.json`](./performance-results.json), [`stability-memory-results.json`](./stability-memory-results.json)
 - Raw Electron & CI logs: [`evidence/logs/`](./evidence/logs/)
-- UI Screenshots (25 PNGs, incl. macOS M1 DMG & Windows x64 CI): [`evidence/screenshots/`](./evidence/screenshots/)
+- UI Screenshots (26 PNGs, incl. macOS M1 DMG & Windows x64 CI): [`evidence/screenshots/`](./evidence/screenshots/)
+- Smart Board Freeze Investigation & On-Site Capture Guide: [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md) · [`SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md`](./SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md) · [`Run-SlideFlow-SmartBoard-Diagnostics.bat`](../scripts/qa/Run-SlideFlow-SmartBoard-Diagnostics.bat)
 - Physical Hardware Acceptance Checklist: [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)

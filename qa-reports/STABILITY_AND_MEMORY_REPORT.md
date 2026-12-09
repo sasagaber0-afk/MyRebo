@@ -1,17 +1,17 @@
 # Stability & Memory Qualification Report
 
-- **Run ID:** `QA-FINAL-20261209T044512Z`
+- **Run ID:** `QA-FINAL-20261209T143838Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T04:45:12.439Z`
-- **Git Branch / Commit:** `qa/windows-performance-and-release-closure` @ `58e8bb8`
-- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-Generated directly from `stability-memory-results.json` (`runId: QA-FINAL-20261209T044512Z`).
+Generated directly from `stability-memory-results.json` (`runId: QA-FINAL-20261209T143838Z`).
 
 > **Memory Measurement Note:** All disk-backed study loads use streaming file reads without pinning input raw fixture buffers in JavaScript variables. After releaseDocument() + releaseMprVolume() + double gc(), internal slice/raw/MPR caches reach 0 bytes and V8 arrayBuffers drops near baseline, while macOS/jemalloc VM pages may remain mapped in OS RSS for reuse.
 
@@ -38,16 +38,16 @@ Generated directly from `stability-memory-results.json` (`runId: QA-FINAL-202612
 
 | Windows Checkpoint | Total Process-Tree RSS | Main / Renderer / GPU / Utility RSS | Renderer V8 Heap | After Close State / Notes |
 | --- | --- | --- | --- | --- |
-| Mid Profile — Idle Baseline | 364.76 MiB (4 procs) | 113.43 / 130.94 / 74.05 / 46.33 MiB | - | Baseline |
-| Mid Profile — 267 CT + MPR Loaded | 683 MiB | 125.03 / 431.32 / 79.84 / 46.81 MiB | 13.62 MiB | MPR vols=1 |
-| Mid Profile — 267 CT After Close | 643.73 MiB | 125.04 / 396.14 / 75.75 / 46.8 MiB | 22.68 MiB | 0 slices / 0 B / 0 vols |
-| Mid Profile — 267 CT Reopen + Close | 697.8 MiB | 159.09 / 417.27 / 74.86 / 46.59 MiB | - | Cleanup verified |
-| Low Profile (Mask 3) — Idle | 362.43 MiB (4 procs) | 113.93 / 132.77 / 70.27 / 45.45 MiB | - | Baseline |
-| Low Profile — 48 MR + MPR Loaded | 444.67 MiB | 119.98 / 204.81 / 74.25 / 45.62 MiB | 6.81 MiB | MPR vols=1 |
-| Low Profile — 48 MR After Close | 431.88 MiB | 119.98 / 195.98 / 70.3 / 45.62 MiB | 15.58 MiB | 0 slices / 0 B / 0 vols |
-| Low Profile — 540 CT Eviction Loaded | 798.85 MiB | 129.48 / 555.16 / 68.57 / 45.64 MiB | 16.02 MiB | Store capped=134217728 B |
-| Low Profile — 540 CT After Close | 556.52 MiB | 129.48 / 311.83 / 69.57 / 45.64 MiB | 9.63 MiB | 0 slices / 0 B / 0 vols |
-| Low Profile — 540 CT Reopen + Close | 935.95 MiB | 142.49 / 679.2 / 69.11 / 45.14 MiB | - | Cleanup verified |
+| Mid Profile — Idle Baseline | 359.67 MiB (4 procs) | 113.36 / 130.54 / 70.63 / 45.14 MiB | - | Baseline |
+| Mid Profile — 267 CT + MPR Loaded | 684.97 MiB | 124.27 / 439.14 / 76.7 / 44.86 MiB | 13.66 MiB | MPR vols=1 |
+| Mid Profile — 267 CT After Close | 650.94 MiB | 124.27 / 406.26 / 75.84 / 44.57 MiB | 22.93 MiB | 0 slices / 0 B / 0 vols |
+| Mid Profile — 267 CT Reopen + Close | 472.55 MiB | 132.77 / 225.61 / 70.32 / 43.85 MiB | - | Cleanup verified |
+| Low Profile (Mask 3) — Idle | 361.56 MiB (4 procs) | 114.32 / 131.25 / 70.7 / 45.29 MiB | - | Baseline |
+| Low Profile — 48 MR + MPR Loaded | 434.1 MiB | 122.8 / 193.41 / 72.44 / 45.45 MiB | 7.25 MiB | MPR vols=1 |
+| Low Profile — 48 MR After Close | 432.71 MiB | 122.8 / 193.57 / 70.88 / 45.45 MiB | 16.34 MiB | 0 slices / 0 B / 0 vols |
+| Low Profile — 540 CT Eviction Loaded | 826.68 MiB | 130.44 / 563.06 / 87.66 / 45.52 MiB | 24.79 MiB | Store capped=134217728 B |
+| Low Profile — 540 CT After Close | 557.4 MiB | 130.45 / 310.29 / 71.39 / 45.28 MiB | 9.66 MiB | 0 slices / 0 B / 0 vols |
+| Low Profile — 540 CT Reopen + Close | 935.63 MiB | 129.42 / 692.94 / 69.73 / 43.53 MiB | - | Cleanup verified |
 
 ## Node Engine Memory Progression
 

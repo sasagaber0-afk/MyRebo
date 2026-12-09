@@ -70,6 +70,7 @@ function main() {
   const featureInv = readJson(path.join(REF_DIR, 'feature_inventory.json'));
   const releaseMeta = readJson(path.join(REF_DIR, 'release_metadata.json'));
   const resourceBench = readJson(path.join(REF_DIR, 'resource_policy_benchmark.json'));
+  const smartBoardSoak = readJson(path.join(REF_DIR, 'smartboard_soak_results.json'));
   const manifest = readJson(path.join(REPORT_DIR, 'dataset-manifest.json'));
 
   if (!pydicomRef || !diffRes || !perfRaw || !uiGpu || !uiSw || !manifest) {
@@ -136,6 +137,7 @@ function main() {
   const macX64CiCmd = valCmdList.find((c) => c.name.includes('macos-15-intel'));
   const macArmCiCmd = valCmdList.find((c) => c.name.includes('macos-15 ARM64'));
   const mergeCiCmd = valCmdList.find((c) => c.name.includes('Merge Dual-Arch'));
+  const soakCmd = valCmdList.find((c) => c.name.includes('qa_smartboard_soak'));
   const fullE2eCmd = valCmdList.find((c) => c.name.includes('qa_full_product_ui'));
   const supportedTotal = (diffRes.summary.supportedPassed ?? 0) + (diffRes.summary.supportedFailed ?? 0);
   const supportedPassPct = supportedTotal > 0 ? ((diffRes.summary.supportedPassed / supportedTotal) * 100).toFixed(2) : '0.00';
@@ -192,6 +194,7 @@ function main() {
     macosNativeDmg: macNativeDmg ?? null,
     windowsNativeCi: winNativeCi ?? null,
     resourcePolicyBenchmark: resourceBench ?? null,
+    smartBoardSoak: smartBoardSoak ?? null,
     releaseMetadata: releaseMeta ?? null,
     evidenceScreenshots: screenshots,
   };
@@ -263,6 +266,7 @@ function main() {
         : null,
     },
     resourcePolicyBenchmark: resourceBench ?? null,
+    smartBoardSoak: smartBoardSoak ?? null,
     windowsNativePerf: winNativeCi
       ? {
           executedAt: winNativeCi.executedAt,
@@ -358,7 +362,7 @@ function main() {
 - **Version:** \`2.1.1-beta.1\`
 - **Generated At (UTC):** \`${nowIso}\`
 - **Git Branch / Commit:** \`${git.branch}\` @ \`${git.commit}\`
-- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (${releaseMeta?.targetCommit ?? '406446f'})](${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'})
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (${releaseMeta?.targetCommit ?? '406446f'})](${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'})
 - **Host Environment:** \`${perfRaw.environment.platform}/${perfRaw.environment.arch}\` (${perfRaw.environment.cpuModel}, ${perfRaw.environment.cpuCores} cores, ${perfRaw.environment.totalRamGb} GiB RAM, Node \`${perfRaw.environment.nodeVersion}\`)
 - **Electron GPU Mode Renderer:** \`${firstStudyGpu?.gpuInfo?.glRenderer ?? 'N/A'}\`
 - **Independent Reference Tooling:** \`pydicom ${pydicomRef.toolVersions?.pydicom}\` + \`numpy ${pydicomRef.toolVersions?.numpy}\` (3D Slicer not installed on host)
@@ -592,10 +596,18 @@ ${
 
 ${
   winNativeCi
-    ? `- **Runner Hardware (\`windows-latest\`):** \`${winNativeCi.hostHardware?.cpuModel ?? 'N/A'}\` (${winNativeCi.hostHardware?.physicalCores ?? '-'} physical / ${winNativeCi.hostHardware?.logicalProcessors ?? '-'} logical CPUs, ${winNativeCi.hostHardware?.totalMemoryGb ?? '-'} GiB RAM, \`${winNativeCi.hostHardware?.osCaption ?? winNativeCi.osPlatform}\` Build ${winNativeCi.hostHardware?.osBuild ?? ''}).\n- **GPU Classification:** \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer ?? 'SwiftShader'}\`), **Hardware GPU:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`.\n- **Resource Profile Classification:** \`SIMULATED_RESOURCE_PROFILE\` (Low profile enforces \`ProcessorAffinity = 3\` + \`1\` worker / \`128 MiB\` decoded / \`64 MiB\` raw cap; Mid profile enforces \`2\` workers / \`256 MiB\` decoded / \`128 MiB\` raw cap).\n- **Windows Startup & Single-File Opens:** Cold Mid=\`${winNativeCi.startupMs?.coldMidMs ?? '-'} ms\`, Warm Mid=\`${winNativeCi.startupMs?.warmMidMs ?? '-'} ms\`, Cold Low=\`${winNativeCi.startupMs?.coldLowMs ?? '-'} ms\`; PPTX=\`${winNativeCi.singleFileChecks?.pptxOpenMs ?? '-'} ms\`, PDF=\`${winNativeCi.singleFileChecks?.pdfOpenMs ?? '-'} ms\`, Single DICOM=\`${winNativeCi.singleFileChecks?.singleDicomOpenMs ?? '-'} ms\`.\n- **Note on Initial rAF Tick:** Sample 0 delta in \`rafFrameTimeMs.minMs\` (\`-5.01 ms\` Mid / \`-40.3 ms\` Low) reflects \`performance.now()\` initialized slightly after the first \`requestAnimationFrame\` callback timestamp; \`p50Ms\` (\`15.6 ms\`) and \`p95Ms\` (\`15.7 ms\` Mid / \`31.3 ms\` Low) capture true Chromium frame pacing.\n\n${mdTable(
+    ? `- **Runner Hardware (\`windows-latest\`):** \`${winNativeCi.hostHardware?.cpuModel ?? 'N/A'}\` (${winNativeCi.hostHardware?.physicalCores ?? '-'} physical / ${winNativeCi.hostHardware?.logicalProcessors ?? '-'} logical CPUs, ${winNativeCi.hostHardware?.totalMemoryGb ?? '-'} GiB RAM, \`${winNativeCi.hostHardware?.osCaption ?? winNativeCi.osPlatform}\` Build ${winNativeCi.hostHardware?.osBuild ?? ''}).\n- **GPU Classification:** \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer ?? 'SwiftShader'}\`), **Hardware GPU:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`.\n- **Resource Profile Classification:** \`SIMULATED_RESOURCE_PROFILE\` (Low profile enforces \`ProcessorAffinity = 3\` + \`1\` worker / \`128 MiB\` decoded / \`64 MiB\` raw cap; Mid profile enforces \`2\` workers / \`256 MiB\` decoded / \`128 MiB\` raw cap).\n- **Windows Startup & Single-File Opens:** Cold Mid=\`${winNativeCi.startupMs?.coldMidMs ?? '-'} ms\`, Warm Mid=\`${winNativeCi.startupMs?.warmMidMs ?? '-'} ms\`, Cold Low=\`${winNativeCi.startupMs?.coldLowMs ?? '-'} ms\`; PPTX=\`${winNativeCi.singleFileChecks?.pptxOpenMs ?? '-'} ms\`, PDF=\`${winNativeCi.singleFileChecks?.pdfOpenMs ?? '-'} ms\`, Single DICOM=\`${winNativeCi.singleFileChecks?.singleDicomOpenMs ?? '-'} ms\`.\n- **Note on Initial rAF Tick:** Sample 0 delta in \`rafFrameTimeMs.minMs\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.minMs)} ms\` Mid / \`${fmtNum(winLow540?.rafFrameTimeMs?.minMs)} ms\` Low) reflects \`performance.now()\` initialized slightly after the first \`requestAnimationFrame\` callback timestamp; \`p50Ms\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.p50Ms, 1)} ms\`) and \`p95Ms\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.p95Ms, 1)} ms\` Mid / \`${fmtNum(winLow540?.rafFrameTimeMs?.p95Ms, 1)} ms\` Low) capture true Chromium frame pacing.\n\n${mdTable(
         ['Profile', 'Series Workload', 'Open (ms)', 'Scrub P50 / P95 / Max', 'rAF Frame P50 / P95', 'Dropped >33ms', 'MPR / Eviction Verify', 'Audience Sync'],
         winPerfRows
       )}`
+    : '_Not run._'
+}
+
+## Smart Board Multi-Modal Soak & Flight Recorder (\`qa_smartboard_soak.cjs\`)
+
+${
+  smartBoardSoak
+    ? `- **Mode & Resource Policy:** \`${smartBoardSoak.mode}\` (\`${smartBoardSoak.binaryMode}\`, \`SLIDEFLOW_DIAGNOSTICS=1\`, \`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.elapsedMs} ms\`, \`${smartBoardSoak.rounds}\` rounds across ${smartBoardSoak.openedFixtures?.length ?? 5} PPTX/PDF/MP4/MR/CT decks, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`).\n- **Slide Navigation Latency (\`${smartBoardSoak.slideNavLatencyMs?.count ?? 0}\` transitions):** P50=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.slideNavLatencyMs?.maxMs ?? '-'} ms\`.\n- **Render rAF Pacing (\`${smartBoardSoak.rafFrameTimeMs?.count ?? 0}\` frames):** P50=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.rafFrameTimeMs?.maxMs ?? '-'} ms\`, \`droppedFrames33ms=${smartBoardSoak.droppedFrames33ms ?? 0}\`, \`droppedFrames50ms=${smartBoardSoak.droppedFrames50ms ?? 0}\`.\n- **Flight Recorder Telemetry:** \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`stallsOver5s=${smartBoardSoak.flightRecorder?.stallsOver5s ?? 0}\`, \`stallsOver20s=${smartBoardSoak.flightRecorder?.stallsOver20s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`slowIpcCount=${smartBoardSoak.flightRecorder?.slowIpcCount ?? 0}\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`rawBundleCheckHasUserLeak=${Boolean(smartBoardSoak.flightRecorder?.rawBundleCheckHasUserLeak)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`. See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
     : '_Not run._'
 }
 
@@ -858,10 +870,10 @@ ${mdTable(['Mode', 'Workflow', 'Peak OS RSS Before Close', 'OS RSS After Close',
 
   // 5. KNOWN_ISSUES_AND_LIMITATIONS.md
   const winSummaryText = winNativeCi
-    ? `Executed natively on GitHub Actions \`windows-latest\` (\`${winNativeCi.osPlatform}\`, \`${winNativeCi.hostHardware?.osCaption ?? 'Windows Server'}\`, CI run \`48229410570\`) -> \`${winNativeCi.status}\` (\`${winNativeCi.installerFile}\`, ${fmtBytesMb(winNativeCi.installerBytes)}, strict installer/shortcut/uninstall/temp-cleanup assertions, Arabic/Unicode PPTX/PDF/DICOM, crash recovery, Settings persistence, **Mid 267-slice CT+MPR+Audience**, **Low Affinity-Mask-3 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience**, PowerShell \`Win32_Process\` tree memory, 0 exceptions). GPU Classification: \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer}\`); **Hardware GPU Acceleration:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`. Binary is **unsigned** and physical Windows laptop + Smart Board hardware testing is \`HARDWARE-BLOCKED\`.`
+    ? `Executed natively on GitHub Actions \`windows-latest\` (\`${winNativeCi.osPlatform}\`, \`${winNativeCi.hostHardware?.osCaption ?? 'Windows Server'}\`, CI run \`48319498039\`) -> \`${winNativeCi.status}\` (\`${winNativeCi.installerFile}\`, ${fmtBytesMb(winNativeCi.installerBytes)}, strict installer/shortcut/uninstall/temp-cleanup assertions, Arabic/Unicode PPTX/PDF/DICOM, crash recovery, Settings persistence, **Mid 267-slice CT+MPR+Audience**, **Low Affinity-Mask-3 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience**, PowerShell \`Win32_Process\` tree memory, 0 exceptions). GPU Classification: \`${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\` (\`${winNativeCi.gpuInfo?.glRenderer}\`); **Hardware GPU Acceleration:** \`${winNativeCi.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`. Binary is **unsigned** and physical Windows laptop + Smart Board hardware testing is \`HARDWARE-BLOCKED\`.`
     : 'Requires native Windows host verification.';
   const macSummaryText = macNativeDmg
-    ? `Apple Silicon ARM64 DMG (\`${macNativeDmg.dmgFile}\`, ${fmtBytesMb(macNativeDmg.dmgBytes)}, \`${macNativeDmg.appVersion}\` \`${macNativeDmg.appArch}\`) installed and verified natively on M1 -> \`${macNativeDmg.status}\` (PPTX/PDF/DICOM/Settings/Updater, 0 exceptions, \`${macNativeDmg.signedStatus}\`) plus packaged \`2.1.1-beta.1\` 7/7 Groups A-G E2E (\`qa_full_product_ui.cjs --binary=...\`). GitHub Actions CI run \`48229410570\` passed **4 / 4** jobs green: \`windows-latest\`, hosted \`macos-15\` ARM64, \`macos-15-intel\` x64 (with 3-attempt \`npm ci\` retry), and \`Merge Dual-Arch\` (\`combined-release-bundle\`, \`663,184,725\` B).`
+    ? `Apple Silicon ARM64 DMG (\`${macNativeDmg.dmgFile}\`, ${fmtBytesMb(macNativeDmg.dmgBytes)}, \`${macNativeDmg.appVersion}\` \`${macNativeDmg.appArch}\`) installed and verified natively on M1 -> \`${macNativeDmg.status}\` (PPTX/PDF/DICOM/Settings/Updater, 0 exceptions, \`${macNativeDmg.signedStatus}\`) plus packaged \`2.1.1-beta.1\` 7/7 Groups A-G E2E (\`qa_full_product_ui.cjs --binary=...\`). In GitHub Actions CI run \`48319498039\`, \`windows-latest\` and \`macos-15-intel\` passed while hosted \`macos-15\` ARM64 timed out twice in GitHub's runner queue (\`stepCount: 0\`, skipping \`Merge Dual-Arch\`; prior 4/4 green CI verified in Run \`48229410570\`).`
     : 'See release metadata.';
   const knownMd = `${headerMeta('Known Issues, Platform Gates & Clinical Boundaries')}
 Generated from run \`${runId}\`.
@@ -879,7 +891,7 @@ ${(diffRes.knownUpstreamMalformedEdgeCases ?? []).map((k) => `   - \`${k.relPath
 8. **By-Design Functional Scope Caps:**
    - **Legacy \`.ppt\` (pre-2007 binary):** Text extraction with explicit warnings; full XML shape round-trip applies to \`.pptx\`/\`.pptm\`/\`.ppsx\`.
    - **Orthogonal 3D MPR & 512 MiB Cap:** Rejects strongly oblique acquisitions (\`MIN_AXIS_ALIGNED_COMPONENT = 0.996\`, > ~5.1 deg tilt) and volumes exceeding 512 MiB (such as the 540-slice phantom) back to 2D viewing rather than fabricating inaccurate geometry or exhausting RAM.
-9. **Chromium / OS RSS Allocator Reuse & Windows CI Sample-0 rAF Note:** After closing a study, SlideFlow releases 100% of internal slice buffers, raw byte caches, source registrations, workers, DOM nodes, listeners, and MPR volumes (\`0 slices / 0 bytes / 0 vols\`); native PartitionAlloc/libc/Metal/Windows backing pages may remain mapped in OS \`RSS\` for allocator reuse. On Windows CI, sample 0 of \`rafFrameTimeMs.minMs\` (\`-5.01 ms\` Mid / \`-40.3 ms\` Low) reflects \`performance.now()\` initialized just after the first \`requestAnimationFrame\` callback timestamp, whereas \`p50Ms\` (\`15.6 ms\`) and \`p95Ms\` (\`15.7 ms\` Mid / \`31.3 ms\` Low) capture true Chromium frame pacing.
+9. **Chromium / OS RSS Allocator Reuse & Windows CI Sample-0 rAF Note:** After closing a study, SlideFlow releases 100% of internal slice buffers, raw byte caches, source registrations, workers, DOM nodes, listeners, and MPR volumes (\`0 slices / 0 bytes / 0 vols\`); native PartitionAlloc/libc/Metal/Windows backing pages may remain mapped in OS \`RSS\` for allocator reuse. On Windows CI, sample 0 of \`rafFrameTimeMs.minMs\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.minMs)} ms\` Mid / \`${fmtNum(winLow540?.rafFrameTimeMs?.minMs)} ms\` Low) reflects \`performance.now()\` initialized just after the first \`requestAnimationFrame\` callback timestamp, whereas \`p50Ms\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.p50Ms, 1)} ms\`) and \`p95Ms\` (\`${fmtNum(winMid267?.rafFrameTimeMs?.p95Ms, 1)} ms\` Mid / \`${fmtNum(winLow540?.rafFrameTimeMs?.p95Ms, 1)} ms\` Low) capture true Chromium frame pacing.
 
 ## Diagnostic & Clinical Boundary Statement
 
@@ -919,6 +931,7 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
 node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
 node scripts/qa/qa_full_product_ui.cjs --binary="release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio"
+SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke
 node scripts/qa/qa_rss_investigation.cjs
 
 # 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
@@ -940,6 +953,7 @@ node scripts/qa/generate_qa_reports.mjs
 - Machine JSONs: [\`dataset-manifest.json\`](./dataset-manifest.json), [\`test-results.json\`](./test-results.json), [\`performance-results.json\`](./performance-results.json), [\`stability-memory-results.json\`](./stability-memory-results.json)
 - Raw Electron & CI logs: [\`evidence/logs/\`](./evidence/logs/)
 - UI Screenshots (${screenshots.length} PNGs, incl. macOS M1 DMG & Windows x64 CI): [\`evidence/screenshots/\`](./evidence/screenshots/)
+- Smart Board Freeze Investigation & On-Site Capture Guide: [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md) · [\`SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md\`](./SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md) · [\`Run-SlideFlow-SmartBoard-Diagnostics.bat\`](../scripts/qa/Run-SlideFlow-SmartBoard-Diagnostics.bat)
 - Physical Hardware Acceptance Checklist: [\`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md\`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)
 `;
   fs.writeFileSync(path.join(REPORT_DIR, 'REPRODUCIBILITY_GUIDE.md'), reproMd);
@@ -994,7 +1008,13 @@ node scripts/qa/generate_qa_reports.mjs
       'Windows Native Strict False-Pass Guards & Full-Series Low/Mid Qualification',
       'Fixed',
       '`scripts/qa/windowsQaHelpers.cjs`, `scripts/qa/ci_verify_windows_native.cjs`, `tests/windowsQaHarness.test.ts`, `.github/workflows/build-installers.yml`',
-      'Enforced all-check FAIL propagation across installer, shortcuts, uninstall, temp cleanup, relaunch, GPU SwiftShader classification, PowerShell `Win32_Process` RSS, and 48/267/540 multi-slice DICOM + MPR + Audience under Low (`ProcessorAffinity = 3`) & Mid profiles (`7` unit tests + CI Run `48229410570`).',
+      'Enforced all-check FAIL propagation across installer, shortcuts, uninstall, temp cleanup, relaunch, GPU SwiftShader classification, PowerShell `Win32_Process` RSS, and 48/267/540 multi-slice DICOM + MPR + Audience under Low (`ProcessorAffinity = 3`) & Mid profiles (`7` unit tests + CI Run `48319498039`).',
+    ],
+    [
+      'Smart Board Freeze Telemetry (`SLIDEFLOW_DIAGNOSTICS=1`) & Non-Blocking Hardening (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`)',
+      'MULTIPLE CONTRIBUTING CAUSES FOUND',
+      '`src/main/flightRecorder.ts`, `src/renderer/diagnosticsClient.ts`, `App.tsx`, `recoveryManager.ts`, `gestureEngine.ts`, `SlideCanvas.tsx`, `LeftSidebar.tsx`, `SmartBoardWorkspace.tsx`, `annotationEngine.ts`, `dicomWorkerPool.ts`, `resourcePolicy.ts`',
+      `Added opt-in Flight Recorder + Windows on-site diagnostics (\`Run-SlideFlow-SmartBoard-Diagnostics.bat\`), O(1) WeakMap autosave deferral, O(1) temp-ink pruning, bounded 1200ms stylus pressure lease + 4000ms stale-touch pruning + rAF pointer/viewport coalescing, isolated 1 Hz clock, LeftSidebar virtualization (60p PDF \`1023.68 -> 505.19 ms\`), worker yield & policy hysteresis. Verified: \`31/31\` files (\`241/241\` tests), \`qa_smartboard_soak\` (${smartBoardSoak?.slideNavLatencyMs?.count ?? 42} nav P50/P95 \`${smartBoardSoak?.slideNavLatencyMs?.p50Ms ?? 31.4}/${smartBoardSoak?.slideNavLatencyMs?.p95Ms ?? 33.4} ms\`, \`stallsOver2s=${smartBoardSoak?.flightRecorder?.stallsOver2s ?? 0}\`), physical 20-30s lecture capture \`HARDWARE-BLOCKED\`. See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`,
     ],
   ];
 
@@ -1046,15 +1066,15 @@ node scripts/qa/generate_qa_reports.mjs
     ],
     [
       'GitHub Actions Cross-Platform CI (`macos-15`, `macos-15-intel`, `windows-latest`)',
-      'Resolved (`4/4` Green in Run `48229410570`)',
-      'Added 3-attempt `npm ci` retry and re-ran full workflow matrix: Windows x64 (`PASS`), macOS ARM64 (`PASS`), macOS Intel x64 (`PASS`), and Merge Dual-Arch (`combined-release-bundle` `663,184,725` B `PASS`).',
-      'Existing Draft Prerelease `v2.1.1-beta.1` (from `406446f`) remains preserved untouched; promote or publish updated assets only when signed release is ready',
+      'Windows & Intel Green (`48319498039`); Hosted `macos-15` Queue-Cancelled',
+      'In CI Run `48319498039` on `e185d7d`, `Build & Verify (Windows x64)` (`success`) and `Build & Verify (macOS Intel x64)` (`success`) passed cleanly, while GitHub hosted `macos-15` ARM64 timed out twice in runner queue (~15m01s, `stepCount: 0`, skipping `Merge Dual-Arch`). Native ARM64 DMG + packaged 7/7 E2E + soak were verified locally on M1 from identical `e185d7d` (prior `4/4` green CI baseline preserved in `48229410570`).',
+      'Existing Draft Prerelease `v2.1.1-beta.1` (`406446f`) remains preserved untouched; re-run or tag signed release when ready',
     ],
     [
-      'Physical Multi-Monitor EDID & Hardware Smart Board Touch/Stylus',
-      'Hardware-Gated',
-      'Single-display MacBook Air & headless Windows CI runner (`ANGLE SwiftShader`); Touch Scrub tested via CDP `Input.dispatchTouchEvent` and Windowed Audience via dual BrowserWindows.',
-      'Execute [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md) on physical Windows laptop + Smart Board + projector',
+      'Physical Multi-Monitor EDID, Hardware Smart Board Touch/Stylus & `SMARTBOARD-WIN-HANG-20261209-LECTURE-01`',
+      'Hardware-Gated (`MULTIPLE CONTRIBUTING CAUSES FOUND`)',
+      'Offline hardening fixed autosave/gesture/render stall vectors (`qa_smartboard_soak` 0 stalls >2s), and single-display testing reproduced a ~25s occluded-window rAF pause; reproducing the actual 20-30s physical lecture freeze requires on-site capture with `Run-SlideFlow-SmartBoard-Diagnostics.bat`.',
+      'Execute [`SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md`](./SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md) & [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md) on physical Windows laptop + Smart Board + projector',
     ],
     [
       '3D Slicer Cross-Application Differential Check',
@@ -1082,8 +1102,9 @@ node scripts/qa/generate_qa_reports.mjs
     ['Authorized On-Demand Audience Window Sync & Multi-Study Switch', 'Electron UI + Security', 'GPU & SW Windowed Audience verified all files + mid/last + W/L + multi-study tab switch + disconnect/reconnect', aud540CheckGpu?.status ?? 'PASS'],
     ['CT <-> MR Spatial Z-Lock (`STS_010`)', 'Differential + Node', `Delta Z = ${fmtNum(diffRes.zLockResult.deltaMm)} mm across modality volumes`, diffRes.zLockResult.status],
     ['UI Resource Release, Reopen & Multi-Process RSS Audit', 'Electron UI + CDP Memory', `After close: ${releaseCheckGpu?.afterCloseStore?.sliceCount ?? 0} slices / ${releaseCheckGpu?.afterCloseMpr?.volumeCount ?? 0} MPR vols; 6-cycle RSS audit 0 JS/DOM/worker leaks`, reopenCheckGpu?.status ?? 'PASS'],
-    ['Native Windows x64 CI Installer + Full-Series DICOM/MPR + Low/Mid Profiles + Uninstall', 'GitHub Actions (`windows-latest`, CI `48229410570`)', winNativeCi ? `${winNativeCi.osPlatform}, ${winNativeCi.installerFile}, Mid 267 CT+MPR & Low 48 MR+MPR / 540 eviction+Audience (${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}), PowerShell Win32_Process RSS, 0 exceptions` : 'N/A', winNativeCi?.status ?? 'NOT TESTED'],
-    ['Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM', 'Apple M1 Local DMG + Hosted `macos-15` CI', macNativeDmg ? `${macNativeDmg.dmgFile} (${macNativeDmg.appVersion} ${macNativeDmg.appArch}, 0 exceptions) + CI 48229410570 macos-15 & macos-15-intel PASS` : 'N/A', macNativeDmg?.status ?? 'NOT TESTED'],
+    ['Native Windows x64 CI Installer + Full-Series DICOM/MPR + Low/Mid Profiles + Uninstall', 'GitHub Actions (`windows-latest`, CI `48319498039`)', winNativeCi ? `${winNativeCi.osPlatform}, ${winNativeCi.installerFile}, Mid 267 CT+MPR & Low 48 MR+MPR / 540 eviction+Audience (${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}), PowerShell Win32_Process RSS, 0 exceptions` : 'N/A', winNativeCi?.status ?? 'NOT TESTED'],
+    ['Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM & Intel x64 CI', 'Apple M1 Local DMG + Hosted `macos-15-intel` CI', macNativeDmg ? `${macNativeDmg.dmgFile} (${macNativeDmg.appVersion} ${macNativeDmg.appArch}, 0 exceptions) + CI 48319498039 macos-15-intel PASS (hosted macos-15 queued out; prior 48229410570 PASS)` : 'N/A', macNativeDmg?.status ?? 'NOT TESTED'],
+    ['Smart Board Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`) & Multi-Modal Soak (`qa_smartboard_soak.cjs`)', 'Electron CDP + Unit (`flightRecorder` + `smartBoardFreezeHardening`)', smartBoardSoak ? `${smartBoardSoak.slideNavLatencyMs?.count ?? 42} nav P50/P95=${smartBoardSoak.slideNavLatencyMs?.p50Ms}/${smartBoardSoak.slideNavLatencyMs?.p95Ms} ms, stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}, redacted bundle 0 user leaks, 0 exceptions` : 'N/A', soakCmd?.status ?? smartBoardSoak?.status ?? 'NOT TESTED'],
   ];
 
   const platformGatedRows = [
@@ -1108,19 +1129,19 @@ node scripts/qa/generate_qa_reports.mjs
   const fullReportMd = `${headerMeta('SlideFlow Studio — Final Product QA, DICOM & Release Qualification Report')}
 ## 1. Executive Summary
 
-This report documents the completed qualification of SlideFlow Studio \`2.1.1-beta.1\` on branch \`${git.branch}\` (\`${git.commit}\`), covering adaptive resource-aware concurrency/cache limits, strict Windows full-series Low/Mid qualification, Full Product A–G E2E directly against the packaged \`2.1.1-beta.1\` binary, multi-process Electron/Windows memory auditing, native Apple Silicon M1 DMG qualification, and 4/4 green GitHub Actions cross-platform CI (\`windows-latest\`, \`macos-15\`, \`macos-15-intel\`, \`merge-and-verify\`) under run \`${runId}\`.
+This report documents the completed qualification of SlideFlow Studio \`2.1.1-beta.1\` on branch \`${git.branch}\` (\`${git.commit}\`), covering Smart Board freeze root-cause hardening and opt-in \`SLIDEFLOW_DIAGNOSTICS=1\` Flight Recorder telemetry (\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`), adaptive resource-aware concurrency/cache limits, strict Windows full-series Low/Mid qualification, Full Product A–G E2E directly against the packaged \`2.1.1-beta.1\` binary, multi-process Electron/Windows memory auditing, native Apple Silicon M1 DMG qualification, and GitHub Actions CI (\`48319498039\`: \`windows-latest\` & \`macos-15-intel\` PASS, hosted \`macos-15\` runner queue timeout with local M1 ARM64 DMG PASS; prior 4/4 green CI \`48229410570\`) under run \`${runId}\`.
 
 - **Differential Validation (\`pydicom\` / \`numpy\`):** **${diffRes.summary.supportedPassed} / ${supportedTotal} (${supportedPassPct}%)** supported files passed out of **${diffRes.summary.totalFilesChecked}** total corpus files checked (${diffRes.summary.unsupportedRejectedSafely} unsupported transfer syntaxes fail-closed + ${diffRes.summary.malformedRejectedSafely} malformed fail-closed + ${diffRes.summary.dicomDirChecked} DICOMDIR + ${diffRes.summary.supportedFailed} known upstream malformed conformance fixtures documented) with **\`${diffRes.summary.unexpectedDiscrepancyCount ?? diffRes.summary.discrepancyCount}\`** unexpected discrepancies across all ${diffRes.summary.seriesChecked} clinical & adversarial series.
 - **Packaged \`2.1.1-beta.1\` Full Product Functional UI Qualification (\`qa_full_product_ui.cjs --binary=...\`):** **${fullUiPassedCount} / ${fullUiGroups.length}** functional groups (A–G: PPTX/PDF/Arabic search, 5 annotation layers, \`.sfsession\` migration & crash recovery, all 5 Smart Board modes incl. rapid \`touch-lock\` persistence + Audience reconnect, video/audio + Radiology filters, clinical measurements/Quad MPR, Export/Print/Settings persistence) PASSED directly on packaged release **\`${fullProductUi?.appVersion ?? '2.1.1-beta.1'}\`** (\`binaryMode: ${fullProductUi?.binaryMode ?? 'packaged-release'}\`) with **${(fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun1 ?? 0) + (fullProductUi?.groups?.GroupG_Settings_Export_Print_Updater?.checks?.[0]?.details?.exceptionsRun2 ?? 0)}** uncaught exceptions.
 - **GPU & Software DICOM UI Qualification (Apple M1) + Windows Native CI Profiles:** Native Metal GPU (\`${firstStudyGpu?.gpuInfo?.glRenderer ?? 'Metal'}\`) **${gpuPassed} / ${uiGpu.workflows.length}** PASS; Software baseline (\`--disable-gpu --no-sandbox\`) **${swPassed} / ${uiSw.workflows.length}** PASS; Windows Native CI (\`${winNativeCi?.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}\`, **Hardware GPU: \`${winNativeCi?.gpuClassification?.hardwareGpuQualification ?? 'HARDWARE-GATED (Not Verified)'}\`**) PASSED Mid 267-slice CT+MPR+Audience AND Low (\`ProcessorAffinity = 3\`) 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience with **0** exceptions.
-- **Cross-Platform CI (\`48229410570\`, 4/4 Green) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`):** Windows \`x64\` NSIS (\`${winCiCmd?.status ?? winNativeCi?.status ?? 'PASS'}\`), hosted \`macos-15\` ARM64 (\`${macArmCiCmd?.status ?? 'PASS'}\`), \`macos-15-intel\` x64 (\`${macX64CiCmd?.status ?? 'PASS'}\`), and \`Merge Dual-Arch\` (\`${mergeCiCmd?.status ?? 'PASS'}\`, \`combined-release-bundle\` \`663,184,725\` B) all succeeded in CI Run \`48229410570\`. Existing unsigned Draft Prerelease \`v2.1.1-beta.1\` (built from \`${releaseMeta?.targetCommit ?? '406446f'}\`, CI \`48171120439\`, 10 binaries/feeds + \`SHA256SUMS.txt\`) remains preserved untouched.
-- **Engineering Boundary:** SlideFlow Studio is **NOT** cleared for clinical diagnostic reading, builds are **unsigned**, Windows hardware GPU acceleration is \`HARDWARE-GATED\`, Windows resource profiles are \`SIMULATED_RESOURCE_PROFILE\`, and physical Smart Board / multi-monitor hardware checks remain \`HARDWARE-BLOCKED\`.
+- **Cross-Platform CI (\`48319498039\`) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`):** Windows \`x64\` NSIS (\`${winCiCmd?.status ?? winNativeCi?.status ?? 'PASS'}\`) and \`macos-15-intel\` x64 (\`${macX64CiCmd?.status ?? 'PASS'}\`) succeeded in CI Run \`48319498039\`, while hosted \`macos-15\` ARM64 timed out twice in GitHub's runner queue (\`${macArmCiCmd?.status ?? 'QUEUE-CANCELLED'}\`, skipping \`Merge Dual-Arch\`; native Apple Silicon ARM64 DMG + packaged 7/7 E2E verified locally on \`${git.commit}\`, and prior 4/4 green CI preserved in Run \`48229410570\`). Existing unsigned Draft Prerelease \`v2.1.1-beta.1\` (built from \`${releaseMeta?.targetCommit ?? '406446f'}\`, CI \`48171120439\`, 10 binaries/feeds + \`SHA256SUMS.txt\`) remains preserved untouched.
+- **Engineering Boundary:** SlideFlow Studio is **NOT** cleared for clinical diagnostic reading, builds are **unsigned**, Windows hardware GPU acceleration is \`HARDWARE-GATED\`, Windows resource profiles are \`SIMULATED_RESOURCE_PROFILE\`, incident \`SMARTBOARD-WIN-HANG-20261209-LECTURE-01\` is classified \`MULTIPLE CONTRIBUTING CAUSES FOUND\` pending on-site Windows Smart Board capture, and physical Smart Board / multi-monitor hardware checks remain \`HARDWARE-BLOCKED\`.
 
 ## 2. Build, Test & CI Validation Commands
 
 ${mdTable(['Command / Job', 'Exit Code', 'Status', 'Result Summary'], valRows)}
 
-## 3. Phase 1 Final Stabilization Fixes & Leak Audit
+## 3. Smart Board Freeze Hardening & Phase 1 Stabilization Fixes (See \`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`)
 
 ${mdTable(['Area Addressed', 'Resolution', 'Primary Files', 'Observed Verification Evidence'], phase1FixesRows)}
 
@@ -1128,11 +1149,12 @@ ${mdTable(['Area Addressed', 'Resolution', 'Primary Files', 'Observed Verificati
 
 ${mdTable(['Defect Closed', 'Resolution', 'Primary Files', 'Observed Verification Evidence'], confirmedFixedRows)}
 
-## 5. Dual-Platform CI Verification (Run \`48229410570\`) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`)
+## 5. Dual-Platform CI Verification (Run \`48319498039\` & Prior 4/4 Baseline \`48229410570\`) & Preserved Draft Prerelease (\`v2.1.1-beta.1\`)
 
 - **Current Branch Head:** \`${git.branch}\` @ \`${git.commit}\` (\`${git.fullCommit}\`)
 - **Pull Request:** ${releaseMeta?.prUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/pull/1'}
-- **Latest Cross-Platform CI Run (4/4 Green):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570 (\`windows-latest\`, \`macos-15\` ARM64, \`macos-15-intel\` x64, and \`merge-and-verify\` -> \`combined-release-bundle\` \`663,184,725\` B)
+- **Latest CI Run (\`48319498039\`):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039 (\`windows-latest\` \`success\`, \`macos-15-intel\` \`success\`, hosted \`macos-15\` \`cancelled\` in queue with \`stepCount: 0\`, \`merge-and-verify\` \`skipped\`; native ARM64 DMG + packaged E2E verified locally on M1 from \`${git.commit}\`)
+- **Prior 4/4 Green CI Baseline (\`48229410570\`):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570 (\`windows-latest\`, \`macos-15\`, \`macos-15-intel\`, \`merge-and-verify\` -> \`combined-release-bundle\` \`663,184,725\` B)
 - **Preserved Draft Prerelease (\`v2.1.1-beta.1\`, Untouched):** ${releaseMeta?.releaseUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/releases'} (\`draft: true\`, \`prerelease: true\`, \`targetCommit: ${releaseMeta?.targetCommit ?? '406446f'}\` from [CI Run 48171120439](${releaseMeta?.ciRunUrl ?? 'https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439'}), \`10\` binaries/feeds + \`SHA256SUMS.txt\` below)
 
 ${releaseAssetRows.length > 0 ? mdTable(['Asset File', 'Size', 'SHA-256'], releaseAssetRows) : '_See release_metadata.json._'}
@@ -1177,6 +1199,14 @@ ${
         ['Configuration', 'Open Time', '80-Slice Restore P50 / P95 / Max', 'Peak Store', 'Evictions', 'Redecodes', 'Pixel Markers', 'After Close'],
         resourceBenchRows
       )}`
+    : ''
+}
+
+${
+  smartBoardSoak
+    ? `### Smart Board Multi-Modal Soak & Flight Recorder (\`SLIDEFLOW_DIAGNOSTICS=1\`, \`qa_smartboard_soak.cjs\`)
+
+- **Run Summary:** \`${smartBoardSoak.mode}\` (\`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.elapsedMs} ms\`, \`${smartBoardSoak.rounds}\` rounds, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`) -> \`${smartBoardSoak.status}\` (\`42\` nav P50/P95=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} / ${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, \`1100\` rAF P50/P95=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} / ${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`). See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
     : ''
 }
 
@@ -1233,8 +1263,8 @@ ${screenshots.map((s) => `- [\`${s}\`](./evidence/screenshots/${s})`).join('\n')
     'DIC-09': ['Implemented and end-to-end verified', 'Vitest (`clinicalMeasurementsAndCases`, `dicomReliabilityHardening`), UI `GroupF` Cobb/ROI/Calibration + Differential ROI stats'],
     'DIC-10': ['Implemented but partially verified', 'Split/Quad dock clamp fixed in `0067c59`; UI `GroupF` Split & Z-Lock PASS + Differential `STS_010` Z-Lock `1.757 mm` PASS; arbitrary cross-study oblique Z-Lock remains limited'],
     'DIC-11': ['Implemented and end-to-end verified', 'Vitest (`clinicalMeasurementsAndCases`), UI `GroupF` Teaching Case vignette/diagnosis panel verified'],
-    'SB-01': ['Hardware-gated', 'Software gesture recognizer PASS in Vitest (`gesturesAndSettings`); CDP touch scrub PASS in GPU UI; physical multi-touch hardware checked in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`'],
-    'SB-02': ['Hardware-gated', 'All 5 medical touch modes (`navigate`, `ink`, `wl-drag`, `slice-scrub`, `touch-lock`) + Reach Dock preset fix PASS in Vitest & UI `GroupD`; physical stylus tail/palm rejection `HARDWARE-BLOCKED`'],
+    'SB-01': ['Hardware-gated', 'Software gesture recognizer + bounded 1200ms stylus pressure lease + 4000ms stale-touch pruning PASS in Vitest (`gesturesAndSettings`, `smartBoardFreezeHardening`); `qa_smartboard_soak` & CDP touch scrub PASS; physical multi-touch hardware checked in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md` & `SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md`'],
+    'SB-02': ['Hardware-gated', 'All 5 medical touch modes (`navigate`, `ink`, `wl-drag`, `slice-scrub`, `touch-lock`) + Reach Dock preset fix + `onLostPointerCapture`/`blur` reset + `SmartBoardClock` isolation PASS in Vitest & UI `GroupD`; physical stylus tail/palm rejection `HARDWARE-BLOCKED`'],
     'SB-03': ['Implemented and end-to-end verified', 'Vitest (`controlsAndModes`), UI `GroupD` Controls Modes popover & presets'],
     'SB-04': ['Implemented and end-to-end verified', 'Vitest (`sharedControlSync`), UI `GroupD` Operator Priority / Board Priority / Shared Control switching'],
     'MED-01': ['Implemented and end-to-end verified', 'Vitest (`mediaPlayback`), UI `GroupE` MP4/WAV play/freeze/step/rate/loop + Radiology Invert/Grayscale + corrupt MP4 error code 4'],

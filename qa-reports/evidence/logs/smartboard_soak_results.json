@@ -1,0 +1,67 @@
+{
+  "executedAt": "2026-12-09T14:00:19.908Z",
+  "mode": "smoke",
+  "binaryMode": "dev-electron",
+  "elapsedMs": 21241,
+  "resourcePolicy": {
+    "tier": "low",
+    "source": "hardware",
+    "maxWorkers": 1,
+    "maxDecodedBytes": 134217728,
+    "maxRawBytes": 67108864,
+    "maxRawBytesPerDoc": 33554432,
+    "prefetchOffsets": [
+      1
+    ],
+    "maxEnsureConcurrency": 2,
+    "cpuCores": 8,
+    "totalMemoryGb": 8,
+    "freeMemoryGb": 0.09
+  },
+  "openedFixtures": [
+    "arabic_medical_deck.pptx",
+    "large_60page.pdf",
+    "test_video_clip.mp4",
+    "tcia_sts_mr_axial_48",
+    "tcia_sts_ct_large_267"
+  ],
+  "rounds": 3,
+  "audienceOpened": true,
+  "audienceToggleCount": 2,
+  "touchNavChecksCount": 3,
+  "slideNavLatencyMs": {
+    "count": 42,
+    "minMs": 17.6,
+    "p50Ms": 31.4,
+    "p95Ms": 33.4,
+    "maxMs": 45.3,
+    "meanMs": 29.98
+  },
+  "rafFrameTimeMs": {
+    "count": 1100,
+    "minMs": 15.5,
+    "p50Ms": 16.7,
+    "p95Ms": 17.7,
+    "maxMs": 166.9,
+    "meanMs": 17.52
+  },
+  "droppedFrames33ms": 10,
+  "droppedFrames50ms": 9,
+  "flightRecorder": {
+    "enabled": true,
+    "sampleCount": 10,
+    "incidentCount": 0,
+    "stallsOver2s": 0,
+    "stallsOver5s": 0,
+    "stallsOver20s": 0,
+    "maxMainLoopMs": 481.3,
+    "maxLongTasks1000": 0,
+    "slowIpcCount": 8,
+    "exportedBundleRedacted": true,
+    "rawBundleCheckHasUserLeak": false
+  },
+  "exceptions": [],
+  "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
+  "limitationNote": "Automated CDP Electron soak simulation with synthetic/workspace fixtures; physical Windows PC + physical Smart Board HID controller hardware still requires on-site session capture.",
+  "status": "PASS"
+}

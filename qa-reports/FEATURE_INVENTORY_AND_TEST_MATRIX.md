@@ -1,17 +1,17 @@
 # SlideFlow Studio — Complete Feature Inventory & Qualification Matrix
 
-- **Run ID:** `QA-FINAL-20261209T044512Z`
+- **Run ID:** `QA-FINAL-20261209T143838Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T04:45:12.439Z`
-- **Git Branch / Commit:** `qa/windows-performance-and-release-closure` @ `58e8bb8`
-- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48229410570 (4/4 Green)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-Authoritative audit of all **32** inventoried user-facing features mapped to source entry points, automated tests, live UI E2E checks, and remaining platform/hardware gates for run `QA-FINAL-20261209T044512Z`.
+Authoritative audit of all **32** inventoried user-facing features mapped to source entry points, automated tests, live UI E2E checks, and remaining platform/hardware gates for run `QA-FINAL-20261209T143838Z`.
 
 ## Summary Classification Counts
 
@@ -50,8 +50,8 @@ Authoritative audit of all **32** inventoried user-facing features mapped to sou
 | DIC-09 | DICOM & Medical Imaging | Clinical Tools: 4-Point Cobb Angle, Ellipse/Polygon ROI, HU/SI Stats, Ruler Calibration | FloatingAnnotationDock (AnnotationToolbar.tsx) + Contextual Mini-Bar | Implemented and end-to-end verified | Vitest (`clinicalMeasurementsAndCases`, `dicomReliabilityHardening`), UI `GroupF` Cobb/ROI/Calibration + Differential ROI stats |
 | DIC-10 | DICOM & Medical Imaging | Split/Quad Comparison (1x2 / 2x2), Cross-Doc Compare & Patient-Space Z-Lock | TopBar/Toolbar Split View toggle, Split Compare Control Bar (1x2/2x2, doc picker, Z-Lock) | Implemented but partially verified | Split/Quad dock clamp fixed in `0067c59`; UI `GroupF` Split & Z-Lock PASS + Differential `STS_010` Z-Lock `1.757 mm` PASS; arbitrary cross-study oblique Z-Lock remains limited |
 | DIC-11 | DICOM & Medical Imaging | Structured Teaching Case Panel (Vignette / Findings / Diff Dx / Diagnosis & Snapshots) | TopBar -> Teaching Case button | Implemented and end-to-end verified | Vitest (`clinicalMeasurementsAndCases`), UI `GroupF` Teaching Case vignette/diagnosis panel verified |
-| SB-01 | Smart Board & Multi-Display Control | Touch Gestures (Pinch Zoom, 3-Finger Pan, 2-Finger Swipes) | SlideCanvas & AudienceView pointer handlers | Hardware-gated | Software gesture recognizer PASS in Vitest (`gesturesAndSettings`); CDP touch scrub PASS in GPU UI; physical multi-touch hardware checked in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md` |
-| SB-02 | Smart Board & Multi-Display Control | Smart Board Mode, Reach Mode, Medical Touch Modes & Palm/Stylus Policy | TopBar Smart Board mode, SmartBoardWorkspace, AudienceView | Hardware-gated | All 5 medical touch modes (`navigate`, `ink`, `wl-drag`, `slice-scrub`, `touch-lock`) + Reach Dock preset fix PASS in Vitest & UI `GroupD`; physical stylus tail/palm rejection `HARDWARE-BLOCKED` |
+| SB-01 | Smart Board & Multi-Display Control | Touch Gestures (Pinch Zoom, 3-Finger Pan, 2-Finger Swipes) | SlideCanvas & AudienceView pointer handlers | Hardware-gated | Software gesture recognizer + bounded 1200ms stylus pressure lease + 4000ms stale-touch pruning PASS in Vitest (`gesturesAndSettings`, `smartBoardFreezeHardening`); `qa_smartboard_soak` & CDP touch scrub PASS; physical multi-touch hardware checked in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md` & `SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md` |
+| SB-02 | Smart Board & Multi-Display Control | Smart Board Mode, Reach Mode, Medical Touch Modes & Palm/Stylus Policy | TopBar Smart Board mode, SmartBoardWorkspace, AudienceView | Hardware-gated | All 5 medical touch modes (`navigate`, `ink`, `wl-drag`, `slice-scrub`, `touch-lock`) + Reach Dock preset fix + `onLostPointerCapture`/`blur` reset + `SmartBoardClock` isolation PASS in Vitest & UI `GroupD`; physical stylus tail/palm rejection `HARDWARE-BLOCKED` |
 | SB-03 | Smart Board & Multi-Display Control | Pro Mouse & Controls Modes Popover (Presets, Quick Overlay, Quick Dock, JSON Export/Import) | TopBar -> ControlsModesPopover | Implemented and end-to-end verified | Vitest (`controlsAndModes`), UI `GroupD` Controls Modes popover & presets |
 | SB-04 | Smart Board & Multi-Display Control | Presenter/Operator/Board Control Authority Arbitration | DisplayManagerDialog control authority selector | Implemented and end-to-end verified | Vitest (`sharedControlSync`), UI `GroupD` Operator Priority / Board Priority / Shared Control switching |
 | MED-01 | Media, Search & Platform Infrastructure | Video / Audio / Ultrasound Clip Playback, Freeze, Seek, Speed & Sync | Insert -> Video / Ultrasound Clip, Open Media, MediaOverlayTransport | Implemented and end-to-end verified | Vitest (`mediaPlayback`), UI `GroupE` MP4/WAV play/freeze/step/rate/loop + Radiology Invert/Grayscale + corrupt MP4 error code 4 |

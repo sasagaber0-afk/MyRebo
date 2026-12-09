@@ -1,0 +1,83 @@
+# SlideFlow Studio — Smart Board Freeze Root-Cause Investigation & Hardening Report
+
+- **Incident ID:** `SMARTBOARD-WIN-HANG-20261209-LECTURE-01`
+- **Priority:** `P1 — Intermittent long-duration UI unresponsiveness during live teaching`
+- **Classification:** **`MULTIPLE CONTRIBUTING CAUSES FOUND`** *(Honest scope boundary: several concrete UI/autosave/gesture/allocator stall vectors were confirmed in source inspection and fixed in `e185d7d`, and an analogous ~25s occluded-window `requestAnimationFrame` stall was reproduced in single-display simulation; however, the exact physical 20–30 second lecture hang on the venue Windows PC + interactive Smart Board remains `HARDWARE-BLOCKED` pending an on-site telemetry capture using `Run-SlideFlow-SmartBoard-Diagnostics.bat`.)*
+- **Target Version / Branch / Code Commit:** `2.1.1-beta.1` · `fix/smartboard-freeze-and-performance` @ `e185d7d` (`e185d7d3a54ba93c91d928f0244be4fc87d321c2`)
+- **Latest CI Run (`48319498039`):** [Actions Run `48319498039`](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) — `Build & Verify (Windows x64)` **`success`**, `Build & Verify (macOS Intel x64)` **`success`**, `Build & Verify (macOS ARM64)` **`cancelled`** (GitHub hosted `macos-15` runner queue timeout at `15m01s`, `stepCount: 0`; verified locally on Apple Silicon M1 via native ARM64 DMG + packaged E2E), `Merge Dual-Arch` **`skipped`** *(prior 4/4 green CI baseline preserved at Run `48229410570`)*.
+- **Draft Prerelease Status:** `v2.1.1-beta.1` (`406446f`) preserved untouched.
+
+---
+
+## 1. Incident Behavior Preserved (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`)
+
+- **Reported Environment:** Windows computer connected to a physical interactive Smart Board during an approximately two-hour university lecture.
+- **Observed Symptoms:**
+  - SlideFlow Studio operated normally at startup and during the initial ~30 minutes.
+  - Approximately 30 minutes into the lecture, slide navigation left/right and pointer interactions stopped advancing the presentation.
+  - Each unresponsive episode lasted approximately **20–30 seconds**, then recovered autonomously without forcing a restart.
+  - The behavior occurred **twice** across the ~2-hour session.
+- **Unrecovered Venue Specifics (Not Fabricated):** Exact Windows laptop/desktop model, OS build, GPU/driver version, Smart Board hardware brand/HID touch driver, multi-display DPI/topology, lecture file size/format, and exact wall-clock freeze timestamps remain unrecorded from the original lecture. An on-site capture table is now built into [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md) and populated automatically alongside `Run-SlideFlow-SmartBoard-Diagnostics.bat`.
+
+---
+
+## 2. Candidate-by-Candidate Root-Cause Audit (Candidates A–H)
+
+| ID | Investigated Subsystem & Files | Root Finding | Resolution & Verification (`e185d7d`) |
+|---|---|---|---|
+| **A** | **Autosave Interval Churn & Synchronous Serialization** (`src/renderer/App.tsx`) | The autosave `useEffect` previously included `sessions` in its dependency list, resetting the timer on every slide switch. When firing, it scanned `annotationStore.getPersistentAll()` and ran synchronous `JSON.stringify(lightweight)` + `buildTeachingSessionSnapshot(s)` for every open dirty/annotated session—even if zero changes occurred since the prior save—and could collide with active gestures. | Added O(1) WeakMap object revision tracking (`objRevIdsRef` / `getObjRev` / `computeSessionRev` vs `lastAutosavedRevRef`) to skip unchanged sessions completely; added `1500ms` deferral (`lastUserInteractionAtRef` + `autosaveDeferTimerRef`) so serialization never starts mid-gesture; removed `sessions` from the `useEffect` dependency list; instrumented duration via `recordAutosaveDuration()`. Verified across `241/241` Vitest specs + `qa_smartboard_soak.cjs --mode=smoke` (`0` stalls >2s). |
+| **B** | **800ms Temporary Ink Pruning** (`src/engine/annotations/annotationEngine.ts`) | The ~800ms cleanup timer called `pruneExpiredTemporary()`, allocating and iterating across all annotation arrays on all slides even when zero temporary strokes existed. | Added exact O(1) `temporaryCount` tracking across `addItem`, `deleteItemsById`, `eraseAlongSegment`, `eraseAtPoint`, `clearSlide`, `clearLayerOnSlide`, `loadPersistentState`, `undo`, and `redo`; `pruneExpiredTemporary()` now returns `false` immediately in O(1) when `temporaryCount === 0`. Verified in `tests/smartBoardFreezeHardening.test.ts` (Test 3). |
+| **C** | **Smart Board Stylus Hover Lockout, Orphaned Touches & Pointer Flood** (`src/engine/input/gestureEngine.ts`, `src/renderer/components/SlideCanvas.tsx`) | `TouchGestureRecognizer.notifyStylusEvent(true)` set `stylusActiveUntilMs = Infinity`, and `SlideCanvas.tsx` refreshed it on `pen` `pointermove` even during stylus hover (`pressure === 0`), permanently disabling finger/touch gestures if a `pointerup` or leave was missed. Furthermore, dropped HID `pointerup` events left stale entries in `activeTouches`, and high-frequency `pointermove` events triggered synchronous React state commits (`setLiveAnnotation` / `setEraserHoverPt`) per packet instead of per frame. | Replaced `Infinity` with a bounded `STYLUS_ACTIVE_LEASE_MS = 1200` lease; gated lease activation strictly on active contact (`(sample.pressure ?? 0) > 0`); added `pruneStaleTouches` (`4000ms` expiry); coalesced interactive `pointermove` React UI updates into one `requestAnimationFrame` callback (`schedulePointerUiFlush`); wired `onLostPointerCapture={handlePointerUp}` and `window` `blur` reset (`onWindowBlur`). Verified in `tests/smartBoardFreezeHardening.test.ts` (Tests 1–2). |
+| **D** | **1 Hz Clock Tree Rerenders & Unvirtualized Slide Sidebar** (`src/renderer/components/SmartBoardWorkspace.tsx`, `src/renderer/components/LeftSidebar.tsx`) | A 1 Hz clock `setInterval` lived inside `SmartBoardWorkspace`, triggering top-level Smart Board workspace reconciliation every second. In addition, `LeftSidebar.tsx` mounted `<SlideThumbnail>` nodes for every slide on large unsectioned decks. | Isolated the 1 Hz clock inside `React.memo` `<SmartBoardClock />` and added windowed virtualization to `LeftSidebar.tsx` (`tab === 'slides' && doc.slides.length > 40 && doc.sections.length === 0`, `overscan = 6`). Measured impact in packaged `2.1.1-beta.1` E2E (`qa_full_product_ui.cjs`): 60-page PDF open dropped from **`1023.68 ms` -> `505.19 ms` (-50.6%)**. |
+| **E** | **Background DICOM Prefetch Contention** (`src/engine/dicom/dicomWorkerPool.ts`) | Low-priority background thumbnail and prefetch decodes could occupy worker dispatch slots immediately during fast user scrubbing or slide navigation. | Added `notifyUserInteraction(yieldMs = 120)` + `canDispatchJob` scheduling guard delaying `low`-priority jobs briefly while interactive `high`-priority requests execute immediately. Verified in `tests/smartBoardFreezeHardening.test.ts` (Test 4). |
+| **F** | **Audience Viewport IPC Flood & Occluded-Window Chromium Throttling** (`src/renderer/App.tsx`, `scripts/qa/qa_smartboard_soak.cjs`) | `sendLiveViewportToAudience` pushed `syncAudienceState` IPC synchronously on every pan/zoom frame. Separately, launching Presenter + Audience on a single display **without** `--disable-backgrounding-occluded-windows` reproduced an immediate **~25-second `requestAnimationFrame` stall** when Audience occluded Studio (Chromium window-occlusion throttling). | Coalesced `sendLiveViewportToAudience` to at most one IPC frame per animation frame (`audienceVpRafRef`, keeping latest `pendingAudienceVpRef`). On multi-display or overlapped Windows setups, preventing Audience from covering an un-minimized Studio window (or launching without occlusion throttling) avoids Chromium rAF pausing. |
+| **G** | **Concurrent Recovery File Writes** (`src/main/recoveryManager.ts`) | Overlapping `writeRecoverySnapshot` IPC calls for the same `docId` lacked per-document serialization chains. | Serialized `writeRecoverySnapshot` per `docId` via `recoveryWriteChains` alongside `settingsSaveChain`. |
+| **H** | **Free-Memory Resource Policy Oscillation** (`src/shared/resourcePolicy.ts`, `src/renderer/App.tsx`) | Without hysteresis near the free-RAM threshold, alternating allocations could flip between `low` (`128 MiB`) and `mid` (`256 MiB`) worker/cache tiers. | Added `evaluateResourcePolicyWithHysteresis` requiring a `2.25 GiB` free-memory band before promoting back up from `low`. Verified in `tests/smartBoardFreezeHardening.test.ts` (Test 5). |
+
+---
+
+## 3. Built-In Low-Overhead Flight Recorder & On-Site Windows Capture Kit
+
+To capture objective evidence if a venue hang recurs without changing normal teaching workflow or risking privacy:
+
+- **In-App Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`):**
+  - **Shared / Main / Renderer Modules:** [`src/shared/diagnostics.ts`](../src/shared/diagnostics.ts), [`src/main/flightRecorder.ts`](../src/main/flightRecorder.ts), [`src/renderer/diagnosticsClient.ts`](../src/renderer/diagnosticsClient.ts), wired through [`src/shared/ipc.ts`](../src/shared/ipc.ts), [`src/main/security/ipcAuthorization.ts`](../src/main/security/ipcAuthorization.ts), [`src/main/preload.ts`](../src/main/preload.ts), [`src/main/index.ts`](../src/main/index.ts), [`src/renderer/components/Dialogs.tsx`](../src/renderer/components/Dialogs.tsx), and [`src/renderer/App.tsx`](../src/renderer/App.tsx).
+  - **Zero Overhead When Disabled:** `startRendererDiagnostics` and IPC diagnostic streams remain inactive unless `SLIDEFLOW_DIAGNOSTICS=1` is set (`tests/flightRecorder.test.ts`: no-op verified).
+  - **Telemetry Captured When Enabled:** Node `monitorEventLoopDelay` (max/P95) and `eventLoopUtilization()`, slow IPC handlers `>= 100 ms`, Chromium `unresponsive`/`responsive`/`render-process-gone`/`child-process-gone`, renderer 1 Hz heartbeats (`PerformanceObserver('longtask')` counts `>=50/250/1000 ms`, rAF P95/max, passive pointer event counts with zero coordinates, `lastAutosaveMs`, `lastSlideNavLatencyMs`, DICOM store/worker depths), automatic incident stall detection (`> 2500 ms` threshold preserving pre-incident and post-recovery ring-buffer snapshots), and Settings buttons (**Mark Freeze Incident**, **Export Local Diagnostics**).
+  - **Privacy Guarantee:** Never captures slide text, images, pixel values, patient names, or keystrokes; redacts `/Users/<user>` and `C:\Users\<user>` paths (`redactSensitiveText` / `sanitizeDiagnosticValue`, verified in `tests/flightRecorder.test.ts` + live `qa_smartboard_soak.cjs`).
+- **On-Site Windows Lecture Launcher & Event Collector (Zero Internet, Zero Admin Required):**
+  - [`scripts/qa/Run-SlideFlow-SmartBoard-Diagnostics.bat`](../scripts/qa/Run-SlideFlow-SmartBoard-Diagnostics.bat): double-click batch script starting background process/GUI resource watcher + SlideFlow Studio with `SLIDEFLOW_DIAGNOSTICS=1`, then packaging desktop archive `SlideFlow-SmartBoard-Diagnostics-<timestamp>.zip` upon exit.
+  - [`scripts/qa/capture_smartboard_session.ps1`](../scripts/qa/capture_smartboard_session.ps1): records sanitized hardware snapshot (`session_host_info.json`) and 3s interval process-tree telemetry (`process_telemetry.jsonl`) including `WorkingSet64`, CPU, and Win32 `GetGuiResources` (`gdiObjects`/`userObjects`).
+  - [`scripts/qa/inspect_smartboard_windows_events.ps1`](../scripts/qa/inspect_smartboard_windows_events.ps1): extracts redacted Windows Event Log events (`Application` 1000/1001/1002 `AppHang`/`WER`, `System` `4101` Display TDR resets, `2004` ResourceExhaustion, `7/11/51/129/153` Disk resets, `17/18/19/47` WHEA), marking restricted channels explicitly as `UNAVAILABLE`.
+  - [`SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md`](./SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md): concise Arabic + English guide for lecture operators.
+
+---
+
+## 4. Reproduction & Post-Hardening Qualification Evidence (`e185d7d`)
+
+| Verification Check | Platform / Mode | Exact Observed Metrics | Status |
+|---|---|---|---|
+| `npm run typecheck` | Local ARM64 / CI Windows & Intel | `0` errors across renderer + electron | `PASS` |
+| `npm test` (`vitest`) | Local ARM64 / CI Windows & Intel | **`31 / 31` files, `241 / 241` tests** (`6.85s`), incl. `5` in `flightRecorder.test.ts` + `5` in `smartBoardFreezeHardening.test.ts` + `26` in `ipcSecurity.test.ts` | `PASS` |
+| `npm run build` + `smoke:electron` | macOS ARM64 (M1 8 GB) | Vite bundle `496.84 kB` (`127.87 kB` gzip); `loadWaitMs: 510`, `exceptions: []` | `PASS` |
+| `qa_smartboard_soak.cjs --mode=smoke` (`SLIDEFLOW_DIAGNOSTICS=1`) | macOS ARM64 (M1 8 GB, `low` policy, `21.24 s`, 5 fixtures, 3 rounds, Audience + Touch) | `42` nav steps: **P50 `31.4 ms`, P95 `33.4 ms`, Max `45.3 ms`**; `1,100` rAF frames: **P50 `16.7 ms`, P95 `17.7 ms`** (`9` frames `>50 ms`); `stallsOver2s: 0`, `stallsOver20s: 0`, `maxMainLoopMs: 481.3 ms`, `slowIpcCount: 8`, `exportedBundleRedacted: true`, `rawBundleCheckHasUserLeak: false`, `exceptions: []` | `PASS` |
+| `qa_resource_policy_bench.ts` | macOS ARM64 (M1, 540-slice 512×512 CT) | Decoded LRU reduced **`256 -> 128 MiB`**, open `867.59 -> 671.67 ms`, 80-slice restore P50 `2.326 ms` / P95 `4.609 ms`, `80/80` pixel markers preserved, `0/0` after close | `PASS` |
+| `package:mac:arm64` + `qa_macos_native_dmg.cjs` + `qa_full_product_ui.cjs --binary=...` | Native M1 ARM64 (`2.1.1-beta.1` packaged) | DMG `138,169,792 B` (unsigned ad-hoc), `0` exceptions; `7/7` Groups A–G `PASS`; 60-page PDF open **`1023.68 -> 505.19 ms`** | `PASS` |
+| GitHub CI `48319498039` — `Build & Verify (Windows x64)` | `windows-latest` (`win32 x64 10.0.26100`, `AMD EPYC 7763`, `15.99 GiB`, `SOFTWARE_SWIFTSHADER`) | NSIS `109,248,187 B`; `9/9` installer/shortcut/uninstall checks `true`; Cold Mid `1647.8 ms`, Warm Mid `900.36 ms`, Cold Low `988 ms`; **Mid (`2` workers, `256 MiB`, `267 CT`)**: open `1264.49 ms`, scrub P50/P95 `49.36 / 55.78 ms`, rAF P50/P95 `15.6 / 15.7 ms`, `0` dropped >33ms, MPR `427.98 ms`, Audience `996.83 ms` (`267/267`); **Low (`Mask 3`, `1` worker, `128 MiB`)**: `48 MR` open `531.53 ms` + MPR `345.59 ms` + Audience `951.7 ms` (`48/48`), `540 CT` open `3064.63 ms`, scrub P50/P95 `89.46 / 135.98 ms`, restore `353.14 ms` (`298` evict, `14` redecode), Audience `1266.98 ms` (`540/540`); `exceptions: []`, `failedChecks: []` | `PASS` |
+| GitHub CI `48319498039` — `Build & Verify (macOS Intel x64)` | `macos-15-intel` | `241/241` tests + `mac-x64` DMG/ZIP/blockmap (`macos-x64-release` `282,484,645` B) | `PASS` |
+| GitHub CI `48319498039` — `Build & Verify (macOS ARM64)` & `Merge Dual-Arch` | Hosted `macos-15` runner queue | `macos-15` auto-cancelled twice in GitHub queue (`15m03s` then `15m01s`, `stepCount: 0`); `Merge Dual-Arch` skipped. Local M1 native ARM64 DMG + packaged E2E verify `e185d7d` ARM64 cleanly. | `QUEUE-CANCELLED (Local M1 PASS)` |
+
+---
+
+## 5. Remaining External / Hardware Hypotheses & Next Step on Site
+
+Because offline M1 soak testing (`21s` smoke) and virtualized headless Windows CI (`SOFTWARE_SWIFTSHADER`) cannot exercise physical venue drivers or Windows workstation background software, the following environmental suspects can only be confirmed or ruled out by running `Run-SlideFlow-SmartBoard-Diagnostics.bat` on the lecture PC:
+
+1. **Windows Defender / Endpoint Antivirus On-Access Scans** holding handles during frequent autosave/recovery writes or large `.pptx`/`.dcm` reads (`writeRecoverySnapshot` + temp extract).
+2. **OneDrive / Cloud Folder Sync Locks** on Desktop/Documents decks during live teaching.
+3. **Display Driver TDR Timeout / Recovery (`System` Event ID `4101`)** when driving laptop + Smart Board + projector simultaneously (e.g., mixed HiDPI scaling or GPU reset taking 10–30s before self-recovering).
+4. **Windows Low-Memory / Pagefile Thrashing (`System` Event ID `2004`)** or GDI/USER handle pressure over a 2-hour session (`capture_smartboard_session.ps1` tracks both via `Win32_Process` + `GetGuiResources`).
+5. **Interactive Smart Board USB HID Touch/Pen Controller Stall or Port Reset** causing brief desktop/Chromium input queue stalls or dropped `pointerup` packets (now resilient to permanent lockout via bounded stylus lease, `4000ms` stale touch pruning, `onLostPointerCapture`, and `blur` reset).
+6. **Single-Display / Duplicate Mode Chromium Occlusion Throttling** if Audience covers an un-minimized Studio window while overlapping on one logical monitor.
+
+**Immediate On-Site Action:** Deploy via [`SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md`](./SMARTBOARD_DIAGNOSTICS_USER_GUIDE.md) and complete [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md) (`HW-1..HW-7`) on the physical lecture setup.

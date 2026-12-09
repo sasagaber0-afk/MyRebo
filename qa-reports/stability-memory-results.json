@@ -1,6 +1,6 @@
 {
-  "runId": "QA-FINAL-20261209T044512Z",
-  "generatedAt": "2026-12-09T04:45:12.439Z",
+  "runId": "QA-FINAL-20261209T143838Z",
+  "generatedAt": "2026-12-09T14:38:38.191Z",
   "environment": {
     "platform": "darwin",
     "arch": "arm64",
@@ -2106,14 +2106,14 @@
     }
   },
   "windowsProcessTreeMemory": {
-    "executedAt": "2026-12-09T04:36:57.205Z",
+    "executedAt": "2026-12-09T14:08:46.977Z",
     "memoryCollectionSucceeded": true,
     "hostHardware": {
-      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "cpuModel": "AMD EPYC 7763 64-Core Processor",
       "physicalCores": 2,
       "logicalProcessors": 4,
       "totalMemoryGb": 15.99,
-      "freeMemoryGb": 13.07,
+      "freeMemoryGb": 13.16,
       "osCaption": "Microsoft Windows Server 2025 Datacenter",
       "osBuild": "26100"
     },
@@ -2121,39 +2121,39 @@
       "mode": "SIMULATED_RESOURCE_PROFILE",
       "idleProcessTree": {
         "processCount": 4,
-        "totalRssMb": 364.76,
-        "mainMb": 113.43,
-        "rendererMb": 130.94,
-        "gpuMb": 74.05,
-        "utilityMb": 46.33
+        "totalRssMb": 359.67,
+        "mainMb": 113.36,
+        "rendererMb": 130.54,
+        "gpuMb": 70.63,
+        "utilityMb": 45.14
       },
       "medium267Memory": {
         "loadedProcessTree": {
           "processCount": 4,
-          "totalRssMb": 683,
-          "mainMb": 125.03,
-          "rendererMb": 431.32,
-          "gpuMb": 79.84,
-          "utilityMb": 46.81
+          "totalRssMb": 684.97,
+          "mainMb": 124.27,
+          "rendererMb": 439.14,
+          "gpuMb": 76.7,
+          "utilityMb": 44.86
         },
         "afterCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 643.73,
-          "mainMb": 125.04,
-          "rendererMb": 396.14,
-          "gpuMb": 75.75,
-          "utilityMb": 46.8
+          "totalRssMb": 650.94,
+          "mainMb": 124.27,
+          "rendererMb": 406.26,
+          "gpuMb": 75.84,
+          "utilityMb": 44.57
         },
         "afterReopenCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 697.8,
-          "mainMb": 159.09,
-          "rendererMb": 417.27,
-          "gpuMb": 74.86,
-          "utilityMb": 46.59
+          "totalRssMb": 472.55,
+          "mainMb": 132.77,
+          "rendererMb": 225.61,
+          "gpuMb": 70.32,
+          "utilityMb": 43.85
         },
-        "loadedV8HeapMb": 13.62,
-        "afterCloseV8HeapMb": 22.68,
+        "loadedV8HeapMb": 13.66,
+        "afterCloseV8HeapMb": 22.93,
         "afterCloseStore": {
           "sliceCount": 0,
           "rawFileCount": 0,
@@ -2185,39 +2185,39 @@
       },
       "idleProcessTree": {
         "processCount": 4,
-        "totalRssMb": 362.43,
-        "mainMb": 113.93,
-        "rendererMb": 132.77,
-        "gpuMb": 70.27,
-        "utilityMb": 45.45
+        "totalRssMb": 361.56,
+        "mainMb": 114.32,
+        "rendererMb": 131.25,
+        "gpuMb": 70.7,
+        "utilityMb": 45.29
       },
       "small48Memory": {
         "loadedProcessTree": {
           "processCount": 4,
-          "totalRssMb": 444.67,
-          "mainMb": 119.98,
-          "rendererMb": 204.81,
-          "gpuMb": 74.25,
-          "utilityMb": 45.62
+          "totalRssMb": 434.1,
+          "mainMb": 122.8,
+          "rendererMb": 193.41,
+          "gpuMb": 72.44,
+          "utilityMb": 45.45
         },
         "afterCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 431.88,
-          "mainMb": 119.98,
-          "rendererMb": 195.98,
-          "gpuMb": 70.3,
-          "utilityMb": 45.62
+          "totalRssMb": 432.71,
+          "mainMb": 122.8,
+          "rendererMb": 193.57,
+          "gpuMb": 70.88,
+          "utilityMb": 45.45
         },
         "afterReopenCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 439.94,
-          "mainMb": 121.29,
-          "rendererMb": 203.17,
-          "gpuMb": 69.86,
-          "utilityMb": 45.62
+          "totalRssMb": 428.7,
+          "mainMb": 121.75,
+          "rendererMb": 193.8,
+          "gpuMb": 67.64,
+          "utilityMb": 45.5
         },
-        "loadedV8HeapMb": 6.81,
-        "afterCloseV8HeapMb": 15.58,
+        "loadedV8HeapMb": 7.25,
+        "afterCloseV8HeapMb": 16.34,
         "afterCloseStore": {
           "sliceCount": 0,
           "rawFileCount": 0,
@@ -2242,30 +2242,30 @@
       "eviction540Memory": {
         "loadedProcessTree": {
           "processCount": 4,
-          "totalRssMb": 798.85,
-          "mainMb": 129.48,
-          "rendererMb": 555.16,
-          "gpuMb": 68.57,
-          "utilityMb": 45.64
+          "totalRssMb": 826.68,
+          "mainMb": 130.44,
+          "rendererMb": 563.06,
+          "gpuMb": 87.66,
+          "utilityMb": 45.52
         },
         "afterCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 556.52,
-          "mainMb": 129.48,
-          "rendererMb": 311.83,
-          "gpuMb": 69.57,
-          "utilityMb": 45.64
+          "totalRssMb": 557.4,
+          "mainMb": 130.45,
+          "rendererMb": 310.29,
+          "gpuMb": 71.39,
+          "utilityMb": 45.28
         },
         "afterReopenCloseProcessTree": {
           "processCount": 4,
-          "totalRssMb": 935.95,
-          "mainMb": 142.49,
-          "rendererMb": 679.2,
-          "gpuMb": 69.11,
-          "utilityMb": 45.14
+          "totalRssMb": 935.63,
+          "mainMb": 129.42,
+          "rendererMb": 692.94,
+          "gpuMb": 69.73,
+          "utilityMb": 43.53
         },
-        "loadedV8HeapMb": 16.02,
-        "afterCloseV8HeapMb": 9.63,
+        "loadedV8HeapMb": 24.79,
+        "afterCloseV8HeapMb": 9.66,
         "afterCloseStore": {
           "sliceCount": 0,
           "rawFileCount": 0,
@@ -2274,9 +2274,9 @@
           "rawBytesTotal": 0,
           "maxRawBytes": 67108864,
           "maxRawBytesPerDoc": 33554432,
-          "evictionCount": 300,
+          "evictionCount": 298,
           "rawEvictionCount": 0,
-          "redecodeCount": 16,
+          "redecodeCount": 14,
           "inFlightCount": 0,
           "sourceDocCount": 0,
           "indexedSliceCount": 0

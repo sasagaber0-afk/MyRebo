@@ -1,17 +1,17 @@
 {
-  "executedAt": "2026-12-09T04:36:57.205Z",
+  "executedAt": "2026-12-09T14:08:46.977Z",
   "osPlatform": "win32 x64 10.0.26100",
   "hostHardware": {
-    "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+    "cpuModel": "AMD EPYC 7763 64-Core Processor",
     "physicalCores": 2,
     "logicalProcessors": 4,
     "totalMemoryGb": 15.99,
-    "freeMemoryGb": 13.07,
+    "freeMemoryGb": 13.16,
     "osCaption": "Microsoft Windows Server 2025 Datacenter",
     "osBuild": "26100"
   },
   "installerFile": "SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe",
-  "installerBytes": 109242592,
+  "installerBytes": 109248187,
   "appVersion": "2.1.1-beta.1",
   "launchMode": "gpu",
   "gpuInfo": {
@@ -51,16 +51,16 @@
     "tempCleanupSucceeded": true
   },
   "startupMs": {
-    "coldMidMs": 2171.24,
-    "warmMidMs": 644.32,
-    "coldLowMs": 644.4
+    "coldMidMs": 1647.8,
+    "warmMidMs": 900.36,
+    "coldLowMs": 988
   },
   "singleFileChecks": {
-    "pptxOpenMs": 253.46,
+    "pptxOpenMs": 307.34,
     "pptxRendered": true,
-    "pdfOpenMs": 253.25,
+    "pdfOpenMs": 400.13,
     "pdfRendered": true,
-    "singleDicomOpenMs": 252.74,
+    "singleDicomOpenMs": 272.32,
     "dicomSingleRendered": true,
     "recoveryFound": true,
     "persistedShowDiagnostics": true
@@ -68,8 +68,8 @@
   "stressPreflight": {
     "requested": true,
     "eligible": true,
-    "freeDiskGb": 25.56,
-    "freeRamGb": 12.71,
+    "freeDiskGb": 28.66,
+    "freeRamGb": 12.8,
     "generated": true
   },
   "profiles": {
@@ -89,7 +89,7 @@
         "maxEnsureConcurrency": 3,
         "cpuCores": 4,
         "totalMemoryGb": 15.99,
-        "freeMemoryGb": 12.55
+        "freeMemoryGb": 12.5
       },
       "workerConfig": {
         "workerCount": 0,
@@ -104,36 +104,36 @@
       },
       "idleProcessTree": {
         "processCount": 4,
-        "totalRssMb": 364.76,
-        "mainMb": 113.43,
-        "rendererMb": 130.94,
-        "gpuMb": 74.05,
-        "utilityMb": 46.33
+        "totalRssMb": 359.67,
+        "mainMb": 113.36,
+        "rendererMb": 130.54,
+        "gpuMb": 70.63,
+        "utilityMb": 45.14
       },
       "medium267Series": {
         "passed": true,
         "expectedSlides": 267,
-        "openMs": 959.91,
+        "openMs": 1264.49,
         "firstMidLast": {
-          "first": 20.2,
-          "mid": 44.2,
-          "last": 25.3
+          "first": 24.2,
+          "mid": 35.1,
+          "last": 28.8
         },
         "scrubLatencyMs": {
           "count": 20,
-          "minMs": 25.09,
-          "p50Ms": 34.47,
-          "p95Ms": 45.28,
-          "maxMs": 51.3,
-          "meanMs": 34.63
+          "minMs": 45.24,
+          "p50Ms": 49.36,
+          "p95Ms": 55.78,
+          "maxMs": 57.25,
+          "meanMs": 49.7
         },
         "rafFrameTimeMs": {
-          "count": 59,
-          "minMs": -5.01,
+          "count": 70,
+          "minMs": -5.27,
           "p50Ms": 15.6,
           "p95Ms": 15.7,
-          "maxMs": 15.7,
-          "meanMs": 15.12
+          "maxMs": 31.3,
+          "meanMs": 15.39
         },
         "droppedFrames33ms": 0,
         "droppedFrames50ms": 0,
@@ -152,13 +152,13 @@
           "tested": true,
           "passed": true,
           "canvasesFound": 270,
-          "buildMs": 387.35,
+          "buildMs": 427.98,
           "volumeCountWhileOpen": 1,
           "volumeCountAfterClose": 0
         },
         "audienceSync": {
           "ok": true,
-          "syncMs": 904.37,
+          "syncMs": 996.83,
           "verifiedFiles": 267,
           "expectedSlides": 267,
           "audLastSlide": 266,
@@ -177,7 +177,7 @@
             "maxEnsureConcurrency": 3,
             "cpuCores": 4,
             "totalMemoryGb": 15.99,
-            "freeMemoryGb": 12.22
+            "freeMemoryGb": 12.23
           },
           "audExceptions": []
         },
@@ -186,30 +186,30 @@
         "memory": {
           "loadedProcessTree": {
             "processCount": 4,
-            "totalRssMb": 683,
-            "mainMb": 125.03,
-            "rendererMb": 431.32,
-            "gpuMb": 79.84,
-            "utilityMb": 46.81
+            "totalRssMb": 684.97,
+            "mainMb": 124.27,
+            "rendererMb": 439.14,
+            "gpuMb": 76.7,
+            "utilityMb": 44.86
           },
           "afterCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 643.73,
-            "mainMb": 125.04,
-            "rendererMb": 396.14,
-            "gpuMb": 75.75,
-            "utilityMb": 46.8
+            "totalRssMb": 650.94,
+            "mainMb": 124.27,
+            "rendererMb": 406.26,
+            "gpuMb": 75.84,
+            "utilityMb": 44.57
           },
           "afterReopenCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 697.8,
-            "mainMb": 159.09,
-            "rendererMb": 417.27,
-            "gpuMb": 74.86,
-            "utilityMb": 46.59
+            "totalRssMb": 472.55,
+            "mainMb": 132.77,
+            "rendererMb": 225.61,
+            "gpuMb": 70.32,
+            "utilityMb": 43.85
           },
-          "loadedV8HeapMb": 13.62,
-          "afterCloseV8HeapMb": 22.68,
+          "loadedV8HeapMb": 13.66,
+          "afterCloseV8HeapMb": 22.93,
           "afterCloseStore": {
             "sliceCount": 0,
             "rawFileCount": 0,
@@ -253,7 +253,7 @@
         "maxEnsureConcurrency": 2,
         "cpuCores": 4,
         "totalMemoryGb": 15.99,
-        "freeMemoryGb": 12.56
+        "freeMemoryGb": 12.77
       },
       "workerConfig": {
         "workerCount": 0,
@@ -268,36 +268,36 @@
       },
       "idleProcessTree": {
         "processCount": 4,
-        "totalRssMb": 362.43,
-        "mainMb": 113.93,
-        "rendererMb": 132.77,
-        "gpuMb": 70.27,
-        "utilityMb": 45.45
+        "totalRssMb": 361.56,
+        "mainMb": 114.32,
+        "rendererMb": 131.25,
+        "gpuMb": 70.7,
+        "utilityMb": 45.29
       },
       "small48MprSeries": {
         "passed": true,
         "expectedSlides": 48,
-        "openMs": 387.44,
+        "openMs": 531.53,
         "firstMidLast": {
-          "first": 16.7,
-          "mid": 17.4,
-          "last": 15
+          "first": 16.2,
+          "mid": 35.3,
+          "last": 22.6
         },
         "scrubLatencyMs": {
           "count": 20,
-          "minMs": 13.14,
-          "p50Ms": 23.86,
-          "p95Ms": 41.48,
-          "maxMs": 54.77,
-          "meanMs": 27.24
+          "minMs": 11.34,
+          "p50Ms": 28.06,
+          "p95Ms": 36.64,
+          "maxMs": 38.55,
+          "meanMs": 27.26
         },
         "rafFrameTimeMs": {
-          "count": 48,
-          "minMs": -2.81,
+          "count": 47,
+          "minMs": -2.17,
           "p50Ms": 15.6,
           "p95Ms": 15.7,
           "maxMs": 15.7,
-          "meanMs": 14.98
+          "meanMs": 15.07
         },
         "droppedFrames33ms": 0,
         "droppedFrames50ms": 0,
@@ -316,13 +316,13 @@
           "tested": true,
           "passed": true,
           "canvasesFound": 51,
-          "buildMs": 333.41,
+          "buildMs": 345.59,
           "volumeCountWhileOpen": 1,
           "volumeCountAfterClose": 0
         },
         "audienceSync": {
           "ok": true,
-          "syncMs": 874.12,
+          "syncMs": 951.7,
           "verifiedFiles": 48,
           "expectedSlides": 48,
           "audLastSlide": 47,
@@ -340,7 +340,7 @@
             "maxEnsureConcurrency": 2,
             "cpuCores": 4,
             "totalMemoryGb": 15.99,
-            "freeMemoryGb": 12.45
+            "freeMemoryGb": 12.7
           },
           "audExceptions": []
         },
@@ -349,30 +349,30 @@
         "memory": {
           "loadedProcessTree": {
             "processCount": 4,
-            "totalRssMb": 444.67,
-            "mainMb": 119.98,
-            "rendererMb": 204.81,
-            "gpuMb": 74.25,
-            "utilityMb": 45.62
+            "totalRssMb": 434.1,
+            "mainMb": 122.8,
+            "rendererMb": 193.41,
+            "gpuMb": 72.44,
+            "utilityMb": 45.45
           },
           "afterCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 431.88,
-            "mainMb": 119.98,
-            "rendererMb": 195.98,
-            "gpuMb": 70.3,
-            "utilityMb": 45.62
+            "totalRssMb": 432.71,
+            "mainMb": 122.8,
+            "rendererMb": 193.57,
+            "gpuMb": 70.88,
+            "utilityMb": 45.45
           },
           "afterReopenCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 439.94,
-            "mainMb": 121.29,
-            "rendererMb": 203.17,
-            "gpuMb": 69.86,
-            "utilityMb": 45.62
+            "totalRssMb": 428.7,
+            "mainMb": 121.75,
+            "rendererMb": 193.8,
+            "gpuMb": 67.64,
+            "utilityMb": 45.5
           },
-          "loadedV8HeapMb": 6.81,
-          "afterCloseV8HeapMb": 15.58,
+          "loadedV8HeapMb": 7.25,
+          "afterCloseV8HeapMb": 16.34,
           "afterCloseStore": {
             "sliceCount": 0,
             "rawFileCount": 0,
@@ -398,30 +398,30 @@
       "evictionSeries": {
         "passed": true,
         "expectedSlides": 540,
-        "openMs": 2374.5,
+        "openMs": 3064.63,
         "firstMidLast": {
-          "first": 24.4,
-          "mid": 88.2,
-          "last": 27.9
+          "first": 38.3,
+          "mid": 137.1,
+          "last": 37.5
         },
         "scrubLatencyMs": {
           "count": 20,
-          "minMs": 57.43,
-          "p50Ms": 70.55,
-          "p95Ms": 116.05,
-          "maxMs": 132.1,
-          "meanMs": 78.84
+          "minMs": 72.96,
+          "p50Ms": 89.46,
+          "p95Ms": 135.98,
+          "maxMs": 148.66,
+          "meanMs": 95.22
         },
         "rafFrameTimeMs": {
-          "count": 93,
-          "minMs": -40.3,
-          "p50Ms": 15.6,
-          "p95Ms": 31.3,
-          "maxMs": 62.5,
-          "meanMs": 18.89
+          "count": 104,
+          "minMs": -38.2,
+          "p50Ms": 15.7,
+          "p95Ms": 31.4,
+          "maxMs": 78.2,
+          "meanMs": 21.42
         },
-        "droppedFrames33ms": 4,
-        "droppedFrames50ms": 2,
+        "droppedFrames33ms": 5,
+        "droppedFrames50ms": 1,
         "wlInvertChanged": true,
         "thumbnails": {
           "totalThumbCanvases": 540,
@@ -430,7 +430,7 @@
         "evictionCheck": {
           "tested": true,
           "passed": true,
-          "evictionCountBefore": 298,
+          "evictionCountBefore": 297,
           "store": {
             "sliceCount": 256,
             "rawFileCount": 16,
@@ -439,22 +439,22 @@
             "rawBytesTotal": 8396536,
             "maxRawBytes": 67108864,
             "maxRawBytesPerDoc": 33554432,
-            "evictionCount": 300,
+            "evictionCount": 298,
             "rawEvictionCount": 0,
-            "redecodeCount": 16,
+            "redecodeCount": 14,
             "inFlightCount": 0,
             "sourceDocCount": 1,
             "indexedSliceCount": 540
           },
-          "restoreMs": 254.61,
+          "restoreMs": 353.14,
           "rev0": {
             "ok": true,
-            "ms": 22.3,
+            "ms": 33.2,
             "uniqueLumas": 69
           },
           "rev5": {
             "ok": true,
-            "ms": 23.5,
+            "ms": 32.2,
             "uniqueLumas": 69
           }
         },
@@ -466,7 +466,7 @@
         },
         "audienceSync": {
           "ok": true,
-          "syncMs": 1090.56,
+          "syncMs": 1266.98,
           "verifiedFiles": 540,
           "expectedSlides": 540,
           "audLastSlide": 539,
@@ -484,7 +484,7 @@
             "maxEnsureConcurrency": 2,
             "cpuCores": 4,
             "totalMemoryGb": 15.99,
-            "freeMemoryGb": 12.25
+            "freeMemoryGb": 12.5
           },
           "audExceptions": []
         },
@@ -493,30 +493,30 @@
         "memory": {
           "loadedProcessTree": {
             "processCount": 4,
-            "totalRssMb": 798.85,
-            "mainMb": 129.48,
-            "rendererMb": 555.16,
-            "gpuMb": 68.57,
-            "utilityMb": 45.64
+            "totalRssMb": 826.68,
+            "mainMb": 130.44,
+            "rendererMb": 563.06,
+            "gpuMb": 87.66,
+            "utilityMb": 45.52
           },
           "afterCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 556.52,
-            "mainMb": 129.48,
-            "rendererMb": 311.83,
-            "gpuMb": 69.57,
-            "utilityMb": 45.64
+            "totalRssMb": 557.4,
+            "mainMb": 130.45,
+            "rendererMb": 310.29,
+            "gpuMb": 71.39,
+            "utilityMb": 45.28
           },
           "afterReopenCloseProcessTree": {
             "processCount": 4,
-            "totalRssMb": 935.95,
-            "mainMb": 142.49,
-            "rendererMb": 679.2,
-            "gpuMb": 69.11,
-            "utilityMb": 45.14
+            "totalRssMb": 935.63,
+            "mainMb": 129.42,
+            "rendererMb": 692.94,
+            "gpuMb": 69.73,
+            "utilityMb": 43.53
           },
-          "loadedV8HeapMb": 16.02,
-          "afterCloseV8HeapMb": 9.63,
+          "loadedV8HeapMb": 24.79,
+          "afterCloseV8HeapMb": 9.66,
           "afterCloseStore": {
             "sliceCount": 0,
             "rawFileCount": 0,
@@ -525,9 +525,9 @@
             "rawBytesTotal": 0,
             "maxRawBytes": 67108864,
             "maxRawBytesPerDoc": 33554432,
-            "evictionCount": 300,
+            "evictionCount": 298,
             "rawEvictionCount": 0,
-            "redecodeCount": 16,
+            "redecodeCount": 14,
             "inFlightCount": 0,
             "sourceDocCount": 0,
             "indexedSliceCount": 0

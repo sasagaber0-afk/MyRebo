@@ -1,8 +1,8 @@
 {
-  "runId": "QA-FINAL-20261209T044512Z",
-  "generatedAt": "2026-12-09T04:45:12.439Z",
-  "gitBranch": "qa/windows-performance-and-release-closure",
-  "gitCommit": "58e8bb8",
+  "runId": "QA-FINAL-20261209T143838Z",
+  "generatedAt": "2026-12-09T14:38:38.191Z",
+  "gitBranch": "fix/smartboard-freeze-and-performance",
+  "gitCommit": "e185d7d",
   "gitWorkingTreeDirty": true,
   "independentOracle": {
     "pydicomVersion": "3.0.2",
@@ -16,77 +16,84 @@
       "cmd": "npm run typecheck",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on 58e8bb8"
+      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on e185d7d"
     },
     {
       "name": "npm test",
       "cmd": "npm test",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "29/29 files, 231/231 tests PASS (5.92s) on 58e8bb8"
+      "summary": "31/31 files, 241/241 tests PASS (6.85s) on e185d7d (incl. flightRecorder 5/5 & smartBoardFreezeHardening 5/5)"
     },
     {
       "name": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
       "cmd": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "vite build + tsc electron + SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,167,234 B) PASS on M1 (58e8bb8)"
+      "summary": "vite build (index-Cl184WCc.js 496.84 kB / 127.87 kB gzip) + SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,169,792 B) PASS on M1 (e185d7d)"
     },
     {
       "name": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "cmd": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=477, 0 exceptions) on 58e8bb8"
+      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=510, 0 exceptions) on e185d7d"
     },
     {
       "name": "node scripts/qa/qa_macos_native_dmg.cjs",
       "cmd": "node scripts/qa/qa_macos_native_dmg.cjs",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "Native M1 ARM64 DMG (2.1.1-beta.1 arm64) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions)"
+      "summary": "Native M1 ARM64 DMG (2.1.1-beta.1 arm64, 138,169,792 B) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions)"
     },
     {
       "name": "node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64",
       "cmd": "node scripts/qa/qa_full_product_ui.cjs --binary=\"release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio\"",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 0 exceptions across 2 runs"
+      "summary": "Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 60p PDF open 505.19 ms, 0 exceptions across 2 runs"
     },
     {
       "name": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
       "cmd": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved"
+      "summary": "540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved, 0/0 after close"
     },
     {
-      "name": "GitHub Actions CI Run 48229410570 (windows-latest)",
-      "cmd": "gh run view 48229410570 (Build & Verify Windows x64)",
+      "name": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke",
+      "cmd": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "231/231 tests + NSIS EXE + ci_verify_windows_native.cjs (Mid 267 CT + Low 48 MPR + Low 540 eviction + Audience + Shortcuts + Uninstall + Win32_Process memory, ANGLE SwiftShader, 0 exceptions)"
+      "summary": "Smart Board multi-modal soak PASS (42 nav P50/P95=31.4/33.4 ms, 1100 rAF P50/P95=16.7/17.7 ms, stallsOver2s=0, maxMainLoopMs=481.3, slowIpcCount=8, redacted bundle 0 user leaks, 0 exceptions)"
     },
     {
-      "name": "GitHub Actions CI Run 48229410570 (macos-15 ARM64)",
-      "cmd": "gh run view 48229410570 (Build & Verify macOS ARM64)",
+      "name": "GitHub Actions CI Run 48319498039 (windows-latest)",
+      "cmd": "gh run view 48319498039 (Build & Verify Windows x64)",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "231/231 tests + macOS arm64 DMG/ZIP/blockmap + verifyReleaseArtifacts PASS on hosted macos-15"
+      "summary": "241/241 tests + NSIS 109,248,187 B + ci_verify_windows_native.cjs PASS (Mid 267 CT+MPR+Audience + Low Affinity-3 48 MR+MPR & 540 eviction+Audience, 9/9 installer checks, Win32_Process RSS, ANGLE SwiftShader, 0 exceptions)"
     },
     {
-      "name": "GitHub Actions CI Run 48229410570 (macos-15-intel)",
-      "cmd": "gh run view 48229410570 (Build & Verify macOS Intel x64)",
+      "name": "GitHub Actions CI Run 48319498039 (macos-15-intel)",
+      "cmd": "gh run view 48319498039 (Build & Verify macOS Intel x64)",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "231/231 tests (3-attempt npm ci retry) + macOS x64 DMG/ZIP/blockmap + verifyReleaseArtifacts PASS on macos-15-intel"
+      "summary": "241/241 tests + macOS x64 DMG/ZIP/blockmap (macos-x64-release 282,484,645 B) + verifyReleaseArtifacts PASS on macos-15-intel"
     },
     {
-      "name": "GitHub Actions CI Run 48229410570 (Merge Dual-Arch)",
-      "cmd": "gh run view 48229410570 (Merge Dual-Arch macOS YML & Verify All Artifacts)",
-      "exitCode": 0,
-      "status": "PASS",
-      "summary": "Merged beta-mac.yml + SHA256SUMS + combined-release-bundle (663,184,725 B) PASS"
+      "name": "GitHub Actions CI Run 48319498039 (macos-15 ARM64)",
+      "cmd": "gh run view 48319498039 (Build & Verify macOS ARM64)",
+      "exitCode": 1,
+      "status": "QUEUE-CANCELLED",
+      "summary": "Hosted macos-15 runner auto-cancelled twice after ~15m queue timeout with stepCount=0 (infra queue issue; local M1 native arm64 DMG + packaged E2E verified on e185d7d; prior green ARM64 CI in Run 48229410570)"
+    },
+    {
+      "name": "GitHub Actions CI Run 48319498039 (Merge Dual-Arch)",
+      "cmd": "gh run view 48319498039 (Merge Dual-Arch macOS YML & Verify All Artifacts)",
+      "exitCode": 1,
+      "status": "SKIPPED",
+      "summary": "Skipped due to hosted macos-15 runner queue timeout; prior 4/4 green Merge Dual-Arch (combined-release-bundle 663,184,725 B) verified in Run 48229410570"
     }
   ],
   "differentialValidation": {
@@ -6994,7 +7001,7 @@
     }
   },
   "fullProductUi": {
-    "executedAt": "2026-12-09T04:32:25.331Z",
+    "executedAt": "2026-12-09T14:03:09.779Z",
     "appVersion": "2.1.1-beta.1",
     "binaryMode": "packaged-release",
     "platform": "darwin arm64",
@@ -7006,7 +7013,7 @@
             "name": "A1_pptx_open_navigation_arabic_search",
             "status": "PASS",
             "details": {
-              "pptxOpenMs": 931.83,
+              "pptxOpenMs": 3091.26,
               "pptxSlides": 4,
               "pptxCanvas": 1,
               "afterNextIdx": 1,
@@ -7023,7 +7030,7 @@
             "name": "A2_multipage_arabic_pdf_search_and_norm",
             "status": "PASS",
             "details": {
-              "arPdfOpenMs": 1005.16,
+              "arPdfOpenMs": 2330.54,
               "pdfSearchStats": {
                 "foundBar": true,
                 "arMatched": true,
@@ -7037,7 +7044,7 @@
             "name": "A3_large_60page_pdf_open_and_jump",
             "status": "PASS",
             "details": {
-              "pdf60OpenMs": 1023.68,
+              "pdf60OpenMs": 505.19,
               "pdf60Idx": 59,
               "openDocCount": 4
             }
@@ -7047,7 +7054,7 @@
             "status": "PASS",
             "details": {
               "openDocCount": 4,
-              "activeDocId": "pdfdoc_mxfmtmy3_2q_mga5",
+              "activeDocId": "pdfdoc_mxg77pao_2q_el5g",
               "hasToastOrMsg": true
             }
           }
@@ -7093,13 +7100,13 @@
                 }
               ],
               "undoEnabledAfterDraw": true,
-              "digestBeforeDraw": 2582901831,
-              "digestAfterDraw": 3067270114,
+              "digestBeforeDraw": 1691622692,
+              "digestAfterDraw": 4239477184,
               "lockBlockedMsg": true,
-              "digestAfterLockedAttempt": 3067270114,
+              "digestAfterLockedAttempt": 4239477184,
               "anatomyHiddenToggle": true,
-              "digestWhileHidden": 115631154,
-              "digestAfterShow": 3067270114,
+              "digestWhileHidden": 3728755343,
+              "digestAfterShow": 4239477184,
               "redoEnabledAfterUndo": true,
               "baPressed": "true"
             }
@@ -7305,9 +7312,9 @@
     "overallStatus": "PASS"
   },
   "macosNativeDmg": {
-    "executedAt": "2026-12-09T04:32:24.757Z",
+    "executedAt": "2026-12-09T14:03:08.508Z",
     "dmgFile": "SlideFlow-Studio-2.1.1-beta.1-arm64.dmg",
-    "dmgBytes": 138167747,
+    "dmgBytes": 138169792,
     "appVersion": "2.1.1-beta.1",
     "appArch": "arm64",
     "codesignStatus": [
@@ -7337,19 +7344,19 @@
     "status": "PASS"
   },
   "windowsNativeCi": {
-    "executedAt": "2026-12-09T04:36:57.205Z",
+    "executedAt": "2026-12-09T14:08:46.977Z",
     "osPlatform": "win32 x64 10.0.26100",
     "hostHardware": {
-      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "cpuModel": "AMD EPYC 7763 64-Core Processor",
       "physicalCores": 2,
       "logicalProcessors": 4,
       "totalMemoryGb": 15.99,
-      "freeMemoryGb": 13.07,
+      "freeMemoryGb": 13.16,
       "osCaption": "Microsoft Windows Server 2025 Datacenter",
       "osBuild": "26100"
     },
     "installerFile": "SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe",
-    "installerBytes": 109242592,
+    "installerBytes": 109248187,
     "appVersion": "2.1.1-beta.1",
     "launchMode": "gpu",
     "gpuInfo": {
@@ -7389,16 +7396,16 @@
       "tempCleanupSucceeded": true
     },
     "startupMs": {
-      "coldMidMs": 2171.24,
-      "warmMidMs": 644.32,
-      "coldLowMs": 644.4
+      "coldMidMs": 1647.8,
+      "warmMidMs": 900.36,
+      "coldLowMs": 988
     },
     "singleFileChecks": {
-      "pptxOpenMs": 253.46,
+      "pptxOpenMs": 307.34,
       "pptxRendered": true,
-      "pdfOpenMs": 253.25,
+      "pdfOpenMs": 400.13,
       "pdfRendered": true,
-      "singleDicomOpenMs": 252.74,
+      "singleDicomOpenMs": 272.32,
       "dicomSingleRendered": true,
       "recoveryFound": true,
       "persistedShowDiagnostics": true
@@ -7406,8 +7413,8 @@
     "stressPreflight": {
       "requested": true,
       "eligible": true,
-      "freeDiskGb": 25.56,
-      "freeRamGb": 12.71,
+      "freeDiskGb": 28.66,
+      "freeRamGb": 12.8,
       "generated": true
     },
     "profiles": {
@@ -7427,7 +7434,7 @@
           "maxEnsureConcurrency": 3,
           "cpuCores": 4,
           "totalMemoryGb": 15.99,
-          "freeMemoryGb": 12.55
+          "freeMemoryGb": 12.5
         },
         "workerConfig": {
           "workerCount": 0,
@@ -7442,36 +7449,36 @@
         },
         "idleProcessTree": {
           "processCount": 4,
-          "totalRssMb": 364.76,
-          "mainMb": 113.43,
-          "rendererMb": 130.94,
-          "gpuMb": 74.05,
-          "utilityMb": 46.33
+          "totalRssMb": 359.67,
+          "mainMb": 113.36,
+          "rendererMb": 130.54,
+          "gpuMb": 70.63,
+          "utilityMb": 45.14
         },
         "medium267Series": {
           "passed": true,
           "expectedSlides": 267,
-          "openMs": 959.91,
+          "openMs": 1264.49,
           "firstMidLast": {
-            "first": 20.2,
-            "mid": 44.2,
-            "last": 25.3
+            "first": 24.2,
+            "mid": 35.1,
+            "last": 28.8
           },
           "scrubLatencyMs": {
             "count": 20,
-            "minMs": 25.09,
-            "p50Ms": 34.47,
-            "p95Ms": 45.28,
-            "maxMs": 51.3,
-            "meanMs": 34.63
+            "minMs": 45.24,
+            "p50Ms": 49.36,
+            "p95Ms": 55.78,
+            "maxMs": 57.25,
+            "meanMs": 49.7
           },
           "rafFrameTimeMs": {
-            "count": 59,
-            "minMs": -5.01,
+            "count": 70,
+            "minMs": -5.27,
             "p50Ms": 15.6,
             "p95Ms": 15.7,
-            "maxMs": 15.7,
-            "meanMs": 15.12
+            "maxMs": 31.3,
+            "meanMs": 15.39
           },
           "droppedFrames33ms": 0,
           "droppedFrames50ms": 0,
@@ -7490,13 +7497,13 @@
             "tested": true,
             "passed": true,
             "canvasesFound": 270,
-            "buildMs": 387.35,
+            "buildMs": 427.98,
             "volumeCountWhileOpen": 1,
             "volumeCountAfterClose": 0
           },
           "audienceSync": {
             "ok": true,
-            "syncMs": 904.37,
+            "syncMs": 996.83,
             "verifiedFiles": 267,
             "expectedSlides": 267,
             "audLastSlide": 266,
@@ -7515,7 +7522,7 @@
               "maxEnsureConcurrency": 3,
               "cpuCores": 4,
               "totalMemoryGb": 15.99,
-              "freeMemoryGb": 12.22
+              "freeMemoryGb": 12.23
             },
             "audExceptions": []
           },
@@ -7524,30 +7531,30 @@
           "memory": {
             "loadedProcessTree": {
               "processCount": 4,
-              "totalRssMb": 683,
-              "mainMb": 125.03,
-              "rendererMb": 431.32,
-              "gpuMb": 79.84,
-              "utilityMb": 46.81
+              "totalRssMb": 684.97,
+              "mainMb": 124.27,
+              "rendererMb": 439.14,
+              "gpuMb": 76.7,
+              "utilityMb": 44.86
             },
             "afterCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 643.73,
-              "mainMb": 125.04,
-              "rendererMb": 396.14,
-              "gpuMb": 75.75,
-              "utilityMb": 46.8
+              "totalRssMb": 650.94,
+              "mainMb": 124.27,
+              "rendererMb": 406.26,
+              "gpuMb": 75.84,
+              "utilityMb": 44.57
             },
             "afterReopenCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 697.8,
-              "mainMb": 159.09,
-              "rendererMb": 417.27,
-              "gpuMb": 74.86,
-              "utilityMb": 46.59
+              "totalRssMb": 472.55,
+              "mainMb": 132.77,
+              "rendererMb": 225.61,
+              "gpuMb": 70.32,
+              "utilityMb": 43.85
             },
-            "loadedV8HeapMb": 13.62,
-            "afterCloseV8HeapMb": 22.68,
+            "loadedV8HeapMb": 13.66,
+            "afterCloseV8HeapMb": 22.93,
             "afterCloseStore": {
               "sliceCount": 0,
               "rawFileCount": 0,
@@ -7591,7 +7598,7 @@
           "maxEnsureConcurrency": 2,
           "cpuCores": 4,
           "totalMemoryGb": 15.99,
-          "freeMemoryGb": 12.56
+          "freeMemoryGb": 12.77
         },
         "workerConfig": {
           "workerCount": 0,
@@ -7606,36 +7613,36 @@
         },
         "idleProcessTree": {
           "processCount": 4,
-          "totalRssMb": 362.43,
-          "mainMb": 113.93,
-          "rendererMb": 132.77,
-          "gpuMb": 70.27,
-          "utilityMb": 45.45
+          "totalRssMb": 361.56,
+          "mainMb": 114.32,
+          "rendererMb": 131.25,
+          "gpuMb": 70.7,
+          "utilityMb": 45.29
         },
         "small48MprSeries": {
           "passed": true,
           "expectedSlides": 48,
-          "openMs": 387.44,
+          "openMs": 531.53,
           "firstMidLast": {
-            "first": 16.7,
-            "mid": 17.4,
-            "last": 15
+            "first": 16.2,
+            "mid": 35.3,
+            "last": 22.6
           },
           "scrubLatencyMs": {
             "count": 20,
-            "minMs": 13.14,
-            "p50Ms": 23.86,
-            "p95Ms": 41.48,
-            "maxMs": 54.77,
-            "meanMs": 27.24
+            "minMs": 11.34,
+            "p50Ms": 28.06,
+            "p95Ms": 36.64,
+            "maxMs": 38.55,
+            "meanMs": 27.26
           },
           "rafFrameTimeMs": {
-            "count": 48,
-            "minMs": -2.81,
+            "count": 47,
+            "minMs": -2.17,
             "p50Ms": 15.6,
             "p95Ms": 15.7,
             "maxMs": 15.7,
-            "meanMs": 14.98
+            "meanMs": 15.07
           },
           "droppedFrames33ms": 0,
           "droppedFrames50ms": 0,
@@ -7654,13 +7661,13 @@
             "tested": true,
             "passed": true,
             "canvasesFound": 51,
-            "buildMs": 333.41,
+            "buildMs": 345.59,
             "volumeCountWhileOpen": 1,
             "volumeCountAfterClose": 0
           },
           "audienceSync": {
             "ok": true,
-            "syncMs": 874.12,
+            "syncMs": 951.7,
             "verifiedFiles": 48,
             "expectedSlides": 48,
             "audLastSlide": 47,
@@ -7678,7 +7685,7 @@
               "maxEnsureConcurrency": 2,
               "cpuCores": 4,
               "totalMemoryGb": 15.99,
-              "freeMemoryGb": 12.45
+              "freeMemoryGb": 12.7
             },
             "audExceptions": []
           },
@@ -7687,30 +7694,30 @@
           "memory": {
             "loadedProcessTree": {
               "processCount": 4,
-              "totalRssMb": 444.67,
-              "mainMb": 119.98,
-              "rendererMb": 204.81,
-              "gpuMb": 74.25,
-              "utilityMb": 45.62
+              "totalRssMb": 434.1,
+              "mainMb": 122.8,
+              "rendererMb": 193.41,
+              "gpuMb": 72.44,
+              "utilityMb": 45.45
             },
             "afterCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 431.88,
-              "mainMb": 119.98,
-              "rendererMb": 195.98,
-              "gpuMb": 70.3,
-              "utilityMb": 45.62
+              "totalRssMb": 432.71,
+              "mainMb": 122.8,
+              "rendererMb": 193.57,
+              "gpuMb": 70.88,
+              "utilityMb": 45.45
             },
             "afterReopenCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 439.94,
-              "mainMb": 121.29,
-              "rendererMb": 203.17,
-              "gpuMb": 69.86,
-              "utilityMb": 45.62
+              "totalRssMb": 428.7,
+              "mainMb": 121.75,
+              "rendererMb": 193.8,
+              "gpuMb": 67.64,
+              "utilityMb": 45.5
             },
-            "loadedV8HeapMb": 6.81,
-            "afterCloseV8HeapMb": 15.58,
+            "loadedV8HeapMb": 7.25,
+            "afterCloseV8HeapMb": 16.34,
             "afterCloseStore": {
               "sliceCount": 0,
               "rawFileCount": 0,
@@ -7736,30 +7743,30 @@
         "evictionSeries": {
           "passed": true,
           "expectedSlides": 540,
-          "openMs": 2374.5,
+          "openMs": 3064.63,
           "firstMidLast": {
-            "first": 24.4,
-            "mid": 88.2,
-            "last": 27.9
+            "first": 38.3,
+            "mid": 137.1,
+            "last": 37.5
           },
           "scrubLatencyMs": {
             "count": 20,
-            "minMs": 57.43,
-            "p50Ms": 70.55,
-            "p95Ms": 116.05,
-            "maxMs": 132.1,
-            "meanMs": 78.84
+            "minMs": 72.96,
+            "p50Ms": 89.46,
+            "p95Ms": 135.98,
+            "maxMs": 148.66,
+            "meanMs": 95.22
           },
           "rafFrameTimeMs": {
-            "count": 93,
-            "minMs": -40.3,
-            "p50Ms": 15.6,
-            "p95Ms": 31.3,
-            "maxMs": 62.5,
-            "meanMs": 18.89
+            "count": 104,
+            "minMs": -38.2,
+            "p50Ms": 15.7,
+            "p95Ms": 31.4,
+            "maxMs": 78.2,
+            "meanMs": 21.42
           },
-          "droppedFrames33ms": 4,
-          "droppedFrames50ms": 2,
+          "droppedFrames33ms": 5,
+          "droppedFrames50ms": 1,
           "wlInvertChanged": true,
           "thumbnails": {
             "totalThumbCanvases": 540,
@@ -7768,7 +7775,7 @@
           "evictionCheck": {
             "tested": true,
             "passed": true,
-            "evictionCountBefore": 298,
+            "evictionCountBefore": 297,
             "store": {
               "sliceCount": 256,
               "rawFileCount": 16,
@@ -7777,22 +7784,22 @@
               "rawBytesTotal": 8396536,
               "maxRawBytes": 67108864,
               "maxRawBytesPerDoc": 33554432,
-              "evictionCount": 300,
+              "evictionCount": 298,
               "rawEvictionCount": 0,
-              "redecodeCount": 16,
+              "redecodeCount": 14,
               "inFlightCount": 0,
               "sourceDocCount": 1,
               "indexedSliceCount": 540
             },
-            "restoreMs": 254.61,
+            "restoreMs": 353.14,
             "rev0": {
               "ok": true,
-              "ms": 22.3,
+              "ms": 33.2,
               "uniqueLumas": 69
             },
             "rev5": {
               "ok": true,
-              "ms": 23.5,
+              "ms": 32.2,
               "uniqueLumas": 69
             }
           },
@@ -7804,7 +7811,7 @@
           },
           "audienceSync": {
             "ok": true,
-            "syncMs": 1090.56,
+            "syncMs": 1266.98,
             "verifiedFiles": 540,
             "expectedSlides": 540,
             "audLastSlide": 539,
@@ -7822,7 +7829,7 @@
               "maxEnsureConcurrency": 2,
               "cpuCores": 4,
               "totalMemoryGb": 15.99,
-              "freeMemoryGb": 12.25
+              "freeMemoryGb": 12.5
             },
             "audExceptions": []
           },
@@ -7831,30 +7838,30 @@
           "memory": {
             "loadedProcessTree": {
               "processCount": 4,
-              "totalRssMb": 798.85,
-              "mainMb": 129.48,
-              "rendererMb": 555.16,
-              "gpuMb": 68.57,
-              "utilityMb": 45.64
+              "totalRssMb": 826.68,
+              "mainMb": 130.44,
+              "rendererMb": 563.06,
+              "gpuMb": 87.66,
+              "utilityMb": 45.52
             },
             "afterCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 556.52,
-              "mainMb": 129.48,
-              "rendererMb": 311.83,
-              "gpuMb": 69.57,
-              "utilityMb": 45.64
+              "totalRssMb": 557.4,
+              "mainMb": 130.45,
+              "rendererMb": 310.29,
+              "gpuMb": 71.39,
+              "utilityMb": 45.28
             },
             "afterReopenCloseProcessTree": {
               "processCount": 4,
-              "totalRssMb": 935.95,
-              "mainMb": 142.49,
-              "rendererMb": 679.2,
-              "gpuMb": 69.11,
-              "utilityMb": 45.14
+              "totalRssMb": 935.63,
+              "mainMb": 129.42,
+              "rendererMb": 692.94,
+              "gpuMb": 69.73,
+              "utilityMb": 43.53
             },
-            "loadedV8HeapMb": 16.02,
-            "afterCloseV8HeapMb": 9.63,
+            "loadedV8HeapMb": 24.79,
+            "afterCloseV8HeapMb": 9.66,
             "afterCloseStore": {
               "sliceCount": 0,
               "rawFileCount": 0,
@@ -7863,9 +7870,9 @@
               "rawBytesTotal": 0,
               "maxRawBytes": 67108864,
               "maxRawBytesPerDoc": 33554432,
-              "evictionCount": 300,
+              "evictionCount": 298,
               "rawEvictionCount": 0,
-              "redecodeCount": 16,
+              "redecodeCount": 14,
               "inFlightCount": 0,
               "sourceDocCount": 0,
               "indexedSliceCount": 0
@@ -7892,16 +7899,16 @@
     "status": "PASS"
   },
   "resourcePolicyBenchmark": {
-    "executedAt": "2026-12-09T04:22:21.957Z",
+    "executedAt": "2026-12-09T13:56:59.288Z",
     "workload": "540x 512x512 16-bit synthetic CT (270 MiB raw pixels)",
     "beforeFixedBaseline": {
       "label": "before_fixed_256mb",
-      "openMs": 1064.26,
+      "openMs": 867.59,
       "restoreAndPrefetchMs": {
         "count": 80,
-        "p50Ms": 2.83,
-        "p95Ms": 4.324,
-        "maxMs": 10.41
+        "p50Ms": 2.285,
+        "p95Ms": 3.239,
+        "maxMs": 8.061
       },
       "markerMatches": 80,
       "targetCount": 80,
@@ -7914,12 +7921,12 @@
     },
     "afterAdaptiveLowProfile": {
       "label": "after_adaptive_low_128mb",
-      "openMs": 934.1,
+      "openMs": 671.67,
       "restoreAndPrefetchMs": {
         "count": 80,
-        "p50Ms": 2.674,
-        "p95Ms": 4.15,
-        "maxMs": 11.135
+        "p50Ms": 2.326,
+        "p95Ms": 4.609,
+        "maxMs": 6.544
       },
       "markerMatches": 80,
       "targetCount": 80,
@@ -7932,6 +7939,73 @@
     },
     "decodedCacheReductionMb": 128,
     "pixelMarkerIntegrityPreserved": true
+  },
+  "smartBoardSoak": {
+    "executedAt": "2026-12-09T14:00:19.908Z",
+    "mode": "smoke",
+    "binaryMode": "dev-electron",
+    "elapsedMs": 21241,
+    "resourcePolicy": {
+      "tier": "low",
+      "source": "hardware",
+      "maxWorkers": 1,
+      "maxDecodedBytes": 134217728,
+      "maxRawBytes": 67108864,
+      "maxRawBytesPerDoc": 33554432,
+      "prefetchOffsets": [
+        1
+      ],
+      "maxEnsureConcurrency": 2,
+      "cpuCores": 8,
+      "totalMemoryGb": 8,
+      "freeMemoryGb": 0.09
+    },
+    "openedFixtures": [
+      "arabic_medical_deck.pptx",
+      "large_60page.pdf",
+      "test_video_clip.mp4",
+      "tcia_sts_mr_axial_48",
+      "tcia_sts_ct_large_267"
+    ],
+    "rounds": 3,
+    "audienceOpened": true,
+    "audienceToggleCount": 2,
+    "touchNavChecksCount": 3,
+    "slideNavLatencyMs": {
+      "count": 42,
+      "minMs": 17.6,
+      "p50Ms": 31.4,
+      "p95Ms": 33.4,
+      "maxMs": 45.3,
+      "meanMs": 29.98
+    },
+    "rafFrameTimeMs": {
+      "count": 1100,
+      "minMs": 15.5,
+      "p50Ms": 16.7,
+      "p95Ms": 17.7,
+      "maxMs": 166.9,
+      "meanMs": 17.52
+    },
+    "droppedFrames33ms": 10,
+    "droppedFrames50ms": 9,
+    "flightRecorder": {
+      "enabled": true,
+      "sampleCount": 10,
+      "incidentCount": 0,
+      "stallsOver2s": 0,
+      "stallsOver5s": 0,
+      "stallsOver20s": 0,
+      "maxMainLoopMs": 481.3,
+      "maxLongTasks1000": 0,
+      "slowIpcCount": 8,
+      "exportedBundleRedacted": true,
+      "rawBundleCheckHasUserLeak": false
+    },
+    "exceptions": [],
+    "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
+    "limitationNote": "Automated CDP Electron soak simulation with synthetic/workspace fixtures; physical Windows PC + physical Smart Board HID controller hardware still requires on-site session capture.",
+    "status": "PASS"
   },
   "releaseMetadata": {
     "generatedAt": "2026-12-09T03:42:36.943Z",
@@ -8020,6 +8094,7 @@
     "gpu_reject_truncated.png",
     "macos_native_arm64_dmg_dicom.png",
     "macos_native_arm64_dmg_launch.png",
+    "smartboard_soak_final.png",
     "win_native_audience.png",
     "win_native_launch.png",
     "win_native_mpr.png",
