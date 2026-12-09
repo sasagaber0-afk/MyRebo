@@ -1,20 +1,22 @@
 # DICOM Feature & UI Verification Matrix
 
-- **Run ID:** `QA-CLOSURE-20261208T200012Z`
-- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
-- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Run ID:** `QA-FINAL-20261209T034709Z`
+- **Version:** `2.1.1-beta.1`
+- **Generated At (UTC):** `2026-12-09T03:47:09.029Z`
+- **Git Branch / Commit:** `fix/qa-final-stability-and-reproducibility` @ `406446f`
+- **Pull Request / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-Generated directly from `test-results.json` (`runId: QA-CLOSURE-20261208T200012Z`).
+Generated directly from `test-results.json` (`runId: QA-FINAL-20261209T034709Z`).
 
 ## Differential Validation vs pydicom 3.0.2 + numpy 2.5.5
 
 - **Total Files Checked:** 1084
-- **Supported Files Passed:** 1062 / 1065 (Failed: 3)
+- **Supported Files Passed:** 1062 / 1065 (99.72% of supported files; 3 known upstream nonstandard/malformed GDCM fixtures) out of 1084 total corpus files checked
 - **Unsupported Transfer Syntaxes Rejected Fail-Closed:** 15
 - **Malformed / Traversal Files Rejected Fail-Closed:** 3
 - **DICOMDIR Manifests Verified (Safe Join / Traversal Rejected):** 1
@@ -54,12 +56,12 @@ Generated directly from `test-results.json` (`runId: QA-CLOSURE-20261208T200012Z
 
 | Mode | Workflow ID | Slides | Assertions | Open Latency | Audience Sync | Status | Exceptions |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GPU | UI-TCIA-CT-267 | 267 | 13/13 | 729.09 ms | 731.78 ms | PASS | 0 |
-| GPU | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 1164.63 ms | 1094.34 ms | PASS | 0 |
-| GPU | UI-TCIA-MR-AXIAL-48 | 48 | 12/12 | 207.67 ms | 648.45 ms | PASS | 0 |
-| GPU | UI-TCIA-MR-CORONAL-24 | 24 | 12/12 | 103.62 ms | 630.8 ms | PASS | 0 |
-| GPU | UI-TCIA-CT-LIDC-65 | 65 | 12/12 | 225.17 ms | 747.18 ms | PASS | 0 |
+| GPU | UI-TCIA-CT-267 | 267 | 13/13 | 441.5 ms | 1094.29 ms | PASS | 0 |
+| GPU | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 721.19 ms | 977.27 ms | PASS | 0 |
+| GPU | UI-TCIA-MR-AXIAL-48 | 48 | 12/12 | 109.59 ms | 793.65 ms | PASS | 0 |
+| GPU | UI-TCIA-MR-CORONAL-24 | 24 | 12/12 | 129.17 ms | 783.43 ms | PASS | 0 |
+| GPU | UI-TCIA-CT-LIDC-65 | 65 | 12/12 | 220.75 ms | 797.39 ms | PASS | 0 |
 | GPU | UI-REJECT-J2K | - | PASS | - | - | PASS | 0 |
 | GPU | UI-REJECT-TRUNC | - | PASS | - | - | PASS | 0 |
-| SOFTWARE | UI-TCIA-CT-267 | 267 | 13/13 | 462.45 ms | 1740.53 ms | PASS | 0 |
-| SOFTWARE | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 1088.86 ms | 1289.62 ms | PASS | 0 |
+| SOFTWARE | UI-TCIA-CT-267 | 267 | 13/13 | 501.48 ms | 891.4 ms | PASS | 0 |
+| SOFTWARE | UI-SYNTH-CT-540-EVICTION | 540 | 13/13 | 928.34 ms | 834.39 ms | PASS | 0 |

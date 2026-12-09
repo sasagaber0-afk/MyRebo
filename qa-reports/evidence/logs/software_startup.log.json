@@ -3,18 +3,18 @@
   "mode": "software",
   "coldMs": {
     "count": 3,
-    "minMs": 628,
-    "p50Ms": 730,
-    "p95Ms": 730,
-    "maxMs": 1155,
-    "meanMs": 837.67
+    "minMs": 787,
+    "p50Ms": 798,
+    "p95Ms": 798,
+    "maxMs": 1528,
+    "meanMs": 1037.67
   },
   "warmMs": {
     "count": 3,
-    "minMs": 708,
-    "p50Ms": 744,
-    "p95Ms": 744,
-    "maxMs": 942,
-    "meanMs": 798
+    "minMs": 729,
+    "p50Ms": 735,
+    "p95Ms": 735,
+    "maxMs": 806,
+    "meanMs": 756.67
   }
 }

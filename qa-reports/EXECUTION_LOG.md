@@ -1,10 +1,11 @@
 # SlideFlow Studio — QA Execution Log
 
-- **Branch:** `fix/dicom-scalability-and-audience-sync` (branched from `qa/full-product-dicom-performance-qualification` @ `c6f6eb2`)
-- **Baselines Preserved:** `feat/windows-migration` (`fb03dacd1a3a219b62e34695d17334a15507ed70`), `fix/clinical-dicom-reliability` (`4b5d1bcab9cf60ff40778fe022362b36889e4d9a`), `qa/full-product-dicom-performance-qualification` (`c6f6eb2dc77af682e34695d17334a15507ed70`)
-- **Code Remediation Commit:** `0f18cfb`
-- **Closure Run ID:** `QA-CLOSURE-20261208T200012Z` (`generatedAt: 2026-12-08T20:00:12.826Z`)
-- **External Dependencies Added:** `0` (`package.json` & `package-lock.json` unchanged)
+- **Branch:** `fix/qa-final-stability-and-reproducibility` (branched from `fix/dicom-scalability-and-audience-sync` @ `268390a`)
+- **Baselines Preserved:** `feat/windows-migration` (`fb03dacd1a3a219b62e34695d17334a15507ed70`), `fix/clinical-dicom-reliability` (`4b5d1bcab9cf60ff40778fe022362b36889e4d9a`), `qa/full-product-dicom-performance-qualification` (`c6f6eb2dc77af682e34695d17334a15507ed70`), `fix/dicom-scalability-and-audience-sync` (`268390a`)
+- **Code Stabilization Commit:** `406446f` (`406446fc190da95e08fd0727ee2813ada8bad962`)
+- **Final Qualification Run ID:** `QA-FINAL-20261209T034709Z` (`generatedAt: 2026-12-09T03:47:09.029Z`)
+- **PR / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **External Dependencies Added:** `0` runtime/dev deps (`package.json` version `2.1.1-beta.1`; Python QA oracle packages pinned in `scripts/qa/requirements-qa.lock.txt`)
 
 ## Chronological QA Execution Summary
 
@@ -28,3 +29,13 @@
    - Verified `npm run typecheck` (`0` errors), `npm test` (`27/27` files, `214/214` tests), `npm run build`, `smoke:electron`, `package:dir`, and `package:win:dir` (unpacked build exited `0`; native Windows runtime & hardware Smart Board remain hardware-gated).
    - Passed real Electron UI qualification on Apple M1 in both native GPU Metal (`7/7` workflows PASS) and `--disable-gpu --no-sandbox` (`2/2` workflows PASS) with `0` uncaught exceptions, zero retained slices/MPR volumes on close, clean reopen-after-close, and zero `ArrayBuffer` drift (`0.00 MiB`) across 20 churn cycles.
    - Generated all single-run JSON + Markdown reports in `qa-reports/` and `qa-reports/changes_from_qa_baseline.patch`.
+8. **Final Stabilization & Multi-Process RSS Audit (`fix/qa-final-stability-and-reproducibility` @ `84d6399`..`406446f`):**
+   - Closed remaining reliability items: guaranteed `AbortSignal` listener removal on every `ensureSlice()` exit path, bounded O(1) header+tail `SOURCE_MODIFIED` verification in `DicomStudyBroker`, and real Web Worker queue/active cancellation + recycle in `dicomDecodeWorker.ts` / `dicomWorkerPool.ts`.
+   - Ran multi-process Electron RSS audit (`scripts/qa/qa_rss_investigation.cjs`) across 6 CT-267 + 3 CT-540 cycles: V8 heap `+0.23 MiB`, DOM nodes `0`, JS listeners `0`, workers `0`, `SliceStore` `0 B`, `MPR` `0 vols`; Chromium/Metal OS RSS `+142.9 MiB` traced to native allocator page reuse.
+9. **Full 32-Feature Product E2E Qualification (`scripts/qa/qa_full_product_ui.cjs`):**
+   - Fixed Reach Dock `touch-lock` stale-closure race (`settingsRef` / `commitSettingsPatch` in `src/renderer/App.tsx`, + Test 6 in `tests/smartBoardExperience.test.ts`) and `audience:close` disconnect notification / `audienceSyncNonce` reconnect hydration (`src/main/index.ts`, `src/renderer/App.tsx`).
+   - Verified **7 / 7** functional groups (A–G: Arabic/English PPTX & PDF search, 60-page & corrupt PDF, 5 annotation layers, `.sfsession` migration & crash recovery, 5 medical touch modes & operator/board authority, MP4/WAV playback + Radiology filters + corrupt MP4, Cobb/ROI/Calib/Split Z-Lock/Teaching Case/Quad MPR, Export/Print/Settings persistence, `0` exceptions; executed against pre-bump `2.1.0`, followed by `2.1.1-beta.1` native installer verification).
+10. **Dual-Platform CI, Native Installers & Draft Prerelease `v2.1.1-beta.1` (`runId: QA-FINAL-20261209T034709Z`):**
+   - `npm run typecheck`, `npm test` (`27/27` files, `219/219` tests), `npm run build`, and `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` all PASS on `406446f`.
+   - Verified `SlideFlow-Studio-2.1.1-beta.1-arm64.dmg` natively on Apple Silicon M1 (`qa_macos_native_dmg.cjs` PASS, unsigned ad-hoc); GitHub Actions CI run `48171120439` passed `windows-latest` (`SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe` + NSIS install + Unicode/Arabic files + recovery + persistence + clean uninstall + ANGLE Vulkan SwiftShader, `0` exceptions) and `macos-15-intel` (`x64` DMG/ZIP + 219/219 tests), while `macos-15` ARM64 runner timed out at `15m02s`.
+   - Merged `beta-mac.yml`, verified all 11 release assets (`verifyReleaseArtifacts.cjs --platform=all` PASS), published unsigned Draft Prerelease `v2.1.1-beta.1`, opened PR #1, documented `HARDWARE-BLOCKED` physical Smart Board checks in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`, and generated all consistent reports in `qa-reports/`.

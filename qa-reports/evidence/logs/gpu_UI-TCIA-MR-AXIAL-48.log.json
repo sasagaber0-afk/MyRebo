@@ -9,117 +9,130 @@
     "glVendor": "Google Inc. (Apple)",
     "glRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"
   },
-  "startupMs": 746,
+  "startupMs": 716,
   "expectedSlides": 48,
   "expectedFiles": 48,
-  "openMs": 207.67,
+  "openMs": 109.59,
+  "scrubThresholdMs": 80,
   "scrubLatencyMs": {
     "count": 20,
-    "minMs": 10.36,
-    "p50Ms": 12.56,
-    "p95Ms": 23.56,
-    "maxMs": 24.62,
-    "meanMs": 14.54
+    "minMs": 11.34,
+    "p50Ms": 12.34,
+    "p95Ms": 23.28,
+    "maxMs": 27.21,
+    "meanMs": 14.45
   },
   "rafFrameTimeMs": {
-    "count": 23,
-    "minMs": 15.6,
-    "p50Ms": 16.7,
-    "p95Ms": 17.3,
-    "maxMs": 17.6,
-    "meanMs": 16.67
+    "count": 24,
+    "minMs": 0,
+    "p50Ms": 16.67,
+    "p95Ms": 16.8,
+    "maxMs": 17.7,
+    "meanMs": 15.94
+  },
+  "droppedFrames33ms": 0,
+  "droppedFrames50ms": 0,
+  "finalWorkerStats": {
+    "workerCount": 0,
+    "activeJobs": 0,
+    "queuedJobs": 0,
+    "cancelledQueuedJobs": 0,
+    "cancelledActiveJobs": 0,
+    "workerRecycles": 0,
+    "mode": "worker",
+    "workerInitError": null
   },
   "mprPlaneUpdateMs": {
     "count": 10,
-    "minMs": 31.98,
-    "p50Ms": 33.31,
-    "p95Ms": 34.28,
-    "maxMs": 34.91,
-    "meanMs": 33.44
+    "minMs": 28.75,
+    "p50Ms": 33.22,
+    "p95Ms": 33.87,
+    "maxMs": 34.02,
+    "meanMs": 32.86
   },
   "mprSlabSwitchMs": {
     "count": 4,
-    "minMs": 32.49,
-    "p50Ms": 33.3,
-    "p95Ms": 34.44,
-    "maxMs": 49.96,
-    "meanMs": 37.55
+    "minMs": 33,
+    "p50Ms": 33.14,
+    "p95Ms": 33.31,
+    "maxMs": 33.49,
+    "meanMs": 33.24
   },
-  "audienceSyncMs": 648.45,
+  "audienceSyncMs": 793.65,
   "memPeakBeforeClose": {
     "processCount": 4,
-    "totalRssMb": 589.7,
+    "totalRssMb": 489.95,
     "processes": [
       {
-        "pid": 3379,
-        "rssMb": 154.84,
+        "pid": 11940,
+        "rssMb": 144.06,
         "comm": "Electron"
       },
       {
-        "pid": 3380,
-        "rssMb": 165,
+        "pid": 11941,
+        "rssMb": 141.08,
         "comm": "Electron Helper (GPU)"
       },
       {
-        "pid": 3381,
-        "rssMb": 39.27,
+        "pid": 11942,
+        "rssMb": 37.3,
         "comm": "Electron Helper"
       },
       {
-        "pid": 3383,
-        "rssMb": 230.59,
+        "pid": 11945,
+        "rssMb": 167.52,
         "comm": "Electron Helper (Renderer)"
       }
     ]
   },
   "memAfterClose": {
     "processCount": 4,
-    "totalRssMb": 590.52,
+    "totalRssMb": 497.08,
     "processes": [
       {
-        "pid": 3379,
-        "rssMb": 155.09,
+        "pid": 11940,
+        "rssMb": 144.33,
         "comm": "Electron"
       },
       {
-        "pid": 3380,
-        "rssMb": 165.25,
+        "pid": 11941,
+        "rssMb": 142.25,
         "comm": "Electron Helper (GPU)"
       },
       {
-        "pid": 3381,
-        "rssMb": 39.38,
+        "pid": 11942,
+        "rssMb": 37.44,
         "comm": "Electron Helper"
       },
       {
-        "pid": 3383,
-        "rssMb": 230.8,
+        "pid": 11945,
+        "rssMb": 173.06,
         "comm": "Electron Helper (Renderer)"
       }
     ]
   },
   "memAfterReopenClose": {
     "processCount": 4,
-    "totalRssMb": 668.23,
+    "totalRssMb": 611.66,
     "processes": [
       {
-        "pid": 3379,
-        "rssMb": 167.41,
+        "pid": 11940,
+        "rssMb": 167.86,
         "comm": "Electron"
       },
       {
-        "pid": 3380,
-        "rssMb": 165.73,
+        "pid": 11941,
+        "rssMb": 133.02,
         "comm": "Electron Helper (GPU)"
       },
       {
-        "pid": 3381,
-        "rssMb": 39.38,
+        "pid": 11942,
+        "rssMb": 37.45,
         "comm": "Electron Helper"
       },
       {
-        "pid": 3383,
-        "rssMb": 295.72,
+        "pid": 11945,
+        "rssMb": 273.33,
         "comm": "Electron Helper (Renderer)"
       }
     ]
@@ -129,12 +142,15 @@
     {
       "step": "1_open_full_series",
       "status": "PASS",
-      "openMs": 207.67,
+      "openMs": 109.59,
       "slideCount": 48,
       "worker": {
         "workerCount": 2,
         "activeJobs": 0,
         "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
         "mode": "worker",
         "workerInitError": null
       },
@@ -159,13 +175,13 @@
       "status": "PASS",
       "totalLargeCanvases": 3,
       "nonBlankCanvases": 1,
-      "maxUniqueLumas": 95,
-      "signature": "852958:",
+      "maxUniqueLumas": 97,
+      "signature": "1006182:",
       "rect": {
         "x": 237,
         "y": 134,
         "width": 797,
-        "height": 567
+        "height": 569
       }
     },
     {
@@ -173,39 +189,43 @@
       "status": "PASS",
       "midJump": {
         "ok": true,
-        "ms": 52.3,
-        "uniqueLumas": 110
+        "ms": 43,
+        "uniqueLumas": 105
       },
       "lastJump": {
         "ok": true,
-        "ms": 26.6,
-        "uniqueLumas": 98
+        "ms": 28.8,
+        "uniqueLumas": 115
       },
       "backFirstJump": {
         "ok": true,
-        "ms": 23.1,
-        "uniqueLumas": 95
+        "ms": 25.7,
+        "uniqueLumas": 97
       }
     },
     {
       "step": "4_fast_keyboard_scrub_and_raf",
       "status": "PASS",
+      "scrubThresholdMs": 80,
+      "isEvictionStudy": false,
       "scrubLatencyMs": {
         "count": 20,
-        "minMs": 10.36,
-        "p50Ms": 12.56,
-        "p95Ms": 23.56,
-        "maxMs": 24.62,
-        "meanMs": 14.54
+        "minMs": 11.34,
+        "p50Ms": 12.34,
+        "p95Ms": 23.28,
+        "maxMs": 27.21,
+        "meanMs": 14.45
       },
       "rafFrameTimeMs": {
-        "count": 23,
-        "minMs": 15.6,
-        "p50Ms": 16.7,
-        "p95Ms": 17.3,
-        "maxMs": 17.6,
-        "meanMs": 16.67
-      }
+        "count": 24,
+        "minMs": 0,
+        "p50Ms": 16.67,
+        "p95Ms": 16.8,
+        "maxMs": 17.7,
+        "meanMs": 15.94
+      },
+      "droppedFrames33ms": 0,
+      "droppedFrames50ms": 0
     },
     {
       "step": "5_mouse_wheel_and_cdp_touch_scrub",
@@ -216,9 +236,9 @@
     {
       "step": "7_wl_presets_drag_and_invert",
       "status": "PASS",
-      "sigBefore": "1062278:",
-      "sigPreset": "8287617:",
-      "sigInvert": "3564910:"
+      "sigBefore": "1358114:",
+      "sigPreset": "9150224:",
+      "sigInvert": "3917308:"
     },
     {
       "step": "8_filmstrip_thumbnails",
@@ -479,35 +499,35 @@
         },
         {
           "w": 884,
-          "h": 1000,
-          "uniqueLumas": 22
-        },
-        {
-          "w": 706,
-          "h": 498,
-          "uniqueLumas": 46
-        },
-        {
-          "w": 706,
-          "h": 498,
+          "h": 1004,
           "uniqueLumas": 20
+        },
+        {
+          "w": 706,
+          "h": 500,
+          "uniqueLumas": 32
+        },
+        {
+          "w": 706,
+          "h": 500,
+          "uniqueLumas": 18
         }
       ],
       "mprPlaneUpdateMs": {
         "count": 10,
-        "minMs": 31.98,
-        "p50Ms": 33.31,
-        "p95Ms": 34.28,
-        "maxMs": 34.91,
-        "meanMs": 33.44
+        "minMs": 28.75,
+        "p50Ms": 33.22,
+        "p95Ms": 33.87,
+        "maxMs": 34.02,
+        "meanMs": 32.86
       },
       "mprSlabSwitchMs": {
         "count": 4,
-        "minMs": 32.49,
-        "p50Ms": 33.3,
-        "p95Ms": 34.44,
-        "maxMs": 49.96,
-        "meanMs": 37.55
+        "minMs": 33,
+        "p50Ms": 33.14,
+        "p95Ms": 33.31,
+        "maxMs": 33.49,
+        "meanMs": 33.24
       },
       "mprTelOpen": {
         "volumeCount": 1,
@@ -523,7 +543,7 @@
     {
       "step": "11_audience_full_series_sync",
       "status": "PASS",
-      "syncLatencyMs": 648.45,
+      "syncLatencyMs": 793.65,
       "phase": "ready",
       "verifiedFiles": 48,
       "expectedFiles": 48,
@@ -533,6 +553,9 @@
         "workerCount": 2,
         "activeJobs": 0,
         "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
         "mode": "worker",
         "workerInitError": null
       },
@@ -578,52 +601,52 @@
       },
       "memPeakBeforeClose": {
         "processCount": 4,
-        "totalRssMb": 589.7,
+        "totalRssMb": 489.95,
         "processes": [
           {
-            "pid": 3379,
-            "rssMb": 154.84,
+            "pid": 11940,
+            "rssMb": 144.06,
             "comm": "Electron"
           },
           {
-            "pid": 3380,
-            "rssMb": 165,
+            "pid": 11941,
+            "rssMb": 141.08,
             "comm": "Electron Helper (GPU)"
           },
           {
-            "pid": 3381,
-            "rssMb": 39.27,
+            "pid": 11942,
+            "rssMb": 37.3,
             "comm": "Electron Helper"
           },
           {
-            "pid": 3383,
-            "rssMb": 230.59,
+            "pid": 11945,
+            "rssMb": 167.52,
             "comm": "Electron Helper (Renderer)"
           }
         ]
       },
       "memAfterClose": {
         "processCount": 4,
-        "totalRssMb": 590.52,
+        "totalRssMb": 497.08,
         "processes": [
           {
-            "pid": 3379,
-            "rssMb": 155.09,
+            "pid": 11940,
+            "rssMb": 144.33,
             "comm": "Electron"
           },
           {
-            "pid": 3380,
-            "rssMb": 165.25,
+            "pid": 11941,
+            "rssMb": 142.25,
             "comm": "Electron Helper (GPU)"
           },
           {
-            "pid": 3381,
-            "rssMb": 39.38,
+            "pid": 11942,
+            "rssMb": 37.44,
             "comm": "Electron Helper"
           },
           {
-            "pid": 3383,
-            "rssMb": 230.8,
+            "pid": 11945,
+            "rssMb": 173.06,
             "comm": "Electron Helper (Renderer)"
           }
         ]
@@ -651,26 +674,26 @@
       },
       "memAfterReopenClose": {
         "processCount": 4,
-        "totalRssMb": 668.23,
+        "totalRssMb": 611.66,
         "processes": [
           {
-            "pid": 3379,
-            "rssMb": 167.41,
+            "pid": 11940,
+            "rssMb": 167.86,
             "comm": "Electron"
           },
           {
-            "pid": 3380,
-            "rssMb": 165.73,
+            "pid": 11941,
+            "rssMb": 133.02,
             "comm": "Electron Helper (GPU)"
           },
           {
-            "pid": 3381,
-            "rssMb": 39.38,
+            "pid": 11942,
+            "rssMb": 37.45,
             "comm": "Electron Helper"
           },
           {
-            "pid": 3383,
-            "rssMb": 295.72,
+            "pid": 11945,
+            "rssMb": 273.33,
             "comm": "Electron Helper (Renderer)"
           }
         ]

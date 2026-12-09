@@ -1,15 +1,17 @@
 # DICOM Dataset Manifest
 
-- **Run ID:** `QA-CLOSURE-20261208T200012Z`
-- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
-- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Run ID:** `QA-FINAL-20261209T034709Z`
+- **Version:** `2.1.1-beta.1`
+- **Generated At (UTC):** `2026-12-09T03:47:09.029Z`
+- **Git Branch / Commit:** `fix/qa-final-stability-and-reproducibility` @ `406446f`
+- **Pull Request / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-Authoritative dataset inventory generated directly from `dataset-manifest.json` for run `QA-CLOSURE-20261208T200012Z`. All file paths are workspace-relative; local host paths and PHI are excluded.
+Authoritative dataset inventory generated directly from `dataset-manifest.json` for run `QA-FINAL-20261209T034709Z`. All file paths are workspace-relative; local host paths and PHI are excluded.
 
 - **Dataset Groups:** 17
 - **Total Files:** 1084

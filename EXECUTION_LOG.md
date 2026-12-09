@@ -1,11 +1,11 @@
 # SlideFlow Studio — Engineering Execution Log
 
-- **Current Branch:** `fix/dicom-scalability-and-audience-sync` (branched from `qa/full-product-dicom-performance-qualification` @ `c6f6eb2`; `fix/clinical-dicom-reliability` @ `4b5d1bc` & `feat/windows-migration` @ `fb03dac` preserved untouched)
+- **Current Branch:** `fix/qa-final-stability-and-reproducibility` (branched from `fix/dicom-scalability-and-audience-sync` @ `268390a`; preserved untouched: `feat/windows-migration` @ `fb03dac`, `fix/clinical-dicom-reliability` @ `4b5d1bc`, `qa/full-product-dicom-performance-qualification` @ `c6f6eb2`, `fix/dicom-scalability-and-audience-sync` @ `268390a`)
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **DICOM Hardening Baseline Commit:** `fb03dac` (preserved untouched on `feat/windows-migration`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** **QA Closure Complete — DICOM Scalability, Audience Sync & Real-Study UI Qualification** (`0f18cfb`, `runId: QA-CLOSURE-20261208T200012Z`)
-- **Active Blockers:** Physical multi-display hardware (Laptop + Smart Board + Projector), native Windows OS runtime verification / code-signing credentials (`package:win:dir` unpacked dir built cleanly on macOS `arm64`, but native Windows execution & signed NSIS installer remain host-gated), and 3D Slicer (`pydicom 3.0.2` + `numpy 2.5.5` used instead).
+- **Current Phase:** **Final Product Stabilization, Full Feature Qualification (`2.1.1-beta.1`) & Dual-Platform CI / Draft Prerelease** (`406446f`, `runId: QA-FINAL-20261209T034709Z`, [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1), [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439), [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf))
+- **Active Blockers:** Unsigned builds (no Apple Developer ID / Notarization or Windows Authenticode secrets configured), physical multi-monitor EDID + hardware Smart Board touch/stylus verification (`HARDWARE-BLOCKED` in [qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md](qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)), GitHub Actions `macos-15` ARM64 hosted runner queue timeout (covered by native M1 ARM64 build & DMG E2E), and 3D Slicer absent on host (`pydicom 3.0.2 + numpy 2.5.5` used instead).
 
 ---
 
@@ -13,12 +13,31 @@
 
 | Package | Version | Decision | Reasoning |
 | --- | --- | --- | --- |
-| Existing stack | See `package.json` | Kept unchanged (`0` added deps in Phases 0–12) | Only `build.fileAssociations` in `package.json` updated for `.dcm`/`.dicom`; `dependencies`, `devDependencies`, and `package-lock.json` untouched across Phases 0–12. |
+| Existing stack | See `package.json` | Kept unchanged (`0` added runtime/dev deps in `package.json`) | Only `version` bumped to `2.1.1-beta.1`, dual-arch macOS packaging scripts added, and Python QA oracle packages pinned separately in [scripts/qa/requirements-qa.lock.txt](scripts/qa/requirements-qa.lock.txt). |
 | **DICOM Library ADR (Phase 7)** | Self-contained (`src/engine/dicom/`) vs. `@cornerstonejs/core` / `dcmjs` | Selected zero-dependency strict-TS engine | Avoids WASM/`SharedArrayBuffer`/COOP+COEP/WebGL2 multi-window conflicts under Electron `sandbox: true` & CSP (`script-src 'self'`). Supports Implicit VR LE, Explicit VR LE/BE, RLE Lossless (PS3.5 Annex G), and JPEG Baseline (`Blob`/`createImageBitmap`), with clean actionable warnings on JPEG 2000 / JPEG-LS. |
 
 ---
 
 ## Milestone History
+
+### [2026-12-09] Final Product Stabilization, Full Feature Qualification (`2.1.1-beta.1`) & Dual-Platform Release (`fix/qa-final-stability-and-reproducibility`) — Completed
+- **Code Commit / Run ID / Timestamp:** `406446f` (`406446fc190da95e08fd0727ee2813ada8bad962`) / `QA-FINAL-20261209T034709Z` (`generatedAt: 2026-12-09T03:47:09.029Z`)
+- **PR / CI / Draft Prerelease:**
+  - PR #1 (`fix/qa-final-stability-and-reproducibility` -> `feat/windows-migration`): https://github.com/sasagaber0-afk/MyRebo/pull/1
+  - GitHub Actions CI Run `48171120439`: https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439 (`windows-latest` PASS `2m04s`, `macos-15-intel` PASS `5m50s`, `macos-15` ARM64 queued 15m02s and auto-canceled)
+  - Draft Prerelease `v2.1.1-beta.1` (11 assets uploaded, unsigned): https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf
+- **Phase 1 Stabilization & Product Fixes (`84d6399`..`406446f`):**
+  - **AbortSignal Cleanup, Source Modification Check & Real Worker Cancellation:** Fixed listener leak in `ensureSlice()` (`dicomPixelPipeline.ts`), added O(1) bounded header+tail source fingerprint `SOURCE_MODIFIED` check (`dicomStudyBroker.ts`, `ipc.ts`), and wired worker-level queued/active task cancellation + recycle (`dicomDecodeWorker.ts`, `dicomWorkerPool.ts`), verified in [tests/dicomScalabilityAndAudienceSync.test.ts](tests/dicomScalabilityAndAudienceSync.test.ts).
+  - **Multi-Process Electron RSS Leak Audit (`scripts/qa/qa_rss_investigation.cjs`):** Measured Main/Renderer/GPU/Utility RSS, `workerTargets`, V8 heap, DOM nodes, and listeners across 6 CT-267 + 3 CT-540 cycles: `+0.23 MiB` V8 heap delta, `0` DOM node delta, `0` JS listener delta, `0` workers, `0 slices / 0 B / 0 vols`; OS RSS `+142.9 MiB` traced to Chromium native allocator page reuse.
+  - **Full Product E2E (`scripts/qa/qa_full_product_ui.cjs` Groups A–G) & 2 Bug Fixes:** Fixed `SmartBoardWorkspace` rapid settings race (`settingsRef` + `commitSettingsPatch` in `src/renderer/App.tsx`, + Test 6 in [tests/smartBoardExperience.test.ts](tests/smartBoardExperience.test.ts)) and fixed `audience:close` disconnect notification (`src/main/index.ts`) + reconnect full-hydration `audienceSyncNonce` (`src/renderer/App.tsx`). All **7 / 7** functional groups (A–G, covering all 32 features in [qa-reports/FEATURE_INVENTORY_AND_TEST_MATRIX.md](qa-reports/FEATURE_INVENTORY_AND_TEST_MATRIX.md)) PASSED with `0` exceptions (executed against pre-bump `2.1.0` build, followed by `2.1.1-beta.1` native installer tests on M1 ARM64 & Windows x64).
+  - **Dual-Arch Packaging & Channel Feed Scripts:** Bumped version to `2.1.1-beta.1`, added [scripts/mergeMacUpdateYml.cjs](scripts/mergeMacUpdateYml.cjs), [scripts/ensureChannelUpdateYml.cjs](scripts/ensureChannelUpdateYml.cjs), dual-arch support in [scripts/verifyReleaseArtifacts.cjs](scripts/verifyReleaseArtifacts.cjs) (+ Test 21 in [tests/updater.test.ts](tests/updater.test.ts) & [tests/windowsMainUtils.test.ts](tests/windowsMainUtils.test.ts)), native macOS M1 DMG QA (`scripts/qa/qa_macos_native_dmg.cjs`), Windows CI NSIS QA (`scripts/qa/ci_verify_windows_native.cjs`), and [qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md](qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md).
+- **Qualification & Validation Results (Post `406446f` + Coordinated Run `QA-FINAL-20261209T034709Z`):**
+  - `npm run typecheck`: PASS (0 errors).
+  - `npm test`: PASS (**`27 / 27` files, `219 / 219` tests**, `6.48s`).
+  - `npm run build` & `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` (`darwin arm64`): PASS (`index-BzXH8xkz.js` `486.61 kB` / `124.38 kB` gzip, `loadWaitMs: 356`, `0` exceptions).
+  - **Differential (`pydicom 3.0.2 + numpy 2.5.5`):** **`1062 / 1065` (`99.72%`)** supported files passed out of `1084` total corpus files (`15` unsupported + `3` malformed fail-closed + `1` DICOMDIR + `3` known upstream malformed GDCM fixtures; `12 / 12` series PASS; `0` unexpected discrepancies).
+  - **Electron DICOM UI (`qa_electron_ui.cjs`):** GPU (`ANGLE Metal M1`) **`7 / 7` PASS** (`0` dropped frames >33 ms across all studies), Software (`--disable-gpu`) **`2 / 2` PASS**, `0` exceptions.
+  - **Native Installers (`2.1.1-beta.1`):** Apple Silicon M1 DMG (`SlideFlow-Studio-2.1.1-beta.1-arm64.dmg`) PASS (unsigned ad-hoc, `0` exceptions); Windows x64 CI NSIS (`SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe` on `win32 x64 10.0.26100`) PASS (ANGLE SwiftShader, Arabic/Unicode `.pptx`/`.pdf`/`.dcm`, shortcuts, recovery, Settings persistence, clean uninstall, `0` exceptions); macOS Intel x64 CI (`macos-15-intel`) PASS; `verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1` PASS across all 11 release assets (`SHA256SUMS.txt`).
 
 ### [2026-12-08] QA Closure: DICOM Scalability, Audience Sync & Real-Study UI Qualification (`fix/dicom-scalability-and-audience-sync`) — Completed
 - **Code Commit / Run ID / Timestamp:** `0f18cfb` / `QA-CLOSURE-20261208T200012Z` (`generatedAt: 2026-12-08T20:00:12.826Z` across [qa-reports/test-results.json](qa-reports/test-results.json) & sibling JSON/Markdown reports)

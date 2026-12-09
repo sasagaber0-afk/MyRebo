@@ -1,21 +1,28 @@
-# QA Closure Reproducibility Guide
+# QA Closure & Release Reproducibility Guide
 
-- **Run ID:** `QA-CLOSURE-20261208T200012Z`
-- **Generated At (UTC):** `2026-12-08T20:00:12.826Z`
-- **Git Branch / Commit:** `fix/dicom-scalability-and-audience-sync` @ `0f18cfb`
+- **Run ID:** `QA-FINAL-20261209T034709Z`
+- **Version:** `2.1.1-beta.1`
+- **Generated At (UTC):** `2026-12-09T03:47:09.029Z`
+- **Git Branch / Commit:** `fix/qa-final-stability-and-reproducibility` @ `406446f`
+- **Pull Request / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
 - **Independent Reference Tooling:** `pydicom 3.0.2` + `numpy 2.5.5` (3D Slicer not installed on host)
 
 ---
 
-All QA scripts reside in [`scripts/qa/`](../scripts/qa/) and use Python `pydicom`, `numpy`, TypeScript via `tsx`, and native Electron CDP automation with zero external test frameworks added to `package.json`.
+All QA scripts reside in [`scripts/qa/`](../scripts/qa/) and use pinned Python packages ([`requirements-qa.lock.txt`](../scripts/qa/requirements-qa.lock.txt)), TypeScript via `tsx`, and native Electron CDP automation with zero extra runtime dependencies added to `package.json`.
 
 ## Step-by-Step Exact Execution Commands
 
 ```bash
-# 1. Generate synthetic adversarial fixtures (including 540-slice >256 MiB eviction phantom)
+# 0. Provision external Python 3.13 QA venv with pinned oracle packages
+python3 -m venv "$SLIDEFLOW_QA_WORKSPACE/.venv"
+"$SLIDEFLOW_QA_WORKSPACE/.venv/bin/pip" install -r scripts/qa/requirements-qa.lock.txt
+
+# 1. Generate synthetic DICOM & Full Product (PDF/PPTX/MP4/WAV/sfsession) fixtures
 "$SLIDEFLOW_QA_WORKSPACE/.venv/bin/python" scripts/qa/generate_synthetic_adversarial.py
+node scripts/qa/generate_product_fixtures.mjs
 
 # 2. Extract independent pydicom + numpy ground truth and sanitized dataset manifest
 "$SLIDEFLOW_QA_WORKSPACE/.venv/bin/python" scripts/qa/extract_reference_and_manifest.py
@@ -26,17 +33,23 @@ npx tsx scripts/qa/diff_validate_slideflow.ts
 # 4. Node headless performance, multi-study simultaneous load, eviction & 20-cycle churn stress
 NODE_OPTIONS="--expose-gc" npx tsx scripts/qa/qa_perf_stability.ts
 
-# 5. Build and run real Electron UI qualification (GPU enabled + Software baseline)
+# 5. Build and run real Electron UI, Full Product A-G & RSS process-split qualification
 npm run build
 node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
+node scripts/qa/qa_full_product_ui.cjs
+node scripts/qa/qa_rss_investigation.cjs
 
-# 6. Standard validation commands
+# 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
 npm run typecheck
 npm test
 npm run build
 SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron
-CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:dir
+CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64
+node scripts/qa/qa_macos_native_dmg.cjs
+# Windows CI native NSIS check runs in GitHub Actions (.github/workflows/build-installers.yml):
+# node scripts/qa/ci_verify_windows_native.cjs
+# node scripts/verifyReleaseArtifacts.cjs --platform=all --version=2.1.1-beta.1 --release-dir=...
 
 # 7. Regenerate machine-consistent JSON & Markdown reports
 node scripts/qa/generate_qa_reports.mjs
@@ -45,5 +58,6 @@ node scripts/qa/generate_qa_reports.mjs
 ## Evidence Artifacts
 
 - Machine JSONs: [`dataset-manifest.json`](./dataset-manifest.json), [`test-results.json`](./test-results.json), [`performance-results.json`](./performance-results.json), [`stability-memory-results.json`](./stability-memory-results.json)
-- Raw Electron logs: [`evidence/logs/`](./evidence/logs/)
-- UI Screenshots (15 PNGs): [`evidence/screenshots/`](./evidence/screenshots/)
+- Raw Electron & CI logs: [`evidence/logs/`](./evidence/logs/)
+- UI Screenshots (23 PNGs, incl. macOS M1 DMG & Windows x64 CI): [`evidence/screenshots/`](./evidence/screenshots/)
+- Physical Hardware Acceptance Checklist: [`SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`](./SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md)

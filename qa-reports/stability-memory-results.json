@@ -1,6 +1,6 @@
 {
-  "runId": "QA-CLOSURE-20261208T200012Z",
-  "generatedAt": "2026-12-08T20:00:12.826Z",
+  "runId": "QA-FINAL-20261209T034709Z",
+  "generatedAt": "2026-12-09T03:47:09.029Z",
   "environment": {
     "platform": "darwin",
     "arch": "arm64",
@@ -14,27 +14,27 @@
   "memoryMethodologyNote": "All disk-backed study loads use streaming file reads without pinning input raw fixture buffers in JavaScript variables. After releaseDocument() + releaseMprVolume() + double gc(), internal slice/raw/MPR caches reach 0 bytes and V8 arrayBuffers drops near baseline, while macOS/jemalloc VM pages may remain mapped in OS RSS for reuse.",
   "nodeMemoryAndStability": {
     "idleMemory": {
-      "rssMb": 93.03,
-      "heapUsedMb": 10.51,
-      "heapTotalMb": 28.8,
+      "rssMb": 92.52,
+      "heapUsedMb": 10.52,
+      "heapTotalMb": 20.8,
       "externalMb": 4.24,
       "arrayBuffersMb": 2.1
     },
-    "peakRssMb": 753.39,
-    "peakArrayBuffersMb": 423.55,
+    "peakRssMb": 796.84,
+    "peakArrayBuffersMb": 411.05,
     "singleLargeCt267": {
       "baseline": {
-        "rssMb": 753.67,
-        "heapUsedMb": 10.31,
-        "heapTotalMb": 21.8,
+        "rssMb": 752.19,
+        "heapUsedMb": 10.28,
+        "heapTotalMb": 21.55,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
       },
       "loaded": {
         "label": "single_large_ct_with_mpr",
         "memory": {
-          "rssMb": 753.38,
-          "heapUsedMb": 11.86,
+          "rssMb": 757.64,
+          "heapUsedMb": 11.94,
           "heapTotalMb": 30.55,
           "externalMb": 407.34,
           "arrayBuffersMb": 402.52
@@ -63,9 +63,9 @@
       "afterRelease": {
         "label": "after_single_large_ct_release",
         "memory": {
-          "rssMb": 753.39,
-          "heapUsedMb": 10.34,
-          "heapTotalMb": 29.8,
+          "rssMb": 757.66,
+          "heapUsedMb": 10.32,
+          "heapTotalMb": 29.3,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02
         },
@@ -93,20 +93,20 @@
     },
     "multiStudyAndSwitching": {
       "baseline": {
-        "rssMb": 753.39,
-        "heapUsedMb": 10.33,
-        "heapTotalMb": 29.8,
+        "rssMb": 757.66,
+        "heapUsedMb": 10.31,
+        "heapTotalMb": 29.55,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
       },
       "ctPlusMr": {
         "label": "ct267_plus_mr48_open",
         "memory": {
-          "rssMb": 710,
-          "heapUsedMb": 12.33,
-          "heapTotalMb": 31.05,
-          "externalMb": 170.87,
-          "arrayBuffersMb": 168.57
+          "rssMb": 763.63,
+          "heapUsedMb": 12.4,
+          "heapTotalMb": 30.8,
+          "externalMb": 171.38,
+          "arrayBuffersMb": 169.08
         },
         "store": {
           "sliceCount": 315,
@@ -132,11 +132,11 @@
       "fourStudiesOpen": {
         "label": "four_studies_simultaneous",
         "memory": {
-          "rssMb": 710.56,
-          "heapUsedMb": 11.94,
-          "heapTotalMb": 31.05,
-          "externalMb": 200.34,
-          "arrayBuffersMb": 198.04
+          "rssMb": 769.17,
+          "heapUsedMb": 12.04,
+          "heapTotalMb": 30.8,
+          "externalMb": 206.86,
+          "arrayBuffersMb": 204.56
         },
         "store": {
           "sliceCount": 404,
@@ -161,20 +161,20 @@
       },
       "switch40Ms": {
         "count": 40,
-        "minMs": 0.901,
-        "p50Ms": 2.524,
-        "p95Ms": 3.051,
-        "maxMs": 3.517,
-        "meanMs": 2.196
+        "minMs": 0.801,
+        "p50Ms": 2.522,
+        "p95Ms": 3.16,
+        "maxMs": 3.868,
+        "meanMs": 2.183
       },
       "afterRapidSwitch": {
         "label": "after_40_study_switches",
         "memory": {
-          "rssMb": 720.69,
-          "heapUsedMb": 11.7,
+          "rssMb": 770.52,
+          "heapUsedMb": 11.54,
           "heapTotalMb": 31.05,
-          "externalMb": 201.59,
-          "arrayBuffersMb": 199.29
+          "externalMb": 221.32,
+          "arrayBuffersMb": 219.02
         },
         "store": {
           "sliceCount": 404,
@@ -200,9 +200,9 @@
       "afterCloseAll": {
         "label": "after_close_all_4_studies",
         "memory": {
-          "rssMb": 720.69,
-          "heapUsedMb": 10.36,
-          "heapTotalMb": 29.8,
+          "rssMb": 770.52,
+          "heapUsedMb": 10.34,
+          "heapTotalMb": 29.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02
         },
@@ -230,18 +230,18 @@
     },
     "repeatedMprOpenClose10": {
       "baseline": {
-        "rssMb": 720.69,
-        "heapUsedMb": 10.35,
-        "heapTotalMb": 29.8,
+        "rssMb": 770.52,
+        "heapUsedMb": 10.33,
+        "heapTotalMb": 29.55,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
       },
       "afterFinalRelease": {
         "label": "after_mpr_repeat_doc_release",
         "memory": {
-          "rssMb": 584.31,
-          "heapUsedMb": 10.38,
-          "heapTotalMb": 29.8,
+          "rssMb": 760.59,
+          "heapUsedMb": 10.36,
+          "heapTotalMb": 29.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02
         },
@@ -269,10 +269,10 @@
       "cycles": [
         {
           "cycle": 1,
-          "elapsedMs": 162.39,
-          "openRssMb": 668.97,
+          "elapsedMs": 127.49,
+          "openRssMb": 770.75,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 668.97,
+          "closedRssMb": 770.75,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -282,10 +282,10 @@
         },
         {
           "cycle": 2,
-          "elapsedMs": 142.98,
-          "openRssMb": 654.48,
+          "elapsedMs": 131.8,
+          "openRssMb": 771.63,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 654.48,
+          "closedRssMb": 771.63,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -295,10 +295,10 @@
         },
         {
           "cycle": 3,
-          "elapsedMs": 117.37,
-          "openRssMb": 653.73,
+          "elapsedMs": 118.92,
+          "openRssMb": 771.63,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 653.73,
+          "closedRssMb": 771.63,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -308,10 +308,10 @@
         },
         {
           "cycle": 4,
-          "elapsedMs": 126.95,
-          "openRssMb": 640.91,
+          "elapsedMs": 119.21,
+          "openRssMb": 771.09,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 638.34,
+          "closedRssMb": 771.09,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -321,10 +321,10 @@
         },
         {
           "cycle": 5,
-          "elapsedMs": 119.52,
-          "openRssMb": 638.34,
+          "elapsedMs": 118.44,
+          "openRssMb": 771.09,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 638.34,
+          "closedRssMb": 771.09,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -334,10 +334,10 @@
         },
         {
           "cycle": 6,
-          "elapsedMs": 117.13,
-          "openRssMb": 621.75,
+          "elapsedMs": 118.65,
+          "openRssMb": 760.55,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 621.75,
+          "closedRssMb": 760.55,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -347,10 +347,10 @@
         },
         {
           "cycle": 7,
-          "elapsedMs": 118.22,
-          "openRssMb": 621.89,
+          "elapsedMs": 115.79,
+          "openRssMb": 760.59,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 621.89,
+          "closedRssMb": 760.59,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -360,10 +360,10 @@
         },
         {
           "cycle": 8,
-          "elapsedMs": 178.13,
-          "openRssMb": 594.39,
+          "elapsedMs": 118,
+          "openRssMb": 760.59,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 587.11,
+          "closedRssMb": 760.59,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -373,10 +373,10 @@
         },
         {
           "cycle": 9,
-          "elapsedMs": 137.09,
-          "openRssMb": 584.11,
+          "elapsedMs": 116.37,
+          "openRssMb": 760.59,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 584.11,
+          "closedRssMb": 760.59,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -386,10 +386,10 @@
         },
         {
           "cycle": 10,
-          "elapsedMs": 116.65,
-          "openRssMb": 584.11,
+          "elapsedMs": 115.52,
+          "openRssMb": 760.59,
           "openArrayBuffersMb": 403.05,
-          "closedRssMb": 584.11,
+          "closedRssMb": 760.59,
           "closedArrayBuffersMb": 135.52,
           "mprCacheAfterClose": {
             "volumeCount": 0,
@@ -401,8 +401,8 @@
     },
     "cacheEvictionScrub540": {
       "baseline": {
-        "rssMb": 584.31,
-        "heapUsedMb": 10.38,
+        "rssMb": 760.59,
+        "heapUsedMb": 10.36,
         "heapTotalMb": 29.8,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
@@ -412,18 +412,18 @@
       "markerMatches": 80,
       "restoreAndRenderMs": {
         "count": 80,
-        "minMs": 1.106,
-        "p50Ms": 2.174,
-        "p95Ms": 4.283,
-        "maxMs": 7,
-        "meanMs": 2.526
+        "minMs": 1.104,
+        "p50Ms": 2.551,
+        "p95Ms": 4.915,
+        "maxMs": 7.215,
+        "meanMs": 2.599
       },
       "afterInitialLoad": {
         "label": "540_after_initial_load",
         "memory": {
-          "rssMb": 643.25,
-          "heapUsedMb": 13.54,
-          "heapTotalMb": 47.55,
+          "rssMb": 754.81,
+          "heapUsedMb": 13.49,
+          "heapTotalMb": 46.55,
           "externalMb": 277.83,
           "arrayBuffersMb": 275.53
         },
@@ -451,11 +451,11 @@
       "afterEvictionScrub": {
         "label": "540_after_80_eviction_restores",
         "memory": {
-          "rssMb": 654.33,
-          "heapUsedMb": 12.05,
-          "heapTotalMb": 48.05,
-          "externalMb": 308.36,
-          "arrayBuffersMb": 306.06
+          "rssMb": 747.55,
+          "heapUsedMb": 11.99,
+          "heapTotalMb": 47.05,
+          "externalMb": 307.36,
+          "arrayBuffersMb": 305.06
         },
         "store": {
           "sliceCount": 512,
@@ -481,9 +481,9 @@
       "afterRelease": {
         "label": "540_after_release",
         "memory": {
-          "rssMb": 654.36,
-          "heapUsedMb": 10.45,
-          "heapTotalMb": 46.05,
+          "rssMb": 747.55,
+          "heapUsedMb": 10.43,
+          "heapTotalMb": 45.3,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02
         },
@@ -510,33 +510,33 @@
       }
     },
     "longSessionChurn20AndReopen": {
-      "totalElapsedMs": 4803.68,
+      "totalElapsedMs": 4651.44,
       "memBeforeChurn": {
-        "rssMb": 654.36,
-        "heapUsedMb": 10.44,
-        "heapTotalMb": 46.3,
+        "rssMb": 747.55,
+        "heapUsedMb": 10.42,
+        "heapTotalMb": 45.55,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
       },
       "memAfterChurn": {
-        "rssMb": 644.39,
-        "heapUsedMb": 10.54,
-        "heapTotalMb": 46.05,
+        "rssMb": 796.23,
+        "heapUsedMb": 10.51,
+        "heapTotalMb": 45.8,
         "externalMb": 4.32,
         "arrayBuffersMb": 2.02
       },
-      "heapGrowthMb": 0.1,
+      "heapGrowthMb": 0.09,
       "arrayBufferDeltaMb": 0,
-      "rssGrowthMb": -9.97,
+      "rssGrowthMb": 48.68,
       "cycles": [
         {
           "cycle": 1,
           "kind": "small_ct_65",
           "builtMpr": true,
-          "cycleMs": 173.62,
-          "rssMb": 702.81,
-          "heapUsedMb": 10.41,
-          "heapTotalMb": 45.8,
+          "cycleMs": 184.3,
+          "rssMb": 789.17,
+          "heapUsedMb": 10.39,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -564,10 +564,10 @@
           "cycle": 2,
           "kind": "medium_mr_48",
           "builtMpr": true,
-          "cycleMs": 159.57,
-          "rssMb": 700.92,
-          "heapUsedMb": 10.43,
-          "heapTotalMb": 46.05,
+          "cycleMs": 234.29,
+          "rssMb": 781.7,
+          "heapUsedMb": 10.4,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -595,10 +595,10 @@
           "cycle": 3,
           "kind": "coronal_mr_24",
           "builtMpr": true,
-          "cycleMs": 42,
-          "rssMb": 702.27,
-          "heapUsedMb": 10.42,
-          "heapTotalMb": 46.05,
+          "cycleMs": 41.48,
+          "rssMb": 789.08,
+          "heapUsedMb": 10.4,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -626,10 +626,10 @@
           "cycle": 4,
           "kind": "large_ct_267",
           "builtMpr": true,
-          "cycleMs": 499.84,
-          "rssMb": 702.06,
-          "heapUsedMb": 10.47,
-          "heapTotalMb": 45.8,
+          "cycleMs": 463.88,
+          "rssMb": 788.97,
+          "heapUsedMb": 10.45,
+          "heapTotalMb": 45.3,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -657,9 +657,9 @@
           "cycle": 5,
           "kind": "small_ct_65",
           "builtMpr": true,
-          "cycleMs": 165.98,
-          "rssMb": 704.06,
-          "heapUsedMb": 10.5,
+          "cycleMs": 162.68,
+          "rssMb": 790.05,
+          "heapUsedMb": 10.48,
           "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
@@ -688,10 +688,10 @@
           "cycle": 6,
           "kind": "medium_mr_48",
           "builtMpr": true,
-          "cycleMs": 219.62,
-          "rssMb": 681.81,
-          "heapUsedMb": 10.48,
-          "heapTotalMb": 46.05,
+          "cycleMs": 151.96,
+          "rssMb": 790.3,
+          "heapUsedMb": 10.46,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -719,10 +719,10 @@
           "cycle": 7,
           "kind": "coronal_mr_24",
           "builtMpr": true,
-          "cycleMs": 43.99,
-          "rssMb": 687.77,
-          "heapUsedMb": 10.47,
-          "heapTotalMb": 46.05,
+          "cycleMs": 44.44,
+          "rssMb": 791.92,
+          "heapUsedMb": 10.45,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -750,10 +750,10 @@
           "cycle": 8,
           "kind": "large_ct_267",
           "builtMpr": true,
-          "cycleMs": 492,
-          "rssMb": 640.94,
-          "heapUsedMb": 10.52,
-          "heapTotalMb": 46.05,
+          "cycleMs": 457.12,
+          "rssMb": 794.17,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -781,10 +781,10 @@
           "cycle": 9,
           "kind": "small_ct_65",
           "builtMpr": true,
-          "cycleMs": 185.05,
-          "rssMb": 636.03,
-          "heapUsedMb": 10.49,
-          "heapTotalMb": 46.05,
+          "cycleMs": 171.5,
+          "rssMb": 794.17,
+          "heapUsedMb": 10.46,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -812,10 +812,10 @@
           "cycle": 10,
           "kind": "medium_mr_48",
           "builtMpr": true,
-          "cycleMs": 167.2,
-          "rssMb": 637.56,
-          "heapUsedMb": 10.5,
-          "heapTotalMb": 46.3,
+          "cycleMs": 152.96,
+          "rssMb": 795.16,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -843,10 +843,10 @@
           "cycle": 11,
           "kind": "coronal_mr_24",
           "builtMpr": true,
-          "cycleMs": 47.68,
-          "rssMb": 644.94,
-          "heapUsedMb": 10.49,
-          "heapTotalMb": 46.05,
+          "cycleMs": 41.79,
+          "rssMb": 795.58,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -874,10 +874,10 @@
           "cycle": 12,
           "kind": "large_ct_267",
           "builtMpr": true,
-          "cycleMs": 527.44,
-          "rssMb": 640.64,
-          "heapUsedMb": 10.51,
-          "heapTotalMb": 46.05,
+          "cycleMs": 472.35,
+          "rssMb": 794.77,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -905,10 +905,10 @@
           "cycle": 13,
           "kind": "small_ct_65",
           "builtMpr": true,
-          "cycleMs": 170.21,
-          "rssMb": 632.55,
-          "heapUsedMb": 10.49,
-          "heapTotalMb": 46.05,
+          "cycleMs": 166.16,
+          "rssMb": 795.13,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -936,10 +936,10 @@
           "cycle": 14,
           "kind": "medium_mr_48",
           "builtMpr": true,
-          "cycleMs": 154.18,
-          "rssMb": 632.94,
-          "heapUsedMb": 10.5,
-          "heapTotalMb": 46.05,
+          "cycleMs": 156.37,
+          "rssMb": 795.13,
+          "heapUsedMb": 10.48,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -967,10 +967,10 @@
           "cycle": 15,
           "kind": "coronal_mr_24",
           "builtMpr": true,
-          "cycleMs": 43,
-          "rssMb": 636.36,
-          "heapUsedMb": 10.5,
-          "heapTotalMb": 46.05,
+          "cycleMs": 42.35,
+          "rssMb": 795.36,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -998,10 +998,10 @@
           "cycle": 16,
           "kind": "large_ct_267",
           "builtMpr": true,
-          "cycleMs": 458.63,
-          "rssMb": 643.92,
-          "heapUsedMb": 10.53,
-          "heapTotalMb": 46.05,
+          "cycleMs": 473.02,
+          "rssMb": 795.41,
+          "heapUsedMb": 10.5,
+          "heapTotalMb": 45.55,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -1029,10 +1029,10 @@
           "cycle": 17,
           "kind": "small_ct_65",
           "builtMpr": true,
-          "cycleMs": 172.52,
-          "rssMb": 642.97,
-          "heapUsedMb": 10.5,
-          "heapTotalMb": 46.05,
+          "cycleMs": 168.17,
+          "rssMb": 795.41,
+          "heapUsedMb": 10.47,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -1060,10 +1060,10 @@
           "cycle": 18,
           "kind": "medium_mr_48",
           "builtMpr": true,
-          "cycleMs": 155.25,
-          "rssMb": 643.45,
-          "heapUsedMb": 10.52,
-          "heapTotalMb": 46.05,
+          "cycleMs": 152.31,
+          "rssMb": 795.2,
+          "heapUsedMb": 10.49,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -1091,10 +1091,10 @@
           "cycle": 19,
           "kind": "coronal_mr_24",
           "builtMpr": true,
-          "cycleMs": 41.12,
-          "rssMb": 643.88,
-          "heapUsedMb": 10.5,
-          "heapTotalMb": 46.05,
+          "cycleMs": 43.98,
+          "rssMb": 795.8,
+          "heapUsedMb": 10.48,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -1122,10 +1122,10 @@
           "cycle": 20,
           "kind": "large_ct_267",
           "builtMpr": true,
-          "cycleMs": 468.5,
-          "rssMb": 644.39,
-          "heapUsedMb": 10.54,
-          "heapTotalMb": 46.05,
+          "cycleMs": 463.09,
+          "rssMb": 796.23,
+          "heapUsedMb": 10.51,
+          "heapTotalMb": 45.8,
           "externalMb": 4.32,
           "arrayBuffersMb": 2.02,
           "storeAfter": {
@@ -1156,11 +1156,11 @@
         "reopenState": {
           "label": "reopened_ct267_after_release",
           "memory": {
-            "rssMb": 582.8,
-            "heapUsedMb": 12.45,
-            "heapTotalMb": 47.05,
-            "externalMb": 141.85,
-            "arrayBuffersMb": 139.55
+            "rssMb": 790.34,
+            "heapUsedMb": 12.9,
+            "heapTotalMb": 46.8,
+            "externalMb": 145.87,
+            "arrayBuffersMb": 143.57
           },
           "store": {
             "sliceCount": 267,
@@ -1186,9 +1186,9 @@
         "afterReopenRelease": {
           "label": "after_reopen_release",
           "memory": {
-            "rssMb": 582.81,
-            "heapUsedMb": 11.06,
-            "heapTotalMb": 46.8,
+            "rssMb": 790.36,
+            "heapUsedMb": 11.05,
+            "heapTotalMb": 46.3,
             "externalMb": 4.32,
             "arrayBuffersMb": 2.02
           },
@@ -1222,78 +1222,78 @@
         "id": "UI-TCIA-CT-267",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 442.83,
+          "totalRssMb": 569.11,
           "processes": [
             {
-              "pid": 3248,
-              "rssMb": 129.88,
+              "pid": 11809,
+              "rssMb": 129.56,
               "comm": "Electron"
             },
             {
-              "pid": 3249,
-              "rssMb": 80.98,
+              "pid": 11810,
+              "rssMb": 117.17,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3250,
-              "rssMb": 36.64,
+              "pid": 11811,
+              "rssMb": 36.27,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3252,
-              "rssMb": 195.33,
+              "pid": 11813,
+              "rssMb": 286.11,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 414.09,
+          "totalRssMb": 579.42,
           "processes": [
             {
-              "pid": 3248,
-              "rssMb": 125.41,
+              "pid": 11809,
+              "rssMb": 129.88,
               "comm": "Electron"
             },
             {
-              "pid": 3249,
-              "rssMb": 62.36,
+              "pid": 11810,
+              "rssMb": 121.88,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3250,
-              "rssMb": 36.59,
+              "pid": 11811,
+              "rssMb": 36.28,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3252,
-              "rssMb": 189.73,
+              "pid": 11813,
+              "rssMb": 291.39,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 619.7,
+          "totalRssMb": 822.36,
           "processes": [
             {
-              "pid": 3248,
-              "rssMb": 144.98,
+              "pid": 11809,
+              "rssMb": 172.81,
               "comm": "Electron"
             },
             {
-              "pid": 3249,
-              "rssMb": 113.69,
+              "pid": 11810,
+              "rssMb": 119.73,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3250,
-              "rssMb": 35.89,
+              "pid": 11811,
+              "rssMb": 36.28,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3252,
-              "rssMb": 325.14,
+              "pid": 11813,
+              "rssMb": 493.53,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1323,78 +1323,78 @@
         "id": "UI-SYNTH-CT-540-EVICTION",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 557.42,
+          "totalRssMb": 788.42,
           "processes": [
             {
-              "pid": 3328,
-              "rssMb": 118.89,
+              "pid": 11885,
+              "rssMb": 175.7,
               "comm": "Electron"
             },
             {
-              "pid": 3329,
-              "rssMb": 137.69,
+              "pid": 11886,
+              "rssMb": 162.58,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3330,
-              "rssMb": 30.36,
+              "pid": 11887,
+              "rssMb": 37.16,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3332,
-              "rssMb": 270.48,
+              "pid": 11889,
+              "rssMb": 412.98,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 574.16,
+          "totalRssMb": 799.73,
           "processes": [
             {
-              "pid": 3328,
-              "rssMb": 119.05,
+              "pid": 11885,
+              "rssMb": 175.73,
               "comm": "Electron"
             },
             {
-              "pid": 3329,
-              "rssMb": 139,
+              "pid": 11886,
+              "rssMb": 163.28,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3330,
-              "rssMb": 30.59,
+              "pid": 11887,
+              "rssMb": 37.36,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3332,
-              "rssMb": 285.52,
+              "pid": 11889,
+              "rssMb": 423.36,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 886.88,
+          "totalRssMb": 932.63,
           "processes": [
             {
-              "pid": 3328,
-              "rssMb": 181,
+              "pid": 11885,
+              "rssMb": 201.77,
               "comm": "Electron"
             },
             {
-              "pid": 3329,
-              "rssMb": 99.2,
+              "pid": 11886,
+              "rssMb": 129.56,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3330,
-              "rssMb": 30.25,
+              "pid": 11887,
+              "rssMb": 37.22,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3332,
-              "rssMb": 576.42,
+              "pid": 11889,
+              "rssMb": 564.08,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1424,78 +1424,78 @@
         "id": "UI-TCIA-MR-AXIAL-48",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 589.7,
+          "totalRssMb": 489.95,
           "processes": [
             {
-              "pid": 3379,
-              "rssMb": 154.84,
+              "pid": 11940,
+              "rssMb": 144.06,
               "comm": "Electron"
             },
             {
-              "pid": 3380,
-              "rssMb": 165,
+              "pid": 11941,
+              "rssMb": 141.08,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3381,
-              "rssMb": 39.27,
+              "pid": 11942,
+              "rssMb": 37.3,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3383,
-              "rssMb": 230.59,
+              "pid": 11945,
+              "rssMb": 167.52,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 590.52,
+          "totalRssMb": 497.08,
           "processes": [
             {
-              "pid": 3379,
-              "rssMb": 155.09,
+              "pid": 11940,
+              "rssMb": 144.33,
               "comm": "Electron"
             },
             {
-              "pid": 3380,
-              "rssMb": 165.25,
+              "pid": 11941,
+              "rssMb": 142.25,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3381,
-              "rssMb": 39.38,
+              "pid": 11942,
+              "rssMb": 37.44,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3383,
-              "rssMb": 230.8,
+              "pid": 11945,
+              "rssMb": 173.06,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 668.23,
+          "totalRssMb": 611.66,
           "processes": [
             {
-              "pid": 3379,
-              "rssMb": 167.41,
+              "pid": 11940,
+              "rssMb": 167.86,
               "comm": "Electron"
             },
             {
-              "pid": 3380,
-              "rssMb": 165.73,
+              "pid": 11941,
+              "rssMb": 133.02,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3381,
-              "rssMb": 39.38,
+              "pid": 11942,
+              "rssMb": 37.45,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3383,
-              "rssMb": 295.72,
+              "pid": 11945,
+              "rssMb": 273.33,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1525,78 +1525,78 @@
         "id": "UI-TCIA-MR-CORONAL-24",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 546.33,
+          "totalRssMb": 467.55,
           "processes": [
             {
-              "pid": 3426,
-              "rssMb": 147.77,
+              "pid": 11997,
+              "rssMb": 138.75,
               "comm": "Electron"
             },
             {
-              "pid": 3427,
-              "rssMb": 159.67,
+              "pid": 11998,
+              "rssMb": 131.95,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3428,
-              "rssMb": 39.02,
+              "pid": 11999,
+              "rssMb": 37.42,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3430,
-              "rssMb": 199.88,
+              "pid": 12002,
+              "rssMb": 159.42,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 552.94,
+          "totalRssMb": 471.69,
           "processes": [
             {
-              "pid": 3426,
-              "rssMb": 148.02,
+              "pid": 11997,
+              "rssMb": 137.56,
               "comm": "Electron"
             },
             {
-              "pid": 3427,
-              "rssMb": 160.8,
+              "pid": 11998,
+              "rssMb": 131.97,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3428,
-              "rssMb": 39.06,
+              "pid": 11999,
+              "rssMb": 37.45,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3430,
-              "rssMb": 205.06,
+              "pid": 12002,
+              "rssMb": 164.7,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 571.45,
+          "totalRssMb": 489.61,
           "processes": [
             {
-              "pid": 3426,
-              "rssMb": 155.45,
+              "pid": 11997,
+              "rssMb": 146.19,
               "comm": "Electron"
             },
             {
-              "pid": 3427,
-              "rssMb": 160.23,
+              "pid": 11998,
+              "rssMb": 117.05,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3428,
-              "rssMb": 39.06,
+              "pid": 11999,
+              "rssMb": 37.44,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3430,
-              "rssMb": 216.7,
+              "pid": 12002,
+              "rssMb": 188.94,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1626,78 +1626,78 @@
         "id": "UI-TCIA-CT-LIDC-65",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 602.05,
+          "totalRssMb": 492,
           "processes": [
             {
-              "pid": 3475,
-              "rssMb": 153.63,
+              "pid": 12049,
+              "rssMb": 138.91,
               "comm": "Electron"
             },
             {
-              "pid": 3476,
-              "rssMb": 168.67,
+              "pid": 12051,
+              "rssMb": 142.69,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3477,
-              "rssMb": 37.95,
+              "pid": 12052,
+              "rssMb": 37.47,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3479,
-              "rssMb": 241.8,
+              "pid": 12054,
+              "rssMb": 172.94,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 595.06,
+          "totalRssMb": 506.91,
           "processes": [
             {
-              "pid": 3475,
-              "rssMb": 153.81,
+              "pid": 12049,
+              "rssMb": 139.06,
               "comm": "Electron"
             },
             {
-              "pid": 3476,
-              "rssMb": 169.48,
+              "pid": 12051,
+              "rssMb": 147.48,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3477,
-              "rssMb": 38.06,
+              "pid": 12052,
+              "rssMb": 37.63,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3479,
-              "rssMb": 233.7,
+              "pid": 12054,
+              "rssMb": 182.73,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 705.41,
+          "totalRssMb": 658.36,
           "processes": [
             {
-              "pid": 3475,
-              "rssMb": 169.94,
+              "pid": 12049,
+              "rssMb": 177.7,
               "comm": "Electron"
             },
             {
-              "pid": 3476,
-              "rssMb": 168.91,
+              "pid": 12051,
+              "rssMb": 144.14,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3477,
-              "rssMb": 38.06,
+              "pid": 12052,
+              "rssMb": 37.56,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3479,
-              "rssMb": 328.5,
+              "pid": 12054,
+              "rssMb": 298.95,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1729,78 +1729,78 @@
         "id": "UI-TCIA-CT-267",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 500.55,
+          "totalRssMb": 860.92,
           "processes": [
             {
-              "pid": 3612,
-              "rssMb": 84.55,
+              "pid": 12168,
+              "rssMb": 156.84,
               "comm": "Electron"
             },
             {
-              "pid": 3613,
-              "rssMb": 155.28,
+              "pid": 12169,
+              "rssMb": 249.41,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3614,
-              "rssMb": 24.09,
+              "pid": 12170,
+              "rssMb": 37.66,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3616,
-              "rssMb": 236.63,
+              "pid": 12172,
+              "rssMb": 417.02,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 633.41,
+          "totalRssMb": 841.08,
           "processes": [
             {
-              "pid": 3612,
-              "rssMb": 84.13,
+              "pid": 12168,
+              "rssMb": 156.94,
               "comm": "Electron"
             },
             {
-              "pid": 3613,
-              "rssMb": 220.88,
+              "pid": 12169,
+              "rssMb": 234.83,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3614,
-              "rssMb": 24.59,
+              "pid": 12170,
+              "rssMb": 37.69,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3616,
-              "rssMb": 303.81,
+              "pid": 12172,
+              "rssMb": 411.63,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 734.23,
+          "totalRssMb": 1025.75,
           "processes": [
             {
-              "pid": 3612,
-              "rssMb": 111.7,
+              "pid": 12168,
+              "rssMb": 181.59,
               "comm": "Electron"
             },
             {
-              "pid": 3613,
-              "rssMb": 200.78,
+              "pid": 12169,
+              "rssMb": 204.63,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3614,
-              "rssMb": 24.31,
+              "pid": 12170,
+              "rssMb": 37.55,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3616,
-              "rssMb": 397.44,
+              "pid": 12172,
+              "rssMb": 601.98,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1830,78 +1830,78 @@
         "id": "UI-SYNTH-CT-540-EVICTION",
         "memPeakBeforeClose": {
           "processCount": 4,
-          "totalRssMb": 668.08,
+          "totalRssMb": 931.33,
           "processes": [
             {
-              "pid": 3734,
-              "rssMb": 99.91,
+              "pid": 12238,
+              "rssMb": 169.41,
               "comm": "Electron"
             },
             {
-              "pid": 3737,
-              "rssMb": 200.69,
+              "pid": 12239,
+              "rssMb": 231.52,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3738,
-              "rssMb": 29.7,
+              "pid": 12240,
+              "rssMb": 37.59,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3741,
-              "rssMb": 337.78,
+              "pid": 12246,
+              "rssMb": 492.81,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterClose": {
           "processCount": 4,
-          "totalRssMb": 628.72,
+          "totalRssMb": 936.63,
           "processes": [
             {
-              "pid": 3734,
-              "rssMb": 92.7,
+              "pid": 12238,
+              "rssMb": 163.86,
               "comm": "Electron"
             },
             {
-              "pid": 3737,
-              "rssMb": 183.3,
+              "pid": 12239,
+              "rssMb": 239.72,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3738,
-              "rssMb": 29.38,
+              "pid": 12240,
+              "rssMb": 37.64,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3741,
-              "rssMb": 323.34,
+              "pid": 12246,
+              "rssMb": 495.41,
               "comm": "Electron Helper (Renderer)"
             }
           ]
         },
         "memAfterReopenClose": {
           "processCount": 4,
-          "totalRssMb": 741.02,
+          "totalRssMb": 1089.89,
           "processes": [
             {
-              "pid": 3734,
-              "rssMb": 99.16,
+              "pid": 12238,
+              "rssMb": 163.53,
               "comm": "Electron"
             },
             {
-              "pid": 3737,
-              "rssMb": 179.33,
+              "pid": 12239,
+              "rssMb": 208.31,
               "comm": "Electron Helper (GPU)"
             },
             {
-              "pid": 3738,
-              "rssMb": 24.42,
+              "pid": 12240,
+              "rssMb": 37.56,
               "comm": "Electron Helper"
             },
             {
-              "pid": 3741,
-              "rssMb": 438.11,
+              "pid": 12246,
+              "rssMb": 680.48,
               "comm": "Electron Helper (Renderer)"
             }
           ]
@@ -1928,5 +1928,181 @@
         }
       }
     ]
+  },
+  "rssInvestigation": {
+    "executedAt": "2026-12-08T20:43:52.865Z",
+    "baseline": {
+      "label": "baseline_idle",
+      "osMem": {
+        "processCount": 4,
+        "totalRssMb": 380.38,
+        "mainMb": 135.53,
+        "rendererMb": 123.11,
+        "gpuMb": 84.31,
+        "utilityMb": 37.42
+      },
+      "workerTargets": 0,
+      "rendererV8HeapUsedMb": 6.28,
+      "rendererV8HeapTotalMb": 7.55,
+      "domDocuments": 2,
+      "domNodes": 2172,
+      "jsEventListeners": 476,
+      "store": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "worker": {
+        "workerCount": 0,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "mpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "openDocCount": 2
+    },
+    "lastCt267Closed": {
+      "label": "ct267_c6_closed_post_gc",
+      "osMem": {
+        "processCount": 4,
+        "totalRssMb": 577.42,
+        "mainMb": 147.38,
+        "rendererMb": 323.61,
+        "gpuMb": 73.58,
+        "utilityMb": 32.86
+      },
+      "workerTargets": 0,
+      "rendererV8HeapUsedMb": 8.99,
+      "rendererV8HeapTotalMb": 10.25,
+      "domDocuments": 2,
+      "domNodes": 2146,
+      "jsEventListeners": 741,
+      "store": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "worker": {
+        "workerCount": 0,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "mpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "openDocCount": 2
+    },
+    "lastCt540Closed": {
+      "label": "ct540_c3_closed_post_gc",
+      "osMem": {
+        "processCount": 4,
+        "totalRssMb": 626.3,
+        "mainMb": 147.16,
+        "rendererMb": 370.05,
+        "gpuMb": 76.2,
+        "utilityMb": 32.89
+      },
+      "workerTargets": 0,
+      "rendererV8HeapUsedMb": 8.99,
+      "rendererV8HeapTotalMb": 10.75,
+      "domDocuments": 2,
+      "domNodes": 2146,
+      "jsEventListeners": 470,
+      "store": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 120,
+        "rawEvictionCount": 0,
+        "redecodeCount": 36,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "worker": {
+        "workerCount": 0,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "mpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "openDocCount": 2
+    },
+    "diagnosis": {
+      "v8HeapDeltaAcross6CyclesMb": 0.23,
+      "domNodeDeltaAcross6Cycles": 0,
+      "jsEventListenerDeltaAcross6Cycles": 0,
+      "osTotalRssDeltaAcross6CyclesMb": 142.9,
+      "rendererRssDeltaAcross6CyclesMb": 107.97,
+      "gpuRssDeltaAcross6CyclesMb": -10.33,
+      "finalStoreAfterClose": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "finalMprAfterClose": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "finalWorkerTargets": 0
+    }
   }
 }
