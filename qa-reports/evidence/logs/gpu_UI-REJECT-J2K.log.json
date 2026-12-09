@@ -1,0 +1,12 @@
+{
+  "id": "UI-REJECT-J2K",
+  "name": "Unsupported JPEG 2000 Fail-Closed Notice",
+  "mode": "gpu",
+  "status": "PASS",
+  "info": {
+    "hasExpectedText": true,
+    "snippet": "2\nBoard\nCine\nCT/MRI\nSlide Info & Notes\n1\nPresentation\nPresent from Beginning\nPresent from Slide 1\nSlide Details\nCT Series · Im 3\nDimensions\n960 × 960 pt\nLayout\nblank\nObjects\n0\nAnimations\n0\nSpeaker Notes\nNo speaker notes for this slide.\nSlide\n/ 1\nFit\nWidth\nHeight\n100%\n52.6%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nLoaded \"e+1\" (1 compatibility notice(s))"
+  },
+  "screenshot": "qa-reports/evidence/screenshots/gpu_reject_j2k.png",
+  "exceptions": []
+}

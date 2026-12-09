@@ -843,8 +843,6 @@ describe('Phase 7 — Auto-Updater Core, Security & Lifecycle', () => {
       const dir = await makeTempDir(`sf-rel-fix-${version}-`);
       const meta = resolveUpdateMetadataFilenames(version);
       const exeName = `SlideFlow-Studio-Setup-${version}-x64.exe`;
-      const dmgName = `SlideFlow-Studio-${version}-x64.dmg`;
-      const zipName = `SlideFlow-Studio-${version}-x64.zip`;
       const payload = Buffer.alloc(4096, 7);
       const bm = createBlockMapBuffer(payload, 'file', 1024);
 
@@ -855,12 +853,16 @@ describe('Phase 7 — Auto-Updater Core, Security & Lifecycle', () => {
         `version: ${version}\npath: ${exeName}\nsha512: dummyhash==\n`
       );
 
-      await fsp.writeFile(path.join(dir, dmgName), payload);
-      await fsp.writeFile(path.join(dir, zipName), payload);
-      await fsp.writeFile(path.join(dir, `${zipName}.blockmap`), bm);
+      for (const arch of ['arm64', 'x64'] as const) {
+        const dmgName = `SlideFlow-Studio-${version}-${arch}.dmg`;
+        const zipName = `SlideFlow-Studio-${version}-${arch}.zip`;
+        await fsp.writeFile(path.join(dir, dmgName), payload);
+        await fsp.writeFile(path.join(dir, zipName), payload);
+        await fsp.writeFile(path.join(dir, `${zipName}.blockmap`), bm);
+      }
       await fsp.writeFile(
         path.join(dir, meta.macYml),
-        `version: ${version}\npath: ${zipName}\nsha512: dummyhash==\n`
+        `version: ${version}\nfiles:\n  - url: SlideFlow-Studio-${version}-arm64.zip\n    sha512: dummyarm==\n  - url: SlideFlow-Studio-${version}-x64.zip\n    sha512: dummyx64==\npath: SlideFlow-Studio-${version}-arm64.zip\nsha512: dummyarm==\n`
       );
 
       const res = verifyReleaseArtifacts({
@@ -872,6 +874,8 @@ describe('Phase 7 — Auto-Updater Core, Security & Lifecycle', () => {
       expect(res.version).toBe(version);
       expect(res.summary.join(' ')).toContain(meta.winYml);
       expect(res.summary.join(' ')).toContain(meta.macYml);
+      expect(res.summary.join(' ')).toContain('arm64.zip');
+      expect(res.summary.join(' ')).toContain('x64.zip');
     }
 
     // Mismatched channel filename (e.g., latest.yml instead of beta.yml for 2.1.0-beta.1) must fail
@@ -889,5 +893,58 @@ describe('Phase 7 — Auto-Updater Core, Security & Lifecycle', () => {
         minArtifactBytes: 1024,
       })
     ).toThrow(/Missing required update metadata: beta\.yml/);
+  });
+
+  it('21. merges arm64 and x64 macOS update YAML files and validates single-arch vs multi-arch modes', async () => {
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const { mergeMacUpdateYamlContents } = req('../scripts/mergeMacUpdateYml.cjs') as {
+      mergeMacUpdateYamlContents: (a: string, b: string) => {
+        version: string;
+        files: Array<{ url: string; sha512: string; size?: number }>;
+        yaml: string;
+      };
+    };
+    const armYml = [
+      'version: 2.1.1-beta.1',
+      'files:',
+      '  - url: SlideFlow-Studio-2.1.1-beta.1-arm64.zip',
+      '    sha512: armhash==',
+      '    size: 123456',
+      'path: SlideFlow-Studio-2.1.1-beta.1-arm64.zip',
+      'sha512: armhash==',
+      "releaseDate: '2026-12-08T23:00:00.000Z'",
+    ].join('\n');
+    const x64Yml = [
+      'version: 2.1.1-beta.1',
+      'files:',
+      '  - url: SlideFlow-Studio-2.1.1-beta.1-x64.zip',
+      '    sha512: x64hash==',
+      '    size: 123999',
+      'path: SlideFlow-Studio-2.1.1-beta.1-x64.zip',
+      'sha512: x64hash==',
+      "releaseDate: '2026-12-08T23:05:00.000Z'",
+    ].join('\n');
+
+    const merged = mergeMacUpdateYamlContents(armYml, x64Yml);
+    expect(merged.version).toBe('2.1.1-beta.1');
+    expect(merged.files).toHaveLength(2);
+    expect(merged.yaml).toContain('SlideFlow-Studio-2.1.1-beta.1-arm64.zip');
+    expect(merged.yaml).toContain('SlideFlow-Studio-2.1.1-beta.1-x64.zip');
+    expect(() => mergeMacUpdateYamlContents(armYml, x64Yml.replace('2.1.1-beta.1', '2.1.0'))).toThrow(/version mismatch/);
+
+    const dir = await makeTempDir('sf-mac-merge-');
+    const payload = Buffer.alloc(4096, 3);
+    const bm = createBlockMapBuffer(payload, 'file', 1024);
+    for (const arch of ['arm64', 'x64'] as const) {
+      await fsp.writeFile(path.join(dir, `SlideFlow-Studio-2.1.1-beta.1-${arch}.dmg`), payload);
+      await fsp.writeFile(path.join(dir, `SlideFlow-Studio-2.1.1-beta.1-${arch}.zip`), payload);
+      await fsp.writeFile(path.join(dir, `SlideFlow-Studio-2.1.1-beta.1-${arch}.zip.blockmap`), bm);
+    }
+    await fsp.writeFile(path.join(dir, 'beta-mac.yml'), merged.yaml);
+
+    expect(verifyReleaseArtifacts({ platform: 'mac-arm64', releaseDir: dir, version: '2.1.1-beta.1', minArtifactBytes: 1024 }).summary[0]).toContain('mac-arm64');
+    expect(verifyReleaseArtifacts({ platform: 'mac-x64', releaseDir: dir, version: '2.1.1-beta.1', minArtifactBytes: 1024 }).summary[0]).toContain('mac-x64');
+    expect(verifyReleaseArtifacts({ platform: 'mac', releaseDir: dir, version: '2.1.1-beta.1', minArtifactBytes: 1024 }).summary).toHaveLength(3);
   });
 });

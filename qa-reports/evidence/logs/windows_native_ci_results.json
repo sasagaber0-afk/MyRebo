@@ -1,0 +1,32 @@
+{
+  "executedAt": "2026-12-08T22:00:09.493Z",
+  "osPlatform": "win32 x64 10.0.26100",
+  "installerFile": "SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe",
+  "installerBytes": 109241223,
+  "appVersion": "2.1.1-beta.1",
+  "launchMode": "gpu",
+  "gpuInfo": {
+    "glVendor": "Google Inc. (Google)",
+    "glRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+  },
+  "desktopShortcutCreated": true,
+  "startMenuShortcutCreated": true,
+  "unicodePathsTested": {
+    "pptx": "دراسة_سريرية_CT_اختبار_αβ/فحص_الصدر_αβ.pptx",
+    "pdf": "دراسة_سريرية_CT_اختبار_αβ/تقرير_الأشعة_αβ.pdf",
+    "dicom": "دراسة_سريرية_CT_اختبار_αβ/حزمة_DICOM_αβ/slice_0001_اختبار.dcm"
+  },
+  "pptxRendered": true,
+  "pdfRendered": true,
+  "dicomRendered": true,
+  "recoveryFound": true,
+  "persistedShowDiagnostics": true,
+  "uninstallerRan": true,
+  "uninstalledCleanly": true,
+  "exceptions": [],
+  "screenshots": [
+    "win_native_launch.png",
+    "win_native_unicode_dicom.png"
+  ],
+  "status": "PASS"
+}

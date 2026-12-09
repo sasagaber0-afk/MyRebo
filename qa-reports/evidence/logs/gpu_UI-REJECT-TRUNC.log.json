@@ -1,0 +1,12 @@
+{
+  "id": "UI-REJECT-TRUNC",
+  "name": "Truncated DICOM Fail-Closed Notice",
+  "mode": "gpu",
+  "status": "PASS",
+  "info": {
+    "hasExpectedText": true,
+    "snippet": "lideFlow Studio!\n\nTry zooming up to 3600% with the mouse wheel or trackpad pinch, or switch to Edit Mode, Smart Board Mode, or Presenter Mode.\nSlide\n/ 2\nFit\nWidth\nHeight\n100%\n75.6%\n10%\n25%\n50%\n75%\n100%\n125%\n150%\n200%\n300%\n400%\n600%\n800%\n1200%\n1600%\n2400%\n3000%\n3600%\nFailed to open file: truncated_pixel_data.dcm: Truncated DICOM element (7FE0,0010): declared 8192 bytes exceeds remaining 7992 bytes."
+  },
+  "screenshot": "qa-reports/evidence/screenshots/gpu_reject_truncated.png",
+  "exceptions": []
+}

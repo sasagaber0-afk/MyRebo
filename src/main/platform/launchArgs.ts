@@ -2,7 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const SUPPORTED_LAUNCH_EXTENSIONS = new Set(['pptx', 'ppsx', 'pptm', 'ppt', 'pdf']);
+export const SUPPORTED_LAUNCH_EXTENSIONS = new Set([
+  'pptx',
+  'ppsx',
+  'pptm',
+  'ppt',
+  'pdf',
+  'dcm',
+  'dicom',
+  'ima',
+  'mp4',
+  'm4v',
+  'webm',
+  'mov',
+  'mp3',
+  'wav',
+  'm4a',
+  'ogg',
+]);
 
 export interface RendererEntryUrlOptions {
   devServerUrl?: string;
@@ -12,6 +29,8 @@ export interface RendererEntryUrlOptions {
 
 export interface ExtractLaunchFileOptions {
   existsSync?: (filePath: string) => boolean;
+  isDirectorySync?: (filePath: string) => boolean;
+  allowDirectories?: boolean;
   appPath?: string;
 }
 
@@ -85,27 +104,41 @@ export function extractLaunchFilePath(
   options?: ExtractLaunchFileOptions
 ): string | null {
   const exists = options?.existsSync ?? fs.existsSync;
-  const appPath = options?.appPath;
+  const appPath = options?.appPath ? path.resolve(options.appPath) : undefined;
+  const allowDirectories = Boolean(options?.allowDirectories);
+  const isDirectory =
+    options?.isDirectorySync ??
+    ((p: string) => {
+      try {
+        return fs.statSync(p).isDirectory();
+      } catch {
+        return false;
+      }
+    });
 
   for (const rawArg of argv.slice(1)) {
     const candidate = stripMatchingQuotes(rawArg);
     if (!candidate || candidate === '.' || candidate.startsWith('-')) {
       continue;
     }
-    if (appPath && candidate === appPath) {
+    if (appPath && (candidate === options?.appPath || path.resolve(candidate) === appPath)) {
+      continue;
+    }
+    try {
+      if (!exists(candidate)) {
+        continue;
+      }
+      if (allowDirectories && isDirectory(candidate)) {
+        return candidate;
+      }
+    } catch {
       continue;
     }
     const ext = extractExtension(candidate);
     if (!SUPPORTED_LAUNCH_EXTENSIONS.has(ext)) {
       continue;
     }
-    try {
-      if (exists(candidate)) {
-        return candidate;
-      }
-    } catch {
-      // Ignore unreadable candidates
-    }
+    return candidate;
   }
   return null;
 }

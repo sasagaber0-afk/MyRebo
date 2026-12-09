@@ -1,15 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type {
-  AnnotationItem,
-  AnnotationPoint,
-  ImageElement,
-  ShapeElement,
-  SlideElement,
-  SlideFlowDocument,
-  SlideModel,
-  TextElement,
+import {
+  resolveAnnotationLayerId,
+  type AnnotationItem,
+  type AnnotationLayerId,
+  type AnnotationPoint,
+  type ImageElement,
+  type MediaElement,
+  type ShapeElement,
+  type SlideElement,
+  type SlideFlowDocument,
+  type SlideModel,
+  type TextElement,
 } from '@shared/documentModel';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import {
+  formatDicomOverlayText,
+  resolveDicomBurnInWarning,
+  type DicomWindowLevel,
+} from '@shared/dicomModel';
+import {
+  computeAutoWindowLevel,
+  dicomRuntimeStore,
+  renderDicomSliceToRgba,
+} from '@engine/dicom/dicomPixelPipeline';
+import { MediaOverlayPlayerSurface, MediaOverlayTransport } from './MediaOverlayPlayer';
 import type {
   GestureActionId,
   GestureSettings,
@@ -24,8 +39,16 @@ import {
   type QuickInkStroke,
 } from '@shared/controlsModes';
 import { TouchGestureRecognizer } from '@engine/input/gestureEngine';
-import { DEFAULT_RADIOLOGY_FILTER, type AudienceOutputState, type RadiologyFilter, type WhiteboardState } from '@shared/ipc';
+import {
+  DEFAULT_RADIOLOGY_FILTER,
+  buildRadiologyCssFilter,
+  type AudienceOutputState,
+  type RadiologyFilter,
+  type WhiteboardState,
+} from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
+import { computeSliceScrubSteps, resolveSmartBoardPointerBehavior } from '@shared/smartBoardTouch';
+import { computeDicomRoiStats } from '@shared/clinicalTools';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   applyHandleResizeToBBox,
@@ -91,6 +114,9 @@ interface SlideCanvasProps {
   // CT/MRI Radiology adjustments
   radiologyFilter?: RadiologyFilter;
   onRadiologyFilterChange?: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
   // Presenter pointer overlays
   laserPoint?: { x: number; y: number; active: boolean } | null;
   spotlightPoint?: { x: number; y: number; radius?: number; dimOpacity?: number; active: boolean } | null;
@@ -128,6 +154,7 @@ interface SlideCanvasProps {
   onAdjustPointerSize?: (delta: number) => void;
   onAnnotationAdded?: (item: AnnotationItem) => void;
   onAnnotationErased?: (slideId: string, pt: AnnotationPoint, radiusPt: number) => void;
+  onBlockedLockedLayer?: (layerId: AnnotationLayerId) => void;
   onTogglePin?: (slideId: string, itemId: string) => void;
   onCompleteCalibrationLine?: (distPt: number) => void;
   onDiagnostics?: (diag: RenderDiagnostics) => void;
@@ -139,6 +166,8 @@ interface SlideCanvasProps {
   onAddQuickOverlayStroke?: (stroke: QuickInkStroke) => void;
   canPrevSlide?: boolean;
   canNextSlide?: boolean;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
 function drawQuickOverlayOnContext(
@@ -221,7 +250,17 @@ function drawQuickOverlayOnContext(
 type DragMode =
   | { kind: 'none' }
   | { kind: 'pan'; lastX: number; lastY: number }
-  | { kind: 'windowLevel'; startX: number; startY: number; initBrightness: number; initContrast: number }
+  | {
+      kind: 'windowLevel';
+      startX: number;
+      startY: number;
+      initBrightness: number;
+      initContrast: number;
+      isDicom?: boolean;
+      initDicomWw?: number;
+      initDicomWc?: number;
+    }
+  | { kind: 'sliceScrub'; lastY: number; accDy: number }
   | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
   | {
       kind: 'move';
@@ -276,6 +315,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAnnotationsChanged,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask,
   laserPoint,
   spotlightPoint,
   magnifierPoint,
@@ -302,6 +344,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAdjustPointerSize,
   onAnnotationAdded,
   onAnnotationErased,
+  onBlockedLockedLayer,
   onTogglePin,
   onCompleteCalibrationLine,
   onDiagnostics,
@@ -313,6 +356,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onAddQuickOverlayStroke,
   canPrevSlide,
   canNextSlide,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -323,6 +368,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanningUi, setIsPanningUi] = useState(false);
   const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
+  const [dicomWlHud, setDicomWlHud] = useState<{ windowWidth: number; windowCenter: number } | null>(null);
+  const [sliceScrubHud, setSliceScrubHud] = useState(false);
+  const [mediaDurations, setMediaDurations] = useState<Record<string, number>>({});
+  const [mediaLocalTimes, setMediaLocalTimes] = useState<Record<string, number>>({});
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
   const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
@@ -343,6 +392,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   const dragRef = useRef<DragMode>({ kind: 'none' });
   const angleDraftRef = useRef<AnnotationPoint[] | null>(null);
+  const cobbDraftRef = useRef<AnnotationPoint[] | null>(null);
+  const polyDraftRef = useRef<AnnotationPoint[] | null>(null);
   const lastCineStepAtRef = useRef(0);
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
@@ -407,6 +458,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     dpr: number;
   } | null>(null);
   const pdfRenderSerialRef = useRef(0);
+  const dicomOffscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const dicomBitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
+  const dicomBitmapPendingRef = useRef<Set<string>>(new Set());
+  const [dicomBitmapTick, setDicomBitmapTick] = useState(0);
 
   const activeElements = livePreviewElements ?? slide.elements;
   const selectedElements = useMemo(
@@ -447,6 +502,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     searchHighlight,
     controlsModes,
     quickOverlayStrokes,
+    dicomWindowLevel,
   });
   renderInputsRef.current = {
     doc,
@@ -480,6 +536,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     searchHighlight,
     controlsModes,
     quickOverlayStrokes,
+    dicomWindowLevel,
   };
 
   const drawOverlayOnly = useCallback(() => {
@@ -693,6 +750,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     const pdfBundle = inp.doc.sourceFormat === 'pdf' ? getPdfBundle(inp.doc.id) : undefined;
     const hasPdfBackdrop = Boolean(pdfBundle && inp.slide.pdfPageIndex && !inp.whiteboard?.active);
+    const hasDicomBackdrop = Boolean(
+      inp.doc.sourceFormat === 'dicom' && inp.slide.dicomMeta && !inp.whiteboard?.active
+    );
 
     if (pdfCanvas) {
       if (pdfCanvas.width !== targetW || pdfCanvas.height !== targetH) {
@@ -701,10 +761,94 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
       const pctx = pdfCanvas.getContext('2d');
       if (pctx) {
-        if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
+        if (hasDicomBackdrop && inp.slide.dicomMeta) {
           pctx.setTransform(1, 0, 0, 1, 0, 0);
           pctx.clearRect(0, 0, targetW, targetH);
+          const tl = slideToScreen(vp, 0, 0);
+          const dx = tl.x * dpr;
+          const dy = tl.y * dpr;
+          const dw = Math.max(1, inp.doc.slideWidth * vp.zoom * dpr);
+          const dh = Math.max(1, inp.doc.slideHeight * vp.zoom * dpr);
+          pctx.fillStyle = '#020617';
+          pctx.fillRect(dx, dy, dw, dh);
+
+          const sliceEntry = dicomRuntimeStore.getSlice(inp.doc.id, inp.slide.dicomMeta.sliceKey);
+          if (sliceEntry?.pixels) {
+            const cols = Math.max(1, sliceEntry.meta.columns);
+            const rows = Math.max(1, sliceEntry.meta.rows);
+            const effWl =
+              !inp.dicomWindowLevel || inp.dicomWindowLevel.windowWidth <= 0
+                ? {
+                    ...computeAutoWindowLevel(sliceEntry.pixels, sliceEntry.meta),
+                    invert: Boolean(inp.dicomWindowLevel?.invert),
+                  }
+                : inp.dicomWindowLevel;
+            const rgba = renderDicomSliceToRgba(sliceEntry, effWl);
+            const off = dicomOffscreenRef.current ?? document.createElement('canvas');
+            dicomOffscreenRef.current = off;
+            if (off.width !== cols || off.height !== rows) {
+              off.width = cols;
+              off.height = rows;
+            }
+            const octx = off.getContext('2d');
+            if (octx) {
+              const imgData = new ImageData(new Uint8ClampedArray(rgba), cols, rows);
+              octx.putImageData(imgData, 0, 0);
+              pctx.imageSmoothingEnabled = true;
+              pctx.imageSmoothingQuality = interactive ? 'low' : 'high';
+              pctx.drawImage(off, dx, dy, dw, dh);
+            }
+          } else if (sliceEntry?.encodedFrameBytes && sliceEntry.encodedFrameBytes.byteLength > 0) {
+            const bKey = `${inp.doc.id}::${sliceEntry.sliceKey}`;
+            const cachedBmp = dicomBitmapCacheRef.current.get(bKey);
+            if (cachedBmp) {
+              pctx.imageSmoothingEnabled = true;
+              pctx.drawImage(cachedBmp, dx, dy, dw, dh);
+            } else if (!dicomBitmapPendingRef.current.has(bKey) && typeof createImageBitmap === 'function') {
+              dicomBitmapPendingRef.current.add(bKey);
+              const blob = new Blob([sliceEntry.encodedFrameBytes as unknown as BlobPart], {
+                type: sliceEntry.encodedMimeType || 'image/jpeg',
+              });
+              void createImageBitmap(blob)
+                .then((bmp) => {
+                  dicomBitmapCacheRef.current.set(bKey, bmp);
+                  const MAX_DICOM_BITMAP_CACHE = 32;
+                  while (dicomBitmapCacheRef.current.size > MAX_DICOM_BITMAP_CACHE) {
+                    const oldestKey = dicomBitmapCacheRef.current.keys().next().value;
+                    if (!oldestKey) break;
+                    const evicted = dicomBitmapCacheRef.current.get(oldestKey);
+                    dicomBitmapCacheRef.current.delete(oldestKey);
+                    evicted?.close?.();
+                  }
+                  dicomBitmapPendingRef.current.delete(bKey);
+                  setDicomBitmapTick((t) => t + 1);
+                })
+                .catch(() => {
+                  dicomBitmapPendingRef.current.delete(bKey);
+                });
+            }
+          } else {
+            pctx.fillStyle = '#94A3B8';
+            pctx.font = `600 ${Math.max(12, Math.round(14 * dpr))}px Inter, sans-serif`;
+            pctx.textAlign = 'center';
+            pctx.textBaseline = 'middle';
+            const msg =
+              inp.slide.dicomMeta.unsupportedCodecReason ||
+              (dicomRuntimeStore.hasSliceSource(inp.doc.id, inp.slide.dicomMeta.sliceKey)
+                ? 'Loading DICOM slice…'
+                : 'DICOM pixel buffer unloaded or awaiting sync hydration.');
+            pctx.fillText(msg, dx + dw / 2, dy + dh / 2, Math.max(120, dw - 48));
+          }
+        } else if (!hasPdfBackdrop || !pdfBundle || !inp.slide.pdfPageIndex) {
+          pctx.setTransform(1, 0, 0, 1, 0, 0);
+          pctx.clearRect(0, 0, targetW, targetH);
+          pdfRenderSerialRef.current += 1;
           lastPdfMetaRef.current = null;
+          if (lastPdfCanvasRef.current) {
+            lastPdfCanvasRef.current.width = 0;
+            lastPdfCanvasRef.current.height = 0;
+            lastPdfCanvasRef.current = null;
+          }
         } else {
           const pageIdx = inp.slide.pdfPageIndex - 1;
           const meta = lastPdfMetaRef.current;
@@ -755,24 +899,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               octx.setTransform(1, 0, 0, 1, 0, 0);
               octx.clearRect(0, 0, targetW, targetH);
               const snapVp = { ...vp };
-              void pdfBundle.renderPageViewport(pageIdx, octx, snapVp.zoom, snapVp.panX, snapVp.panY, dpr).then(() => {
-                if (pdfRenderSerialRef.current !== serial) return;
-                lastPdfMetaRef.current = {
-                  docId: inp.doc.id,
-                  pageIndex: pageIdx,
-                  zoom: snapVp.zoom,
-                  panX: snapVp.panX,
-                  panY: snapVp.panY,
-                  dpr,
-                };
-                const livePdfCanvas = pdfCanvasRef.current;
-                const livePctx = livePdfCanvas?.getContext('2d');
-                if (livePdfCanvas && livePctx && livePdfCanvas.width === targetW && livePdfCanvas.height === targetH) {
-                  livePctx.setTransform(1, 0, 0, 1, 0, 0);
-                  livePctx.clearRect(0, 0, targetW, targetH);
-                  livePctx.drawImage(offscreen, 0, 0);
-                }
-              });
+              void pdfBundle
+                .renderPageViewport(pageIdx, octx, snapVp.zoom, snapVp.panX, snapVp.panY, dpr)
+                .then(() => {
+                  if (pdfRenderSerialRef.current !== serial || pdfBundle.isReleased()) return;
+                  lastPdfMetaRef.current = {
+                    docId: inp.doc.id,
+                    pageIndex: pageIdx,
+                    zoom: snapVp.zoom,
+                    panX: snapVp.panX,
+                    panY: snapVp.panY,
+                    dpr,
+                  };
+                  const livePdfCanvas = pdfCanvasRef.current;
+                  const livePctx = livePdfCanvas?.getContext('2d');
+                  if (livePdfCanvas && livePctx && livePdfCanvas.width === targetW && livePdfCanvas.height === targetH) {
+                    livePctx.setTransform(1, 0, 0, 1, 0, 0);
+                    livePctx.clearRect(0, 0, targetW, targetH);
+                    livePctx.drawImage(offscreen, 0, 0);
+                  }
+                })
+                .catch(() => {
+                  // Ignore cancelled or released PDF render tasks
+                });
             }
           }
         }
@@ -811,8 +960,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           showGrid: inp.mode === 'edit' && inp.gridSettings?.showGrid,
           gridSizePt: inp.gridSettings?.gridSizePt ?? 12,
           editingElementId: inp.editingTextId,
-          skipBaseBackdrop: hasPdfBackdrop,
-          pdfBackdropCanvas: hasPdfBackdrop ? pdfCanvas : null,
+          skipBaseBackdrop: hasPdfBackdrop || hasDicomBackdrop,
+          pdfBackdropCanvas: hasPdfBackdrop || hasDicomBackdrop ? pdfCanvas : null,
           hideAnnotations: inp.hideAnnotations,
           whiteboard: inp.whiteboard,
           interactive,
@@ -919,8 +1068,71 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (laserRafRef.current !== null) window.cancelAnimationFrame(laserRafRef.current);
       if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
       if (viewportSyncTimerRef.current !== null) window.clearTimeout(viewportSyncTimerRef.current);
+      for (const bmp of dicomBitmapCacheRef.current.values()) {
+        bmp?.close?.();
+      }
+      dicomBitmapCacheRef.current.clear();
+      dicomBitmapPendingRef.current.clear();
     };
   }, []);
+
+  // Release cached JPEG ImageBitmaps belonging to switched/closed documents
+  useEffect(() => {
+    const prefix = `${doc.id}::`;
+    for (const [k, bmp] of [...dicomBitmapCacheRef.current.entries()]) {
+      if (!k.startsWith(prefix)) {
+        dicomBitmapCacheRef.current.delete(k);
+        bmp?.close?.();
+      }
+    }
+  }, [doc.id]);
+
+  // Subscribe to async DICOM slice restoration / Audience sync readiness & trigger on-demand reload on cache miss
+  useEffect(() => {
+    if (doc.sourceFormat !== 'dicom' || !slide.dicomMeta || whiteboard?.active) return;
+    const targetSliceKey = slide.dicomMeta.sliceKey;
+    const unsubReady = dicomRuntimeStore.subscribeSliceReady((readyDocId, readySliceKey) => {
+      if (readyDocId === doc.id && readySliceKey === targetSliceKey) {
+        setDicomBitmapTick((t) => t + 1);
+      }
+    });
+
+    const ac = new AbortController();
+    const curCached = dicomRuntimeStore.getSlice(doc.id, targetSliceKey);
+    if (!curCached && !slide.dicomMeta.unsupportedCodecReason && dicomRuntimeStore.hasSliceSource(doc.id, targetSliceKey)) {
+      void dicomRuntimeStore
+        .ensureSlice(doc.id, targetSliceKey, { priority: 'high', signal: ac.signal })
+        .then((restored) => {
+          if (!ac.signal.aborted && restored) {
+            setDicomBitmapTick((t) => t + 1);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const curIdx = doc.slides.findIndex((s) => s.id === slide.id);
+    if (curIdx >= 0) {
+      for (const offset of [1, -1]) {
+        const adj = doc.slides[curIdx + offset];
+        const am = adj?.dicomMeta;
+        if (
+          am &&
+          !am.unsupportedCodecReason &&
+          !dicomRuntimeStore.getSlice(doc.id, am.sliceKey) &&
+          dicomRuntimeStore.hasSliceSource(doc.id, am.sliceKey)
+        ) {
+          void dicomRuntimeStore
+            .ensureSlice(doc.id, am.sliceKey, { priority: 'low', signal: ac.signal })
+            .catch(() => {});
+        }
+      }
+    }
+
+    return () => {
+      ac.abort();
+      unsubReady();
+    };
+  }, [doc.id, doc.sourceFormat, doc.slides, slide.id, slide.dicomMeta?.sliceKey, slide.dicomMeta?.unsupportedCodecReason, whiteboard?.active]);
 
   // Subscribe to progressive image decoding readiness
   useEffect(() => {
@@ -977,6 +1189,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     };
   }, []);
 
+  // Reclaim temporary PDF offscreen snapshot buffer and invalidate pending async draws on unmount
+  useEffect(() => {
+    return () => {
+      pdfRenderSerialRef.current += 1;
+      lastPdfMetaRef.current = null;
+      if (lastPdfCanvasRef.current) {
+        lastPdfCanvasRef.current.width = 0;
+        lastPdfCanvasRef.current.height = 0;
+        lastPdfCanvasRef.current = null;
+      }
+      if (dicomOffscreenRef.current) {
+        dicomOffscreenRef.current.width = 0;
+        dicomOffscreenRef.current.height = 0;
+        dicomOffscreenRef.current = null;
+      }
+      for (const bmp of dicomBitmapCacheRef.current.values()) {
+        bmp.close?.();
+      }
+      dicomBitmapCacheRef.current.clear();
+      dicomBitmapPendingRef.current.clear();
+    };
+  }, []);
+
   // Reset inline editing and angle draft when switching slides or tools
   useEffect(() => {
     setEditingTextId(null);
@@ -987,6 +1222,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     setAnnMarqueeBox(null);
     setEraserHoverPt(null);
     angleDraftRef.current = null;
+    cobbDraftRef.current = null;
+    polyDraftRef.current = null;
     setLiveAnnotation(null);
   }, [effectiveSlideId, annotationSettings?.tool]);
 
@@ -1051,6 +1288,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     audienceFrame,
     editingTextId,
     assetTick,
+    dicomBitmapTick,
+    dicomWindowLevel,
     onDiagnostics,
     searchHighlight,
     scheduleFrame,
@@ -1277,6 +1516,34 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const screen = getLocalScreenCoords(e.clientX, e.clientY);
       const slidePt = screenToSlide(curVp, screen.x, screen.y);
 
+      if (mode !== 'edit' && !readOnly && annotationSettings?.tool === 'roiPolygon' && polyDraftRef.current && polyDraftRef.current.length >= 2) {
+        const finalPts = [...polyDraftRef.current, slidePt];
+        polyDraftRef.current = null;
+        setLiveAnnotation(null);
+        if (finalPts.length >= 3) {
+          const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+          const roiStats = computeDicomRoiStats({
+            kind: 'roiPolygon',
+            points: finalPts,
+            slideWidth: doc.slideWidth,
+            slideHeight: doc.slideHeight,
+            mmPerPt: annotationSettings.mmPerPt,
+            slice,
+          });
+          const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, finalPts, undefined, {
+            roiStats,
+          });
+          let committed = true;
+          if (annotationStore) {
+            committed = annotationStore.addItem(item);
+            if (committed) onAnnotationsChanged?.();
+            else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+          }
+          if (committed) onAnnotationAdded?.(item);
+        }
+        return;
+      }
+
       if (mode === 'edit' && !readOnly) {
         const hit = renderer.hitTestElementAtPoint(slide, slidePt.x, slidePt.y);
         if (hit && !hit.locked && (hit.type === 'text' || hit.type === 'shape')) {
@@ -1338,11 +1605,28 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         gestureRecognizerRef.current.notifyStylusEvent(true, e.timeStamp || Date.now());
       }
 
+      const rawTool = annotationSettings?.tool ?? 'none';
+      const pointerBehavior =
+        mode !== 'edit'
+          ? resolveSmartBoardPointerBehavior({
+              pointerType: e.pointerType,
+              buttons: e.buttons,
+              button: e.button,
+              rawTool,
+              medicalTouchMode: smartBoardSettings?.medicalTouchMode,
+              palmStylusPolicy: smartBoardSettings?.palmStylusPolicy,
+              touchLock: smartBoardSettings?.touchLock,
+              penAutoInk: smartBoardSettings?.penAutoInk ?? true,
+              stylusOnlyInk: smartBoardSettings?.stylusOnlyInk ?? false,
+            })
+          : null;
+
+      if (pointerBehavior?.action === 'ignore') {
+        return;
+      }
+
       // Track multi-touch pinch, 3-finger pan & customizable 2-finger swipes + palm rejection
       if (e.pointerType === 'touch' && touchGesturesEnabled) {
-        if (smartBoardSettings?.touchLock && (annotationSettings?.tool === 'none' || annotationSettings?.tool === 'pan')) {
-          return;
-        }
         const gestRes = gestureRecognizerRef.current.onPointerDown(
           {
             pointerId: e.pointerId,
@@ -1367,6 +1651,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           dragRef.current = { kind: 'none' };
           liveQuickStrokeRef.current = null;
           setLiveAnnotation(null);
+          setWlHud(null);
+          setSliceScrubHud(false);
           setIsPanningUi(gestureRecognizerRef.current.getActiveTouchCount() >= 3);
           return;
         }
@@ -1404,10 +1690,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
       }
 
-      // Right-click drag for CT/MRI Window/Level (Brightness & Contrast) in Reading / Presenter modes
+      // Right-click drag for CT/MRI Window/Level (16-bit LUT on DICOM, CSS filter on PPTX/PDF)
       if (e.button === 2 && mode !== 'edit') {
         e.preventDefault();
         safeSetPointerCapture(e.currentTarget, e.pointerId);
+        if (slide.dicomMeta && onDicomWindowLevelChange) {
+          const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+          const baseWl =
+            dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+              ? dicomWindowLevel
+              : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+          dragRef.current = {
+            kind: 'windowLevel',
+            startX: screen.x,
+            startY: screen.y,
+            initBrightness: 1,
+            initContrast: 1,
+            isDicom: true,
+            initDicomWw: baseWl.windowWidth,
+            initDicomWc: baseWl.windowCenter,
+          };
+          setDicomWlHud({ windowWidth: baseWl.windowWidth, windowCenter: baseWl.windowCenter });
+          return;
+        }
         const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
         dragRef.current = {
           kind: 'windowLevel',
@@ -1428,23 +1733,50 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Smart Board Stylus (pen) automatic eraser-tail, pen-auto-ink & stylusOnlyInk touch pan isolation
-      const rawTool = annotationSettings?.tool ?? 'none';
-      const isStylusEraser = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
-      const stylusOnlyFingerOverride =
-        e.pointerType === 'touch' &&
-        (smartBoardSettings?.stylusOnlyInk ?? false) &&
-        (rawTool === 'pen' || rawTool === 'highlighter');
+      // Touch Window/Level Drag & Slice Scrub modes
+      if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'windowLevel') {
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
+        if (slide.dicomMeta && onDicomWindowLevelChange) {
+          const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+          const baseWl =
+            dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+              ? dicomWindowLevel
+              : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+          dragRef.current = {
+            kind: 'windowLevel',
+            startX: screen.x,
+            startY: screen.y,
+            initBrightness: 1,
+            initContrast: 1,
+            isDicom: true,
+            initDicomWw: baseWl.windowWidth,
+            initDicomWc: baseWl.windowCenter,
+          };
+          setDicomWlHud({ windowWidth: baseWl.windowWidth, windowCenter: baseWl.windowCenter });
+          return;
+        }
+        const curFilter = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
+        dragRef.current = {
+          kind: 'windowLevel',
+          startX: screen.x,
+          startY: screen.y,
+          initBrightness: curFilter.brightness,
+          initContrast: curFilter.contrast,
+        };
+        setWlHud({ brightness: curFilter.brightness, contrast: curFilter.contrast });
+        return;
+      }
+      if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'sliceScrub') {
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
+        dragRef.current = { kind: 'sliceScrub', lastY: screen.y, accDy: 0 };
+        setSliceScrubHud(true);
+        return;
+      }
+
+      // Smart Board Stylus (pen) automatic eraser-tail, pen-auto-ink & configurable palm/stylus routing
+      const stylusOnlyFingerOverride = pointerBehavior?.reason === 'stylus-ink-finger-pan';
       const effectiveTool =
-        mode !== 'edit'
-          ? isStylusEraser
-            ? 'eraser'
-            : stylusOnlyFingerOverride
-            ? 'pan'
-            : e.pointerType === 'pen' && (rawTool === 'none' || rawTool === 'pan') && (smartBoardSettings?.penAutoInk ?? true)
-            ? 'pen'
-            : rawTool
-          : 'none';
+        mode !== 'edit' ? pointerBehavior?.effectiveTool ?? rawTool : 'none';
 
       // Quiz Pin click-to-reveal (works in Pan or Pin tool, locally and on Smart Board)
       if (mode !== 'edit' && (rawTool === 'none' || rawTool === 'pan' || rawTool === 'pin') && e.button === 0) {
@@ -1529,6 +1861,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           dragRef.current = { kind: 'eraseDrag', lastSlidePt: slidePt, radiusPt: eraseRadius };
           return;
         }
+        const isDrawStartTool =
+          effectiveTool === 'text' ||
+          effectiveTool === 'pin' ||
+          effectiveTool === 'angle' ||
+          effectiveTool === 'pen' ||
+          effectiveTool === 'highlighter' ||
+          effectiveTool === 'line' ||
+          effectiveTool === 'arrow' ||
+          effectiveTool === 'rect' ||
+          effectiveTool === 'circle' ||
+          effectiveTool === 'focusCircle' ||
+          effectiveTool === 'focusRect' ||
+          effectiveTool === 'focusFreehand' ||
+          effectiveTool === 'ruler';
+        if (
+          isDrawStartTool &&
+          annotationStore &&
+          annotationSettings &&
+          annotationStore.isLayerLocked(annotationSettings.activeLayerId)
+        ) {
+          onBlockedLockedLayer?.(annotationSettings.activeLayerId);
+          return;
+        }
         if (effectiveTool === 'text' || effectiveTool === 'pin') {
           setTextAnnotationPrompt({ slidePt, screenPt: screen, value: '', kind: effectiveTool });
           return;
@@ -1554,12 +1909,88 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             setLiveAnnotation(null);
             if (annotationSettings) {
               const item = createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, finalPts);
+              let committed = true;
               if (annotationStore) {
-                annotationStore.addItem(item);
-                onAnnotationsChanged?.();
+                committed = annotationStore.addItem(item);
+                if (committed) {
+                  onAnnotationsChanged?.();
+                } else {
+                  onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                }
               }
-              onAnnotationAdded?.(item);
+              if (committed) {
+                onAnnotationAdded?.(item);
+              }
             }
+          }
+          return;
+        }
+        if (effectiveTool === 'cobbAngle') {
+          const draft = cobbDraftRef.current;
+          const pt: AnnotationPoint = { x: slidePt.x, y: slidePt.y };
+          if (!draft) {
+            cobbDraftRef.current = [pt];
+            dragRef.current = { kind: 'annotate', kindName: 'cobbAngle', points: [pt] };
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, [pt, pt]));
+            }
+          } else if (draft.length < 3) {
+            const nextPts = [...draft, pt];
+            cobbDraftRef.current = nextPts;
+            if (annotationSettings) {
+              setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, [...nextPts, pt]));
+            }
+          } else {
+            const finalPts = [draft[0], draft[1], draft[2], pt];
+            cobbDraftRef.current = null;
+            setLiveAnnotation(null);
+            if (annotationSettings) {
+              const item = createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, finalPts);
+              let committed = true;
+              if (annotationStore) {
+                committed = annotationStore.addItem(item);
+                if (committed) onAnnotationsChanged?.();
+                else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
+              if (committed) onAnnotationAdded?.(item);
+            }
+          }
+          return;
+        }
+        if (effectiveTool === 'roiPolygon') {
+          const draft = polyDraftRef.current ?? [];
+          const pt: AnnotationPoint = { x: slidePt.x, y: slidePt.y };
+          const closeDist = 10 / Math.max(0.3, curVp.zoom);
+          if (draft.length >= 3 && Math.hypot(pt.x - draft[0].x, pt.y - draft[0].y) <= closeDist) {
+            polyDraftRef.current = null;
+            setLiveAnnotation(null);
+            if (annotationSettings) {
+              const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+              const roiStats = computeDicomRoiStats({
+                kind: 'roiPolygon',
+                points: draft,
+                slideWidth: doc.slideWidth,
+                slideHeight: doc.slideHeight,
+                mmPerPt: annotationSettings.mmPerPt,
+                slice,
+              });
+              const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, draft, undefined, {
+                roiStats,
+              });
+              let committed = true;
+              if (annotationStore) {
+                committed = annotationStore.addItem(item);
+                if (committed) onAnnotationsChanged?.();
+                else onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
+              if (committed) onAnnotationAdded?.(item);
+            }
+            return;
+          }
+          const nextPts = [...draft, pt];
+          polyDraftRef.current = nextPts;
+          if (annotationSettings && nextPts.length >= 2) {
+            setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, nextPts));
           }
           return;
         }
@@ -1804,6 +2235,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         );
         return;
       }
+      if (mode !== 'edit' && tool === 'cobbAngle' && cobbDraftRef.current && e.buttons === 0 && annotationSettings) {
+        const previewPts =
+          cobbDraftRef.current.length === 2
+            ? [...cobbDraftRef.current, slidePt, slidePt]
+            : [...cobbDraftRef.current, slidePt];
+        setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, previewPts));
+        return;
+      }
+      if (mode !== 'edit' && tool === 'roiPolygon' && polyDraftRef.current && e.buttons === 0 && annotationSettings) {
+        setLiveAnnotation(
+          createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, [...polyDraftRef.current, slidePt])
+        );
+        return;
+      }
 
       if (
         mode !== 'edit' &&
@@ -1848,11 +2293,43 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (d.kind === 'windowLevel') {
         const dx = screen.x - d.startX;
         const dy = screen.y - d.startY;
+        if (d.isDicom && d.initDicomWw !== undefined && d.initDicomWc !== undefined) {
+          const isNarrow = d.initDicomWw < 20;
+          const stepScale = isNarrow
+            ? Math.max(1e-5, Math.abs(d.initDicomWw) / 240)
+            : Math.max(0.5, d.initDicomWw / 240);
+          const rawWw = Math.max(1e-6, d.initDicomWw + dx * stepScale * 2);
+          const rawWc = d.initDicomWc - dy * stepScale * 2;
+          const windowWidth = isNarrow ? Math.round(rawWw * 1e4) / 1e4 : Math.max(1, Math.round(rawWw));
+          const windowCenter = isNarrow ? Math.round(rawWc * 1e4) / 1e4 : Math.round(rawWc);
+          setDicomWlHud({ windowWidth, windowCenter });
+          onDicomWindowLevelChange?.({
+            windowWidth,
+            windowCenter,
+            invert: Boolean(dicomWindowLevel?.invert),
+            presetId: 'custom',
+          });
+          return;
+        }
         const contrast = Math.round(Math.min(3.0, Math.max(0.3, d.initContrast + dx * 0.006)) * 100) / 100;
         const brightness = Math.round(Math.min(2.5, Math.max(0.3, d.initBrightness - dy * 0.005)) * 100) / 100;
         const base = radiologyFilter ?? DEFAULT_RADIOLOGY_FILTER;
         setWlHud({ brightness, contrast });
         onRadiologyFilterChange?.({ ...base, brightness, contrast });
+        return;
+      }
+
+      if (d.kind === 'sliceScrub') {
+        const dy = screen.y - d.lastY;
+        d.lastY = screen.y;
+        d.accDy += dy;
+        const { deltaSlides, remainingDyPx } = computeSliceScrubSteps(d.accDy, 28);
+        d.accDy = remainingDyPx;
+        if (deltaSlides > 0) {
+          for (let i = 0; i < deltaSlides; i++) onNextSlide?.();
+        } else if (deltaSlides < 0) {
+          for (let i = 0; i < -deltaSlides; i++) onPrevSlide?.();
+        }
         return;
       }
 
@@ -2027,6 +2504,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerActivity,
       radiologyFilter,
       onRadiologyFilterChange,
+      dicomWindowLevel,
+      onDicomWindowLevelChange,
       annotationStore,
       effectiveSlideId,
       onAnnotationsChanged,
@@ -2061,6 +2540,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       setIsPanningUi(false);
       if (d.kind === 'windowLevel') {
         setWlHud(null);
+        setDicomWlHud(null);
+        return;
+      }
+      if (d.kind === 'sliceScrub') {
+        setSliceScrubHud(false);
         return;
       }
 
@@ -2111,6 +2595,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }
           return;
         }
+        if (d.kindName === 'cobbAngle') {
+          if (d.points.length >= 2 && computeDistancePt(d.points[0], d.points[d.points.length - 1]) > 8) {
+            cobbDraftRef.current = [d.points[0], d.points[d.points.length - 1]];
+          }
+          return;
+        }
         if (d.points.length > 0 && annotationSettings) {
           if (d.kindName === 'ruler' && calibratingRuler) {
             const distPt = d.points.length >= 2 ? computeDistancePt(d.points[0], d.points[d.points.length - 1]) : 0;
@@ -2123,7 +2613,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const isFocus =
             d.kindName === 'focusCircle' || d.kindName === 'focusRect' || d.kindName === 'focusFreehand';
           let shouldCommit = true;
-          if (isFocus || d.kindName === 'ruler') {
+          if (isFocus || d.kindName === 'ruler' || d.kindName === 'roiEllipse') {
             let minX = Infinity;
             let minY = Infinity;
             let maxX = -Infinity;
@@ -2137,12 +2627,37 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             shouldCommit = d.points.length >= 2 && (maxX - minX > 6 || maxY - minY > 6);
           }
           if (shouldCommit) {
-            const item = createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, d.points);
+            const roiStats =
+              d.kindName === 'roiEllipse'
+                ? computeDicomRoiStats({
+                    kind: 'roiEllipse',
+                    points: d.points,
+                    slideWidth: doc.slideWidth,
+                    slideHeight: doc.slideHeight,
+                    mmPerPt: annotationSettings.mmPerPt,
+                    slice: slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null,
+                  })
+                : undefined;
+            const item = createAnnotationItem(
+              effectiveSlideId,
+              d.kindName,
+              annotationSettings,
+              d.points,
+              undefined,
+              roiStats ? { roiStats } : undefined
+            );
+            let committed = true;
             if (annotationStore) {
-              annotationStore.addItem(item);
-              onAnnotationsChanged?.();
+              committed = annotationStore.addItem(item);
+              if (committed) {
+                onAnnotationsChanged?.();
+              } else {
+                onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+              }
             }
-            onAnnotationAdded?.(item);
+            if (committed) {
+              onAnnotationAdded?.(item);
+            }
           }
         }
         setLiveAnnotation(null);
@@ -2260,16 +2775,31 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       ? (selectedElements[0] as ImageElement)
       : null;
 
-  const cssFilter = useMemo(() => {
-    const f = radiologyFilter;
-    if (!f) return undefined;
-    const parts: string[] = [];
-    if (Math.abs(f.brightness - 1) > 0.005) parts.push(`brightness(${f.brightness})`);
-    if (Math.abs(f.contrast - 1) > 0.005) parts.push(`contrast(${f.contrast})`);
-    if (f.grayscale) parts.push('grayscale(1)');
-    if (f.invert) parts.push('invert(1)');
-    return parts.length > 0 ? parts.join(' ') : undefined;
-  }, [radiologyFilter]);
+  const cssFilter = useMemo(
+    () =>
+      slide.dicomMeta && !whiteboard?.active
+        ? undefined
+        : buildRadiologyCssFilter(radiologyFilter),
+    [radiologyFilter, slide.dicomMeta, whiteboard?.active]
+  );
+
+  const dicomCornerOverlay = useMemo(() => {
+    void dicomBitmapTick;
+    if (mode === 'edit' || whiteboard?.active || !slide.dicomMeta) return null;
+    const entry = dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey);
+    const effWl =
+      dicomWindowLevel && dicomWindowLevel.windowWidth > 0
+        ? dicomWindowLevel
+        : computeAutoWindowLevel(entry?.pixels, slide.dicomMeta);
+    const idx = Math.max(0, doc.slides.findIndex((s) => s.id === slide.id));
+    return {
+      text: formatDicomOverlayText(slide.dicomMeta, effWl, dicomPrivacyMask !== false, {
+        index: idx,
+        total: doc.slides.length,
+      }),
+      burnInWarning: resolveDicomBurnInWarning(slide.dicomMeta),
+    };
+  }, [doc.id, doc.slides, slide.id, slide.dicomMeta, mode, whiteboard?.active, dicomWindowLevel, dicomPrivacyMask, dicomBitmapTick]);
 
   const activeTool = annotationSettings?.tool ?? 'none';
   const fitVpEdge = fitSlide(viewport.viewportWidth, viewport.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
@@ -2279,7 +2809,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       !readOnly &&
       viewport.zoom <= fitVpEdge.zoom * 1.08
   );
-  const cursorStyle = wlHud
+  const cursorStyle = wlHud || dicomWlHud
     ? 'move'
     : isPanningUi
     ? 'grabbing'
@@ -2297,6 +2827,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       activeTool === 'focusFreehand' ||
       activeTool === 'ruler' ||
       activeTool === 'angle' ||
+      activeTool === 'cobbAngle' ||
+      activeTool === 'roiEllipse' ||
+      activeTool === 'roiPolygon' ||
       activeTool === 'pin' ||
       calibratingRuler
     ? 'crosshair'
@@ -2361,6 +2894,31 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             pointerEvents: 'none',
           }}
         />
+        {mode !== 'edit' &&
+          !whiteboard?.active &&
+          slide.elements
+            .filter(
+              (el): el is MediaElement =>
+                el.type === 'media' && Boolean(el.mediaAssetId && doc.assets[el.mediaAssetId])
+            )
+            .map((med) => (
+              <MediaOverlayPlayerSurface
+                key={med.id}
+                element={med}
+                slideId={slide.id}
+                asset={doc.assets[med.mediaAssetId!]}
+                viewport={viewport}
+                playbackState={mediaStates?.[med.id]}
+                onReportDuration={(dur) =>
+                  setMediaDurations((prev) =>
+                    prev[med.id] === dur ? prev : { ...prev, [med.id]: dur }
+                  )
+                }
+                onLocalTimeUpdate={(t) =>
+                  setMediaLocalTimes((prev) => ({ ...prev, [med.id]: t }))
+                }
+              />
+            ))}
       </div>
       <canvas
         ref={overlayCanvasRef}
@@ -2372,6 +2930,27 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           pointerEvents: 'none',
         }}
       />
+      {mode !== 'edit' &&
+        !whiteboard?.active &&
+        !readOnly &&
+        onMediaCommand &&
+        slide.elements
+          .filter(
+            (el): el is MediaElement =>
+              el.type === 'media' && Boolean(el.mediaAssetId && doc.assets[el.mediaAssetId])
+          )
+          .map((med) => (
+            <MediaOverlayTransport
+              key={`${med.id}-transport`}
+              element={med}
+              slideId={slide.id}
+              viewport={viewport}
+              playbackState={mediaStates?.[med.id]}
+              liveTimeSec={mediaLocalTimes[med.id] ?? 0}
+              durationSec={mediaDurations[med.id] ?? 0}
+              onCommand={onMediaCommand}
+            />
+          ))}
 
       {/* Edge Tap Zones (Smart Board 1x Navigation) */}
       {showEdgeTapZones && (
@@ -2498,6 +3077,22 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       )}
 
       {/* CT/MRI Window/Level Live HUD */}
+      {dicomWlHud && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+            pointerEvents: 'none',
+            zIndex: 35,
+          }}
+        >
+          16-bit W/L · W: {dicomWlHud.windowWidth} · L: {dicomWlHud.windowCenter}
+        </div>
+      )}
       {wlHud && (
         <div
           className="sf-hud-pill sf-tabular"
@@ -2512,6 +3107,118 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           }}
         >
           W/L · Brightness {Math.round(wlHud.brightness * 100)}% · Contrast {Math.round(wlHud.contrast * 100)}%
+        </div>
+      )}
+
+      {dicomCornerOverlay && (
+        <>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 12,
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#E2E8F0',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.topLeft.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+            {dicomCornerOverlay.burnInWarning && (
+              <div
+                style={{
+                  marginTop: 4,
+                  display: 'inline-block',
+                  padding: '1px 6px',
+                  borderRadius: 4,
+                  background: 'rgba(180, 83, 9, 0.88)',
+                  color: '#FEF3C7',
+                  fontWeight: 600,
+                  fontSize: 10,
+                }}
+              >
+                Burned-in PHI Warning
+              </div>
+            )}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              top: 10,
+              right: 12,
+              textAlign: 'right',
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#E2E8F0',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.topRight.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              bottom: 10,
+              left: 12,
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#CBD5E1',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.bottomLeft.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+          <div
+            className="sf-tabular"
+            style={{
+              position: 'absolute',
+              bottom: 10,
+              right: 12,
+              textAlign: 'right',
+              pointerEvents: 'none',
+              zIndex: 18,
+              color: '#CBD5E1',
+              fontSize: 11,
+              lineHeight: 1.35,
+              textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+            }}
+          >
+            {dicomCornerOverlay.text.bottomRight.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {sliceScrubHud && (
+        <div
+          className="sf-hud-pill sf-tabular"
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+            pointerEvents: 'none',
+            zIndex: 35,
+          }}
+        >
+          Slice Scrub · Drag vertically to step frames
         </div>
       )}
 
@@ -2675,11 +3382,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
                     : undefined
                 );
+                let committed = true;
                 if (annotationStore) {
-                  annotationStore.addItem(item);
-                  onAnnotationsChanged?.();
+                  committed = annotationStore.addItem(item);
+                  if (committed) {
+                    onAnnotationsChanged?.();
+                  } else {
+                    onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                  }
                 }
-                onAnnotationAdded?.(item);
+                if (committed) {
+                  onAnnotationAdded?.(item);
+                }
                 setTextAnnotationPrompt(null);
               } else if (e.key === 'Escape') {
                 setTextAnnotationPrompt(null);
@@ -2705,11 +3419,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     ? { pinNumber, revealed: !annotationSettings.pinQuizHiddenByDefault }
                     : undefined
                 );
+                let committed = true;
                 if (annotationStore) {
-                  annotationStore.addItem(item);
-                  onAnnotationsChanged?.();
+                  committed = annotationStore.addItem(item);
+                  if (committed) {
+                    onAnnotationsChanged?.();
+                  } else {
+                    onBlockedLockedLayer?.(resolveAnnotationLayerId(item));
+                  }
                 }
-                onAnnotationAdded?.(item);
+                if (committed) {
+                  onAnnotationAdded?.(item);
+                }
               }
               setTextAnnotationPrompt(null);
             }}

@@ -1,4 +1,6 @@
+import type { DicomWindowLevel } from './dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
+import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
 
 export interface DisplayDescriptor {
   id: number;
@@ -13,6 +15,50 @@ export interface DisplayDescriptor {
 
 export type AudienceOutputState = 'normal' | 'black' | 'white' | 'frozen' | 'paused';
 
+export type ControlAuthorityMode = 'shared' | 'operator-priority' | 'board-priority';
+export type ControlSourceRole = 'operator' | 'board';
+
+export type AnnotationDeltaOp =
+  | { kind: 'add'; slideId: string; item: AnnotationItem; author: ControlSourceRole }
+  | { kind: 'replace-slide'; slideId: string; items: AnnotationItem[]; author: ControlSourceRole }
+  | { kind: 'remove-ids'; slideId: string; ids: string[]; author: ControlSourceRole }
+  | { kind: 'clear-slide'; slideId: string; author: ControlSourceRole }
+  | { kind: 'pin-toggle'; slideId: string; itemId: string; revealed: boolean; author: ControlSourceRole }
+  | { kind: 'full-sync'; annotations: Record<string, AnnotationItem[]> };
+
+export function applyAnnotationDeltaToMap(
+  current: Record<string, AnnotationItem[]>,
+  delta: AnnotationDeltaOp
+): Record<string, AnnotationItem[]> {
+  if (delta.kind === 'full-sync') {
+    return structuredClone(delta.annotations ?? {});
+  }
+  const next = { ...current };
+  const existing = next[delta.slideId] ? [...next[delta.slideId]] : [];
+  if (delta.kind === 'add') {
+    const idx = existing.findIndex((it) => it.id === delta.item.id);
+    const cloned = structuredClone(delta.item);
+    if (idx >= 0) {
+      existing[idx] = cloned;
+    } else {
+      existing.push(cloned);
+    }
+    next[delta.slideId] = existing;
+  } else if (delta.kind === 'replace-slide') {
+    next[delta.slideId] = structuredClone(delta.items);
+  } else if (delta.kind === 'remove-ids') {
+    const idSet = new Set(delta.ids);
+    next[delta.slideId] = existing.filter((it) => !idSet.has(it.id));
+  } else if (delta.kind === 'clear-slide') {
+    next[delta.slideId] = [];
+  } else if (delta.kind === 'pin-toggle') {
+    next[delta.slideId] = existing.map((it) =>
+      it.id === delta.itemId && it.kind === 'pin' ? { ...it, revealed: delta.revealed } : it
+    );
+  }
+  return next;
+}
+
 export interface RadiologyFilter {
   brightness: number; // 0.3..2.5, default 1
   contrast: number; // 0.3..3.0, default 1
@@ -26,6 +72,16 @@ export const DEFAULT_RADIOLOGY_FILTER: RadiologyFilter = {
   invert: false,
   grayscale: false,
 };
+
+export function buildRadiologyCssFilter(filter?: RadiologyFilter | null): string | undefined {
+  if (!filter) return undefined;
+  const parts: string[] = [];
+  if (Math.abs(filter.brightness - 1) > 0.005) parts.push(`brightness(${filter.brightness})`);
+  if (Math.abs(filter.contrast - 1) > 0.005) parts.push(`contrast(${filter.contrast})`);
+  if (filter.grayscale) parts.push('grayscale(1)');
+  if (filter.invert) parts.push('invert(1)');
+  return parts.length > 0 ? parts.join(' ') : undefined;
+}
 
 export interface NormalizedAudienceViewport {
   centerSlideX: number;
@@ -50,6 +106,10 @@ export interface SplitCompareState {
   active: boolean;
   compareSlideIndex: number;
   linkZoomPan: boolean;
+  layout?: '1x2' | '2x2';
+  compareDocId?: string | null;
+  patientSpaceLock?: boolean;
+  extraSlideIndices?: [number, number];
 }
 
 export interface LivePresenterState {
@@ -71,11 +131,15 @@ export interface LivePresenterState {
   interactiveDisplayIds?: number[];
   windowedAudience: boolean;
   mirrorMode: boolean;
+  controlAuthority?: ControlAuthorityMode;
   audienceConnected: boolean;
   audienceViewport: { zoom: number; panX: number; panY: number };
   normalizedViewport?: NormalizedAudienceViewport | null;
   compareNormalizedViewport?: NormalizedAudienceViewport | null;
   radiologyFilter?: RadiologyFilter;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  dicomPrivacyMask?: boolean;
+  mediaStates?: Record<string, MediaPlaybackState>;
   elapsedSeconds: number;
   countdownSeconds: number;
   timerRunning: boolean;
@@ -88,7 +152,7 @@ export interface AudienceMetrics {
   height: number;
 }
 
-export type AudienceInputEvent =
+export type AudienceInputPayload =
   | { type: 'annotation-add'; item: AnnotationItem }
   | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number }
   | { type: 'annotation-replace-slide'; slideId: string; items: AnnotationItem[] }
@@ -99,17 +163,151 @@ export type AudienceInputEvent =
   | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport }
   | { type: 'slide-nav'; delta: 1 | -1 }
   | { type: 'slide-jump'; index: number }
-  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null };
+  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null }
+  | { type: 'radiology-filter'; filter: RadiologyFilter }
+  | { type: 'annotations-visible'; visible: boolean }
+  | { type: 'whiteboard-toggle'; active?: boolean }
+  | { type: 'split-toggle'; active?: boolean }
+  | { type: 'pins-reveal-all'; revealed: boolean }
+  | { type: 'media-command'; command: MediaControlCommand }
+  | { type: 'dicom-window-level'; windowLevel: DicomWindowLevel }
+  | { type: 'dicom-privacy'; maskPatientOverlay: boolean };
+
+export type AudienceInputEvent = AudienceInputPayload & {
+  source?: ControlSourceRole;
+  clientSeq?: number;
+};
+
+export interface DicomStudyFileEntry {
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface DicomAudienceSyncFileSpec {
+  fileName: string;
+  sizeBytes: number;
+  sliceKeys: string[];
+}
+
+export interface DicomAudienceSyncDescriptor {
+  docId: string;
+  syncGeneration: number;
+  studyToken: string;
+  sourceKind: 'disk-backed' | 'studio-relay';
+  expectedSliceCount: number;
+  expectedFileCount: number;
+  totalBytes: number;
+  fileManifest: DicomAudienceSyncFileSpec[];
+}
+
+export type DicomAudienceSyncPhase = 'idle' | 'syncing' | 'ready' | 'incomplete' | 'error';
+
+export interface DicomAudienceSyncStatus {
+  docId: string | null;
+  syncGeneration: number;
+  phase: DicomAudienceSyncPhase;
+  expectedSliceCount: number;
+  expectedFileCount: number;
+  verifiedFileCount: number;
+  hydratedSliceCount: number;
+  activeSliceReady: boolean;
+  missingFiles: string[];
+  errorMessage?: string;
+}
+
+export interface DicomReadStudyFileRequest {
+  studyToken: string;
+  fileName: string;
+  syncGeneration?: number;
+}
+
+export interface DicomReadStudyFileResult {
+  ok: boolean;
+  fileName: string;
+  bytes?: Uint8Array;
+  code?:
+    | 'STALE_SYNC_GENERATION'
+    | 'UNAUTHORIZED'
+    | 'NOT_FOUND'
+    | 'SYMLINK_ESCAPE'
+    | 'SOURCE_MODIFIED'
+    | 'CANCELLED'
+    | 'RELAY_FAILED'
+    | 'LIMIT_EXCEEDED';
+  message?: string;
+}
+
+export interface DicomVerifyStudyManifestRequest {
+  studyToken: string;
+  syncGeneration?: number;
+}
+
+export interface DicomVerifyStudyManifestResult {
+  ok: boolean;
+  expectedFileCount: number;
+  verifiedFileCount: number;
+  missingFiles: string[];
+  totalBytes: number;
+  code?: 'STALE_SYNC_GENERATION' | 'UNAUTHORIZED' | 'NOT_FOUND' | 'SOURCE_MODIFIED';
+  message?: string;
+}
+
+export interface DicomRelayRegistrationRequest {
+  docId: string;
+  fileManifest: DicomStudyFileEntry[];
+}
+
+export interface DicomRelaySliceRequestPayload {
+  requestId: string;
+  docId: string;
+  studyToken: string;
+  syncGeneration: number;
+  fileName: string;
+}
+
+export interface DicomRelaySliceResponsePayload {
+  requestId: string;
+  ok: boolean;
+  bytes?: Uint8Array;
+  code?: 'NOT_FOUND' | 'CANCELLED' | 'RELAY_FAILED';
+  message?: string;
+}
+
+export interface DicomRelayManifestCheckRequestPayload {
+  requestId: string;
+  docId: string;
+  studyToken: string;
+  syncGeneration: number;
+  fileNames: string[];
+}
+
+export interface DicomRelayManifestCheckResponsePayload {
+  requestId: string;
+  ok: boolean;
+  verifiedFileCount: number;
+  missingFiles: string[];
+  message?: string;
+}
 
 export interface AudienceSyncPayload {
   document?: SlideFlowDocument | null;
   annotations?: Record<string, AnnotationItem[]>;
+  annotationDelta?: AnnotationDeltaOp;
+  syncSeq?: number;
+  viewportOwner?: ControlSourceRole;
   pdfBytesBase64?: string | null;
+  dicomSync?: DicomAudienceSyncDescriptor | null;
+  /** @deprecated Legacy inline buffer map kept only for internal unit test compatibility; production sync uses dicomSync */
+  dicomSliceBuffers?: Record<string, string>;
   presenterState: LivePresenterState;
 }
 
 export interface FileOpenResult {
   filePath: string;
+  fileToken?: string;
+  dicomStudyToken?: string;
+  canWrite?: boolean;
+  recentId?: string;
   fileName: string;
   extension: string;
   base64: string;
@@ -122,12 +320,48 @@ export interface SaveFileOptions {
   filters?: Array<{ name: string; extensions: string[] }>;
 }
 
+export interface SaveFileResult {
+  fileToken: string;
+  fileName: string;
+  extension: string;
+  canWrite: boolean;
+  recentId?: string;
+}
+
+export interface SessionFileOpenResult {
+  fileName: string;
+  json: string;
+  sizeBytes: number;
+}
+
+export interface DicomFolderFilePayload {
+  fileName: string;
+  base64: string;
+  sizeBytes: number;
+}
+
+export interface DicomFolderOpenResult {
+  folderName: string;
+  studyToken?: string;
+  fileManifest?: DicomStudyFileEntry[];
+  files: DicomFolderFilePayload[];
+  truncated: boolean;
+  totalBytes: number;
+  rejectedCount: number;
+  usedDicomDir: boolean;
+}
+
+export interface SampleFileDescriptor {
+  name: string;
+}
+
 export interface RecoveryEntry {
   docId: string;
   title: string;
   filePath?: string;
   savedAt: number;
   documentJson: string;
+  sessionJson?: string;
 }
 
 export interface DisplayPreferences {
@@ -137,6 +371,7 @@ export interface DisplayPreferences {
   interactiveDisplayIds?: number[];
   windowedAudience: boolean;
   mirrorMode: boolean;
+  controlAuthority?: ControlAuthorityMode;
 }
 
 export interface PresentationLaunchStrategy {

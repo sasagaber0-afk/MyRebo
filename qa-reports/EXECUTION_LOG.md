@@ -1,0 +1,41 @@
+# SlideFlow Studio — QA Execution Log
+
+- **Branch:** `fix/qa-final-stability-and-reproducibility` (branched from `fix/dicom-scalability-and-audience-sync` @ `268390a`)
+- **Baselines Preserved:** `feat/windows-migration` (`fb03dacd1a3a219b62e34695d17334a15507ed70`), `fix/clinical-dicom-reliability` (`4b5d1bcab9cf60ff40778fe022362b36889e4d9a`), `qa/full-product-dicom-performance-qualification` (`c6f6eb2dc77af682e34695d17334a15507ed70`), `fix/dicom-scalability-and-audience-sync` (`268390a`)
+- **Code Stabilization Commit:** `406446f` (`406446fc190da95e08fd0727ee2813ada8bad962`)
+- **Final Qualification Run ID:** `QA-FINAL-20261209T034709Z` (`generatedAt: 2026-12-09T03:47:09.029Z`)
+- **PR / CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439) · [Draft Prerelease v2.1.1-beta.1](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
+- **External Dependencies Added:** `0` runtime/dev deps (`package.json` version `2.1.1-beta.1`; Python QA oracle packages pinned in `scripts/qa/requirements-qa.lock.txt`)
+
+## Chronological QA Execution Summary
+
+1. **Phase 0 (Setup):** Verified repository baseline (`4b5d1bc`), created `qa/full-product-dicom-performance-qualification`, provisioned external workspace `$SLIDEFLOW_QA_WORKSPACE` and Python 3.13 reference `.venv` (`pydicom 3.0.2`, `numpy 2.5.5`, `pillow 13.0.0`, `pylibjpeg 2.1.0`, `python-gdcm 3.2.6`).
+2. **Phase 1 (Feature Inventory):** Mapped `32` real features (`26` Fully Implemented, `6` Partially Implemented / hardware-gated, `0` Placeholder-Only). Identified `handleDropOnApp`, fractional W/L drag rounding, `quickDockEnabled` cross-doc clamping, and JPEG bitmap cache eviction gaps.
+3. **Phase 2 & 3 (Corpus & Ground Truth):** Downloaded `544` files (`16` groups, `40` series, `594` frames, `254,178,422` bytes) from `uavila/dicom-test-files`, TCIA CC-BY 3.0 (`LIDC-IDRI`, `Soft-tissue-Sarcoma`, `PROSTATE-DIAGNOSIS`, `RIDER Phantom MRI`), `pydicom/pydicom-data`, `malaterre/gdcmData`, plus controlled `synthetic_adversarial` fixtures. Extracted independent `pydicom` + `numpy` ground truth.
+4. **Phase 4–7 (Initial Differential, Perf & UI Qualification):**
+   - Differential run surfaced `256 MB` MPR cap blocking `267`-slice `512×512` TCIA CT MPR and `RescaleType = "US"` hiding CT `HU` on `eCT_Supplemental.dcm`.
+   - Visual inspection of Electron screenshots `11–14` caught blank dark DICOM thumbnails in `SlideThumbnail.tsx`.
+5. **Phase 8 (Surgical Fixes — `0067c59`):**
+   - Raised `MAX_MPR_VOLUME_BYTES` to `512 * 1024 * 1024` (`mprVolume.ts`), fixed `RescaleType = "US"` handling (`dicomModel.ts`), implemented DICOM slice & JPEG preview rendering in `SlideThumbnail.tsx`, added DICOM/media drop support & cross-doc split clamp fix (`App.tsx`), preserved fractional W/L drag (`SlideCanvas.tsx`, `MprViewer.tsx`), capped JPEG `ImageBitmap` cache at `32` (`SlideCanvas.tsx`), and added regression tests (`tests/dicomReliabilityHardening.test.ts`).
+   - Verified `npm run typecheck` (`0` errors), `npm test` (`26/26` files, `205/205` tests, `3.13s`), `npm run build` (`2.85s`, `0` chunk warnings).
+6. **Re-Verification & Phase 9 Reporting:**
+   - Differential re-run: `11/11` series PASS, `522` valid files matched, `15/15` unsupported TS rejected, `3/3` malformed rejected, `STS_010` Z-Lock `1.757 mm` PASS.
+   - Performance & Memory re-run (`M1 8GB`, `--expose-gc`): `large_ct_267` MPR built in `145.17 ms`; 15-cycle alternating churn had `+0.13 MB` heap delta, `0.00 MB` `ArrayBuffer` drift (`530.61 -> 530.61 MB`), `0` retained slices/volumes.
+   - Electron UI re-run: `14/14` workflows PASS, `0` exceptions; visual inspection confirmed anatomy in `SlideThumbnail.tsx` screenshots `13` & `14`.
+   - Generated all deliverables in `qa-reports/` and updated root `EXECUTION_LOG.md`.
+7. **QA Closure (`fix/dicom-scalability-and-audience-sync` @ `0f18cfb`, `runId: QA-CLOSURE-20261208T200012Z`):**
+   - Implemented Web Worker DICOM decode pool (`dicomDecodeWorker.ts`, `dicomWorkerPool.ts`), persistent `sliceSources` LRU eviction restoration (`DicomSliceStore` 256 MiB decoded + 128 MiB global / 64 MiB per-doc raw LRU), authorized `DicomStudyBroker` + `AudienceDicomSyncController` (zero Base64 bulk IPC / zero 180 MiB truncation), strict `ipcAuthorization.ts` role enforcement, and `9` closure regression tests (`tests/dicomScalabilityAndAudienceSync.test.ts`).
+   - Expanded differential verification with synthetic `large_ct_540_eviction` (>256 MiB / >180 MiB sync / >512 MiB MPR cap phantom): `1,084` files checked vs `pydicom 3.0.2 + numpy 2.5.5`, `1,062` supported passed, `15` unsupported + `3` malformed fail-closed, `12/12` series + MPR PASS, `STS_010` Z-Lock `1.757 mm` PASS, `4` known upstream malformed conformance files documented, `0` unexpected discrepancies.
+   - Verified `npm run typecheck` (`0` errors), `npm test` (`27/27` files, `214/214` tests), `npm run build`, `smoke:electron`, `package:dir`, and `package:win:dir` (unpacked build exited `0`; native Windows runtime & hardware Smart Board remain hardware-gated).
+   - Passed real Electron UI qualification on Apple M1 in both native GPU Metal (`7/7` workflows PASS) and `--disable-gpu --no-sandbox` (`2/2` workflows PASS) with `0` uncaught exceptions, zero retained slices/MPR volumes on close, clean reopen-after-close, and zero `ArrayBuffer` drift (`0.00 MiB`) across 20 churn cycles.
+   - Generated all single-run JSON + Markdown reports in `qa-reports/` and `qa-reports/changes_from_qa_baseline.patch`.
+8. **Final Stabilization & Multi-Process RSS Audit (`fix/qa-final-stability-and-reproducibility` @ `84d6399`..`406446f`):**
+   - Closed remaining reliability items: guaranteed `AbortSignal` listener removal on every `ensureSlice()` exit path, bounded O(1) header+tail `SOURCE_MODIFIED` verification in `DicomStudyBroker`, and real Web Worker queue/active cancellation + recycle in `dicomDecodeWorker.ts` / `dicomWorkerPool.ts`.
+   - Ran multi-process Electron RSS audit (`scripts/qa/qa_rss_investigation.cjs`) across 6 CT-267 + 3 CT-540 cycles: V8 heap `+0.23 MiB`, DOM nodes `0`, JS listeners `0`, workers `0`, `SliceStore` `0 B`, `MPR` `0 vols`; Chromium/Metal OS RSS `+142.9 MiB` traced to native allocator page reuse.
+9. **Full 32-Feature Product E2E Qualification (`scripts/qa/qa_full_product_ui.cjs`):**
+   - Fixed Reach Dock `touch-lock` stale-closure race (`settingsRef` / `commitSettingsPatch` in `src/renderer/App.tsx`, + Test 6 in `tests/smartBoardExperience.test.ts`) and `audience:close` disconnect notification / `audienceSyncNonce` reconnect hydration (`src/main/index.ts`, `src/renderer/App.tsx`).
+   - Verified **7 / 7** functional groups (A–G: Arabic/English PPTX & PDF search, 60-page & corrupt PDF, 5 annotation layers, `.sfsession` migration & crash recovery, 5 medical touch modes & operator/board authority, MP4/WAV playback + Radiology filters + corrupt MP4, Cobb/ROI/Calib/Split Z-Lock/Teaching Case/Quad MPR, Export/Print/Settings persistence, `0` exceptions; executed against pre-bump `2.1.0`, followed by `2.1.1-beta.1` native installer verification).
+10. **Dual-Platform CI, Native Installers & Draft Prerelease `v2.1.1-beta.1` (`runId: QA-FINAL-20261209T034709Z`):**
+   - `npm run typecheck`, `npm test` (`27/27` files, `219/219` tests), `npm run build`, and `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron` all PASS on `406446f`.
+   - Verified `SlideFlow-Studio-2.1.1-beta.1-arm64.dmg` natively on Apple Silicon M1 (`qa_macos_native_dmg.cjs` PASS, unsigned ad-hoc); GitHub Actions CI run `48171120439` passed `windows-latest` (`SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe` + NSIS install + Unicode/Arabic files + recovery + persistence + clean uninstall + ANGLE Vulkan SwiftShader, `0` exceptions) and `macos-15-intel` (`x64` DMG/ZIP + 219/219 tests), while `macos-15` ARM64 runner timed out at `15m02s`.
+   - Merged `beta-mac.yml`, verified all 11 release assets (`verifyReleaseArtifacts.cjs --platform=all` PASS), published unsigned Draft Prerelease `v2.1.1-beta.1`, opened PR #1, documented `HARDWARE-BLOCKED` physical Smart Board checks in `SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md`, and generated all consistent reports in `qa-reports/`.

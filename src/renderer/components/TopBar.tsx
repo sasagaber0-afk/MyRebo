@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowRight,
   Circle,
+  ClipboardList,
   Columns2,
   Download,
   FilePlus,
@@ -31,6 +32,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { AppMode, ShapeKind, SlideFlowDocument, SlideLayoutKind } from '@shared/documentModel';
+import type { SampleFileDescriptor } from '@shared/ipc';
 import { formatMenuShortcut, isMacPlatform } from '@shared/platform';
 import type { EditorGridSettings, RecentFileEntry } from '@shared/settings';
 import type { AlignMode } from '@engine/editor/selectionEngine';
@@ -58,7 +60,7 @@ interface TopBarProps {
   editTool: EditCanvasTool;
   gridSettings: EditorGridSettings;
   recentFiles: RecentFileEntry[];
-  sampleFiles: Array<{ name: string; path: string }>;
+  sampleFiles: SampleFileDescriptor[];
   hasSelectedElements: boolean;
   canGroup: boolean;
   canUngroup: boolean;
@@ -67,10 +69,14 @@ interface TopBarProps {
   onCloseDocTab: (docId: string) => void;
   onNewDeck: () => void;
   onOpenFile: () => void;
-  onOpenRecentOrSample: (filePath: string) => void;
+  onOpenDicomFolder?: () => void;
+  onOpenRecent: (recentId: string) => void;
+  onOpenSample: (sampleName: string) => void;
   onImportSlides: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onSaveTeachingSession?: () => void;
+  onLoadTeachingSession?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onChangeMode: (mode: AppMode) => void;
@@ -84,6 +90,7 @@ interface TopBarProps {
   onAddSlideLayout: (layout: SlideLayoutKind) => void;
   onInsertTextBox: () => void;
   onInsertImage: () => void;
+  onInsertMedia?: () => void;
   onInsertShape: (kind: ShapeKind) => void;
   onInsertLine: (arrow: boolean, connector?: boolean) => void;
   onFormatText: (action: 'bold' | 'italic' | 'underline' | 'strike' | 'left' | 'center' | 'right' | 'bullet' | 'number' | 'incSize' | 'decSize') => void;
@@ -106,6 +113,8 @@ interface TopBarProps {
   onOpenShortcuts?: () => void;
   onOpenSearch?: () => void;
   onOpenSlideBrowser?: () => void;
+  teachingCaseOpen?: boolean;
+  onToggleTeachingCase?: () => void;
   controlsModes?: ControlsModesState;
   onApplyControlsPreset?: (preset: EditableControlModePresetId) => void;
   onPatchControlsModes?: (patch: ControlsModesPatch) => void;
@@ -143,10 +152,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloseDocTab,
   onNewDeck,
   onOpenFile,
-  onOpenRecentOrSample,
+  onOpenDicomFolder,
+  onOpenRecent,
+  onOpenSample,
   onImportSlides,
   onSave,
   onSaveAs,
+  onSaveTeachingSession,
+  onLoadTeachingSession,
   onUndo,
   onRedo,
   onChangeMode,
@@ -160,6 +173,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onAddSlideLayout,
   onInsertTextBox,
   onInsertImage,
+  onInsertMedia,
   onInsertShape,
   onInsertLine,
   onFormatText,
@@ -182,6 +196,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenShortcuts,
   onOpenSearch,
   onOpenSlideBrowser,
+  teachingCaseOpen = false,
+  onToggleTeachingCase,
   controlsModes,
   onApplyControlsPreset,
   onPatchControlsModes,
@@ -200,6 +216,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const fileMenuItems: MenuEntry[] = [
     { id: 'new', label: 'New Presentation', shortcut: formatMenuShortcut({ mod: true, key: 'N' }), onSelect: onNewDeck },
     { id: 'open', label: 'Open File…', shortcut: formatMenuShortcut({ mod: true, key: 'O' }), onSelect: onOpenFile },
+    ...(onOpenDicomFolder
+      ? [{ id: 'open-dicom-folder', label: 'Open DICOM Series / Folder…', onSelect: onOpenDicomFolder }]
+      : []),
     { id: 'import', label: 'Import Slides from PPTX…', onSelect: onImportSlides },
     { id: 'd1', label: '', divider: true },
     { id: 'save', label: 'Save', shortcut: formatMenuShortcut({ mod: true, key: 'S' }), onSelect: onSave },
@@ -209,18 +228,27 @@ export const TopBar: React.FC<TopBarProps> = ({
       shortcut: formatMenuShortcut({ mod: true, shift: true, key: 'S' }),
       onSelect: onSaveAs,
     },
+    ...(onSaveTeachingSession
+      ? [{ id: 'save-session', label: 'Save Teaching Session (.sfsession)…', onSelect: onSaveTeachingSession }]
+      : []),
+    ...(onLoadTeachingSession
+      ? [{ id: 'load-session', label: 'Load Teaching Session (.sfsession)…', onSelect: onLoadTeachingSession }]
+      : []),
     { id: 'export', label: 'Export PDF / PNG / JPEG…', onSelect: onOpenExport },
     { id: 'print', label: 'Print…', shortcut: formatMenuShortcut({ mod: true, key: 'P' }), onSelect: onPrint },
     { id: 'd2', label: '', divider: true },
     { id: 'warn', label: `Compatibility Report (${activeDoc?.warnings.length ?? 0})`, onSelect: onOpenWarnings },
-    ...(recentFiles.length > 0
+    ...(recentFiles.some((r) => Boolean(r.id))
       ? [
           { id: 'd-rec', label: '', divider: true },
-          ...recentFiles.slice(0, 5).map((r, i) => ({
-            id: `rec-${i}`,
-            label: `Recent: ${r.title}`,
-            onSelect: () => onOpenRecentOrSample(r.filePath),
-          })),
+          ...recentFiles
+            .filter((r) => Boolean(r.id))
+            .slice(0, 5)
+            .map((r, i) => ({
+              id: `rec-${i}`,
+              label: `Recent: ${r.title}`,
+              onSelect: () => onOpenRecent(r.id!),
+            })),
         ]
       : []),
     ...(sampleFiles.length > 0
@@ -229,7 +257,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ...sampleFiles.map((s, i) => ({
             id: `smp-${i}`,
             label: `Sample: ${s.name}`,
-            onSelect: () => onOpenRecentOrSample(s.path),
+            onSelect: () => onOpenSample(s.name),
           })),
         ]
       : []),
@@ -242,6 +270,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'd1', label: '', divider: true },
     { id: 'txt', label: 'Text Box', onSelect: onInsertTextBox },
     { id: 'img', label: 'Image (PNG / JPEG / SVG / WebP)…', onSelect: onInsertImage },
+    ...(onInsertMedia ? [{ id: 'med', label: 'Video / Ultrasound Clip…', onSelect: onInsertMedia }] : []),
     { id: 'd2', label: '', divider: true },
     { id: 'rect', label: 'Rectangle', onSelect: () => onInsertShape('rect') },
     { id: 'rrect', label: 'Rounded Rectangle', onSelect: () => onInsertShape('roundRect') },
@@ -473,6 +502,27 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Show / Hide Shortcut Badges on Buttons (Shift+H)"
             >
               <span>Keys</span>
+            </button>
+          )}
+          {onToggleTeachingCase && (
+            <button
+              type="button"
+              className="sf-btn"
+              aria-pressed={teachingCaseOpen}
+              onClick={onToggleTeachingCase}
+              title="Toggle Clinical Teaching Case Organizer"
+              style={{
+                minHeight: 26,
+                padding: '0 8px',
+                fontSize: 11.5,
+                gap: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+                border: teachingCaseOpen ? '1px solid var(--accent-primary)' : undefined,
+              }}
+            >
+              <ClipboardList size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Case</span>
             </button>
           )}
           {onOpenSlideBrowser && (

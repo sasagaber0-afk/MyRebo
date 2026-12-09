@@ -579,7 +579,7 @@ describe('T4 Cross-Platform Shortcuts, Wheel Normalization & File Error Messagin
 
     // Electron ipcRenderer serializes thrown errors into multiline strings with IPC prefix + stack trace
     const ipcLockedErr = new Error(
-      "Error invoking remote method 'file:write-direct': SafeFileWriteError: Destination \"Case.pptx\" is locked by another process (close it or use Save As): EBUSY\n    at C:\\app\\safeFileWrite.js:179:17\n    at async Session.<anonymous>"
+      "Error invoking remote method 'file:write-authorized': SafeFileWriteError: Destination \"Case.pptx\" is locked by another process (close it or use Save As): EBUSY\n    at C:\\app\\safeFileWrite.js:179:17\n    at async Session.<anonymous>"
     );
     const ipcMsg = formatFileWriteErrorMessage(ipcLockedErr, { action: 'save', fileName: 'Case.pptx' });
     expect(ipcMsg).toContain('Case.pptx');

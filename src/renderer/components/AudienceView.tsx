@@ -7,15 +7,33 @@ import {
   X,
 } from 'lucide-react';
 import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
-import type { AudienceOutputState, AudienceSyncPayload, LivePresenterState } from '@shared/ipc';
+import type {
+  DicomAudienceSyncDescriptor,
+  DicomAudienceSyncStatus,
+  AudienceOutputState,
+  AudienceSyncPayload,
+  LivePresenterState,
+} from '@shared/ipc';
+import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
+import { applyAnnotationDeltaToMap } from '@shared/ipc';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
+import {
+  computeReachDockPlacement,
+  type MedicalTouchMode,
+  type PalmStylusPolicy,
+  type ReachDockPreset,
+} from '@shared/smartBoardTouch';
+import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import {
   AnnotationStore,
   DEFAULT_ANNOTATION_SETTINGS,
   type AnnotationToolSettings,
 } from '@engine/annotations/annotationEngine';
-import { getPdfBundle, registerPdfBundleForDoc } from '@engine/parser/pdfParser';
+import { AudiencePdfLifecycleController } from '@engine/parser/audiencePdfController';
+import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { dicomWorkerPool } from '@engine/dicom/dicomWorkerPool';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
+import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import {
   fitSlide,
   fromNormalizedViewport,
@@ -85,7 +103,23 @@ export const AudienceView: React.FC = () => {
   const [fullScreenBrowserOpen, setFullScreenBrowserOpen] = useState(false);
   const [pdfReadyTick, setPdfReadyTick] = useState(0);
   const [annSettings, setAnnSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
+  const [reachDockPreset, setReachDockPreset] = useState<ReachDockPreset>(
+    DEFAULT_APP_SETTINGS.smartBoard.reachDockPreset ?? 'bottom'
+  );
+  const [medicalTouchMode, setMedicalTouchMode] = useState<MedicalTouchMode>(
+    DEFAULT_APP_SETTINGS.smartBoard.medicalTouchMode ?? 'navigate'
+  );
+  const [palmStylusPolicy, setPalmStylusPolicy] = useState<PalmStylusPolicy>(
+    DEFAULT_APP_SETTINGS.smartBoard.palmStylusPolicy ?? 'auto'
+  );
+  const [dockPlacement, setDockPlacement] = useState<ToolboxPlacementState>(() =>
+    computeReachDockPlacement('bottom', {
+      width: typeof window !== 'undefined' ? window.innerWidth || 1280 : 1280,
+      height: typeof window !== 'undefined' ? window.innerHeight || 720 : 720,
+    })
+  );
   const [localMirrorTick, setLocalMirrorTick] = useState(0);
+  const [dicomSyncStatus, setDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     doc: SlideFlowDocument | null;
     annotations: Record<string, AnnotationItem[]>;
@@ -94,6 +128,40 @@ export const AudienceView: React.FC = () => {
 
   const renderer = useMemo(() => new SlideRenderer(), []);
   const mirrorStore = useMemo(() => new AnnotationStore(), []);
+  const pdfController = useMemo(() => new AudiencePdfLifecycleController(sharedThumbnailService), []);
+  const dicomSyncController = useMemo(
+    () =>
+      new AudienceDicomSyncController(
+        {
+          readDicomStudyFile: async (req) => {
+            if (!window.slideflow?.readDicomStudyFile) {
+              return { ok: false, fileName: req.fileName, code: 'UNAUTHORIZED', message: 'IPC bridge unavailable.' };
+            }
+            return window.slideflow.readDicomStudyFile(req);
+          },
+          verifyDicomStudyManifest: async (req) => {
+            if (!window.slideflow?.verifyDicomStudyManifest) {
+              return {
+                ok: false,
+                expectedFileCount: 0,
+                verifiedFileCount: 0,
+                missingFiles: [],
+                totalBytes: 0,
+                code: 'UNAUTHORIZED',
+                message: 'IPC bridge unavailable.',
+              };
+            }
+            return window.slideflow.verifyDicomStudyManifest(req);
+          },
+          onStatusChanged: (nextStatus) => {
+            setDicomSyncStatus(nextStatus);
+            window.slideflow?.sendAudienceDicomSyncStatus?.(nextStatus);
+          },
+        },
+        dicomRuntimeStore
+      ),
+    []
+  );
   const [windowSize, setWindowSize] = useState(() => ({
     w: window.innerWidth || 1280,
     h: window.innerHeight || 720,
@@ -102,7 +170,17 @@ export const AudienceView: React.FC = () => {
   const docRef = useRef<SlideFlowDocument | null>(null);
   const annotationsRef = useRef<Record<string, AnnotationItem[]>>({});
   const pStateRef = useRef<LivePresenterState | null>(null);
-  const prevOutputRef = useRef<string>('normal');
+  const lastLocalViewportSentAtRef = useRef<number>(0);
+  const prevOutputRef = useRef<AudienceOutputState>('normal');
+  const frozenSnapshotRef = useRef<{
+    doc: SlideFlowDocument | null;
+    annotations: Record<string, AnnotationItem[]>;
+    pState: LivePresenterState;
+  } | null>(null);
+  const pendingDicomSyncWhileFrozenRef = useRef<{
+    docId: string;
+    descriptor?: DicomAudienceSyncDescriptor | null;
+  } | null>(null);
 
   useEffect(() => {
     window.slideflow?.sendAudienceMetrics({ displayId, width: windowSize.w, height: windowSize.h });
@@ -116,6 +194,16 @@ export const AudienceView: React.FC = () => {
       setAppSettings(s);
       setSlidePanelOpen(s.audiencePanel.defaultOpen);
       setSlidePanelMode(s.audiencePanel.defaultMode);
+      const nextPreset = s.smartBoard.reachDockPreset ?? 'bottom';
+      setReachDockPreset(nextPreset);
+      setMedicalTouchMode(s.smartBoard.medicalTouchMode ?? 'navigate');
+      setPalmStylusPolicy(s.smartBoard.palmStylusPolicy ?? 'auto');
+      setDockPlacement(
+        computeReachDockPlacement(nextPreset, {
+          width: window.innerWidth || 1280,
+          height: window.innerHeight || 720,
+        })
+      );
       setAnnSettings((prev) => ({
         ...prev,
         eraserMode: s.toolbox.defaultEraserMode,
@@ -124,6 +212,12 @@ export const AudienceView: React.FC = () => {
     });
     const unsubSettings = api.onSettingsChanged?.((updated) => {
       setAppSettings(updated);
+      if (updated.smartBoard.medicalTouchMode) {
+        setMedicalTouchMode(updated.smartBoard.medicalTouchMode);
+      }
+      if (updated.smartBoard.palmStylusPolicy) {
+        setPalmStylusPolicy(updated.smartBoard.palmStylusPolicy);
+      }
     });
     return () => {
       unsubSettings?.();
@@ -146,61 +240,171 @@ export const AudienceView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    pdfController.activate();
     const unsub = window.slideflow?.onAudienceSync((nextPayload: AudienceSyncPayload) => {
+      const prevDoc = docRef.current;
       const nextDoc = nextPayload.document !== undefined ? nextPayload.document : docRef.current;
       const nextAnns = nextPayload.annotations !== undefined ? nextPayload.annotations : annotationsRef.current;
       const nextOut = nextPayload.presenterState.outputState;
+      const prevOut = prevOutputRef.current;
 
-      if (nextOut === 'frozen' && prevOutputRef.current !== 'frozen') {
-        setFrozenSnapshot({
-          doc: docRef.current ?? nextDoc,
-          annotations: annotationsRef.current ?? nextAnns,
-          pState: pStateRef.current ?? nextPayload.presenterState,
-        });
-      } else if (nextOut !== 'frozen') {
+      if (nextOut === 'frozen') {
+        if (prevOut !== 'frozen' || !frozenSnapshotRef.current) {
+          const snap = {
+            doc: prevDoc ?? nextDoc,
+            annotations: annotationsRef.current ?? nextAnns,
+            pState: pStateRef.current ?? nextPayload.presenterState,
+          };
+          frozenSnapshotRef.current = snap;
+          setFrozenSnapshot(snap);
+        }
+      } else {
+        frozenSnapshotRef.current = null;
         setFrozenSnapshot(null);
       }
 
+      pdfController.handleSync({
+        currentDoc: prevDoc,
+        hasDocumentUpdate: nextPayload.document !== undefined,
+        nextDocumentPayload: nextPayload.document,
+        frozenSnapshotDoc: nextOut === 'frozen' ? (frozenSnapshotRef.current?.doc ?? prevDoc ?? nextDoc) : null,
+        outputState: nextOut,
+        prevOutputState: prevOut,
+        pdfBytesBase64: nextPayload.pdfBytesBase64,
+        onPdfReady: () => setPdfReadyTick((t) => t + 1),
+      });
+
       prevOutputRef.current = nextOut;
+      const effectiveDoc = nextPayload.document !== undefined ? nextPayload.document : docRef.current;
+      const frozenDocId = nextOut === 'frozen' ? frozenSnapshotRef.current?.doc?.id ?? null : null;
       if (nextPayload.document !== undefined) {
+        if (
+          prevDoc &&
+          prevDoc.id !== nextPayload.document?.id &&
+          prevDoc.id !== frozenDocId &&
+          prevDoc.sourceFormat === 'dicom'
+        ) {
+          dicomRuntimeStore.releaseDocument(prevDoc.id);
+        }
+        if (
+          nextPayload.document?.sourceFormat === 'dicom' &&
+          !nextPayload.dicomSync &&
+          nextPayload.dicomSliceBuffers &&
+          Object.keys(nextPayload.dicomSliceBuffers).length > 0
+        ) {
+          dicomRuntimeStore.hydrateDocumentRawBuffers(nextPayload.document.id, nextPayload.dicomSliceBuffers);
+        }
         docRef.current = nextPayload.document;
         setDoc(nextPayload.document);
       }
-      if (
-        nextDoc &&
-        nextDoc.sourceFormat === 'pdf' &&
-        nextPayload.pdfBytesBase64 &&
-        !getPdfBundle(nextDoc.id)
-      ) {
-        try {
-          const bin = atob(nextPayload.pdfBytesBase64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) {
-            bytes[i] = bin.charCodeAt(i);
-          }
-          void registerPdfBundleForDoc(nextDoc, bytes).then(() => {
-            setPdfReadyTick((t) => t + 1);
-          });
-        } catch {
-          // Ignore malformed PDF transfer payload
+
+      if (nextOut === 'frozen' && frozenDocId && effectiveDoc?.id !== frozenDocId) {
+        if (effectiveDoc) {
+          pendingDicomSyncWhileFrozenRef.current = {
+            docId: effectiveDoc.id,
+            descriptor:
+              nextPayload.dicomSync !== undefined
+                ? nextPayload.dicomSync
+                : pendingDicomSyncWhileFrozenRef.current?.docId === effectiveDoc.id
+                ? pendingDicomSyncWhileFrozenRef.current.descriptor
+                : undefined,
+          };
         }
+      } else {
+        const pendingWhileFrozen = pendingDicomSyncWhileFrozenRef.current;
+        pendingDicomSyncWhileFrozenRef.current = null;
+        const resolvedDescriptor =
+          nextPayload.dicomSync !== undefined
+            ? nextPayload.dicomSync
+            : pendingWhileFrozen && pendingWhileFrozen.docId === effectiveDoc?.id
+            ? pendingWhileFrozen.descriptor
+            : undefined;
+        if (prevOut === 'frozen' && frozenSnapshotRef.current === null && prevDoc?.sourceFormat === 'dicom' && prevDoc.id !== effectiveDoc?.id) {
+          dicomRuntimeStore.releaseDocument(prevDoc.id);
+        }
+        dicomSyncController.handleSync({
+          doc: effectiveDoc ?? null,
+          descriptor: resolvedDescriptor,
+          activeSlideIndex: nextPayload.presenterState.currentSlideIndex,
+          compareSlideIndex: nextPayload.presenterState.splitCompare?.active
+            ? nextPayload.presenterState.splitCompare.compareSlideIndex
+            : null,
+        });
       }
       if (nextPayload.annotations !== undefined) {
-        annotationsRef.current = nextPayload.annotations;
-        setAnnotationsBySlide(nextPayload.annotations);
-        for (const [sid, list] of Object.entries(nextPayload.annotations)) {
+        const nextAnns = structuredClone(nextPayload.annotations);
+        const existingSlideIds = Object.keys(mirrorStore.getAll());
+        for (const sid of existingSlideIds) {
+          if (!nextAnns[sid]) {
+            mirrorStore.replaceSlideItems(sid, [], false);
+          }
+        }
+        for (const [sid, list] of Object.entries(nextAnns)) {
           mirrorStore.replaceSlideItems(sid, list, false);
+        }
+        annotationsRef.current = nextAnns;
+        setAnnotationsBySlide(nextAnns);
+        setLocalMirrorTick((t) => t + 1);
+      } else if (nextPayload.annotationDelta !== undefined) {
+        const delta = nextPayload.annotationDelta;
+        const nextAnns = applyAnnotationDeltaToMap(annotationsRef.current, delta);
+        annotationsRef.current = nextAnns;
+        setAnnotationsBySlide(nextAnns);
+        if (delta.kind === 'full-sync') {
+          const allIds = new Set([...Object.keys(mirrorStore.getAll()), ...Object.keys(nextAnns)]);
+          for (const sid of allIds) {
+            mirrorStore.replaceSlideItems(sid, nextAnns[sid] ?? [], false);
+          }
+        } else {
+          mirrorStore.replaceSlideItems(delta.slideId, nextAnns[delta.slideId] ?? [], false);
         }
         setLocalMirrorTick((t) => t + 1);
       }
-      pStateRef.current = nextPayload.presenterState;
-      setPState(nextPayload.presenterState);
+      // Prevent stale echoed presenter viewport from fighting active local Smart Board pan/zoom
+      const recentlyDraggedLocally =
+        Date.now() - lastLocalViewportSentAtRef.current < 350 &&
+        !(
+          nextPayload.presenterState.controlAuthority === 'operator-priority' &&
+          nextPayload.viewportOwner === 'operator'
+        );
+      const effectiveIncomingState =
+        recentlyDraggedLocally && pStateRef.current?.normalizedViewport
+          ? {
+              ...nextPayload.presenterState,
+              normalizedViewport: pStateRef.current.normalizedViewport,
+            }
+          : nextPayload.presenterState;
+      pStateRef.current = effectiveIncomingState;
+      setPState(effectiveIncomingState);
     });
     window.slideflow?.notifyAudienceReady();
-    return () => {
-      unsub?.();
+
+    const onBeforeUnload = () => {
+      dicomSyncController.dispose();
+      if (docRef.current?.sourceFormat === 'dicom') {
+        dicomRuntimeStore.releaseDocument(docRef.current.id);
+      }
+      pdfController.handleRendererShutdown();
     };
-  }, [mirrorStore]);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    (window as unknown as Record<string, unknown>).__slideflowReadTelemetry = () => ({
+      role: 'audience',
+      docId: docRef.current?.id ?? null,
+      store: dicomRuntimeStore.getStats(),
+      worker: dicomWorkerPool.getWorkerStats(),
+      dicomSync: dicomSyncController.getStatus(),
+    });
+    return () => {
+      delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      unsub?.();
+      dicomSyncController.dispose();
+      if (docRef.current?.sourceFormat === 'dicom') {
+        dicomRuntimeStore.releaseDocument(docRef.current.id);
+      }
+      pdfController.releaseOwnedResources();
+    };
+  }, [mirrorStore, pdfController, dicomSyncController]);
 
   const isFrozen = pState?.outputState === 'frozen' && frozenSnapshot;
   const rawDoc = isFrozen ? frozenSnapshot.doc : doc;
@@ -241,6 +445,24 @@ export const AudienceView: React.FC = () => {
 
   const isSplit = Boolean(effPState?.splitCompare?.active && !effPState?.whiteboard?.active);
   const paneW = isSplit ? Math.max(100, Math.floor(stageW / 2)) : stageW;
+
+  const effectiveSmartBoardSettings = useMemo(
+    () => ({
+      ...appSettings.smartBoard,
+      medicalTouchMode,
+      palmStylusPolicy,
+      reachDockPreset,
+      touchLock: medicalTouchMode === 'touch-lock' || appSettings.smartBoard.touchLock,
+    }),
+    [appSettings.smartBoard, medicalTouchMode, palmStylusPolicy, reachDockPreset]
+  );
+
+  const cycleReachDockPreset = useCallback(() => {
+    const order: ReachDockPreset[] = ['bottom', 'left', 'right', 'floating'];
+    const next = order[(order.indexOf(reachDockPreset) + 1) % order.length];
+    setReachDockPreset(next);
+    setDockPlacement(computeReachDockPlacement(next, { width: windowSize.w, height: windowSize.h }));
+  }, [reachDockPreset, windowSize.h, windowSize.w]);
 
   const audienceViewport: ViewportState = useMemo(() => {
     if (!effDoc) {
@@ -290,12 +512,15 @@ export const AudienceView: React.FC = () => {
   const sendLocalViewport = useCallback(
     (nextVp: ViewportState) => {
       if (!caps.canInteract || !effDoc) return;
+      if (effPState?.controlAuthority === 'operator-priority') return;
+      lastLocalViewportSentAtRef.current = Date.now();
       window.slideflow?.sendAudienceInput({
         type: 'viewport',
         normalizedViewport: toNormalizedViewport(nextVp, effDoc.slideWidth, effDoc.slideHeight, 0),
+        source: 'board',
       });
     },
-    [caps.canInteract, effDoc]
+    [caps.canInteract, effDoc, effPState?.controlAuthority]
   );
 
   const handleAudienceGesture = useCallback(
@@ -439,6 +664,14 @@ export const AudienceView: React.FC = () => {
 
   return (
     <div
+      data-audience-root="1"
+      data-audience-doc-id={effDoc.id}
+      data-audience-slide-count={effDoc.slides.length}
+      data-audience-slide-index={effPState.currentSlideIndex}
+      data-audience-dicom-phase={dicomSyncStatus?.phase ?? 'idle'}
+      data-audience-verified-files={dicomSyncStatus?.verifiedFileCount ?? 0}
+      data-audience-expected-files={dicomSyncStatus?.expectedFileCount ?? 0}
+      data-audience-active-ready={dicomSyncStatus?.activeSliceReady ? '1' : '0'}
       style={{
         width: '100vw',
         height: '100vh',
@@ -477,10 +710,24 @@ export const AudienceView: React.FC = () => {
                   }
                 : undefined
             }
-            smartBoardSettings={appSettings.smartBoard}
+            smartBoardSettings={effectiveSmartBoardSettings}
             gestureSettings={appSettings.gestures}
             onGestureAction={caps.canInteract ? handleAudienceGesture : undefined}
             radiologyFilter={effPState.radiologyFilter}
+            onRadiologyFilterChange={
+              caps.canInteract
+                ? (nextFilter) =>
+                    window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
+                : undefined
+            }
+            dicomWindowLevel={effPState.dicomWindowLevel}
+            onDicomWindowLevelChange={
+              caps.canInteract
+                ? (windowLevel) =>
+                    window.slideflow?.sendAudienceInput({ type: 'dicom-window-level', windowLevel })
+                : undefined
+            }
+            dicomPrivacyMask={effPState.dicomPrivacyMask}
             hideAnnotations={effPState.annotationsVisible === false}
             whiteboard={effPState.whiteboard ?? null}
             laserPoint={effPState.showPointer ? effPState.laserPoint : null}
@@ -502,6 +749,12 @@ export const AudienceView: React.FC = () => {
             onPrevSlide={
               caps.canInteract ? () => window.slideflow?.sendAudienceInput({ type: 'slide-nav', delta: -1 }) : undefined
             }
+            mediaStates={effPState.mediaStates}
+            onMediaCommand={
+              caps.canInteract
+                ? (command) => window.slideflow?.sendAudienceInput({ type: 'media-command', command })
+                : undefined
+            }
             readOnly={!caps.canInteract}
           />
         </div>
@@ -517,7 +770,10 @@ export const AudienceView: React.FC = () => {
               onViewportChange={() => {}}
               annotations={cmpAnnotations}
               radiologyFilter={effPState.radiologyFilter}
+              dicomWindowLevel={effPState.dicomWindowLevel}
+              dicomPrivacyMask={effPState.dicomPrivacyMask}
               hideAnnotations={effPState.annotationsVisible === false}
+              mediaStates={effPState.mediaStates}
               readOnly
             />
           </div>
@@ -527,21 +783,64 @@ export const AudienceView: React.FC = () => {
       {panelPosition === 'right' && slidePanelElement}
       {panelPosition === 'bottom' && slidePanelElement}
 
-      {/* Top-Left Compact Interactive Board Pill (Slides Strip + Prev/Next) ONLY on interactive displays */}
+      {effDoc.sourceFormat === 'dicom' &&
+        dicomSyncStatus &&
+        dicomSyncStatus.docId === effDoc.id &&
+        (dicomSyncStatus.phase === 'incomplete' ||
+          dicomSyncStatus.phase === 'error' ||
+          (dicomSyncStatus.phase === 'syncing' && !dicomSyncStatus.activeSliceReady)) && (
+          <div
+            role="status"
+            data-testid="audience-dicom-sync-status"
+            data-sync-phase={dicomSyncStatus.phase}
+            style={{
+              position: 'fixed',
+              top: 14,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 95,
+              padding: '8px 14px',
+              borderRadius: 8,
+              background:
+                dicomSyncStatus.phase === 'syncing'
+                  ? 'rgba(15, 23, 42, 0.88)'
+                  : 'rgba(127, 29, 29, 0.94)',
+              border:
+                dicomSyncStatus.phase === 'syncing'
+                  ? '1px solid rgba(56, 189, 248, 0.5)'
+                  : '1px solid rgba(248, 113, 113, 0.75)',
+              color: '#F8FAFC',
+              fontSize: 12,
+              fontWeight: 600,
+              maxWidth: '80vw',
+              textAlign: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            {dicomSyncStatus.phase === 'syncing'
+              ? `Syncing DICOM slice (${dicomSyncStatus.verifiedFileCount}/${dicomSyncStatus.expectedFileCount} verified)…`
+              : dicomSyncStatus.errorMessage ||
+                `DICOM Sync ${dicomSyncStatus.phase.toUpperCase()}: ${dicomSyncStatus.missingFiles.length} missing slice(s).`}
+          </div>
+        )}
+
+      {/* Ergonomic Lower-Reach Interactive Board Pill ONLY on interactive displays */}
       {caps.canInteract && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'fixed',
-            top: 12,
-            left: 14,
+            bottom: toolbarVisible && reachDockPreset === 'bottom' ? 84 : 16,
+            ...(reachDockPreset === 'left' ? { right: 14 } : { left: 14 }),
             zIndex: 80,
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: 6,
+            maxWidth: 'calc(100vw - 28px)',
           }}
         >
-          <div className="sf-dock sf-smartboard-large" style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div className="sf-dock sf-smartboard-large" style={{ padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="sf-btn sf-icon-btn"
@@ -577,6 +876,56 @@ export const AudienceView: React.FC = () => {
             >
               <ChevronRight size={16} aria-hidden="true" />
             </button>
+
+            <span className="sf-divider-v" />
+
+            {(
+              [
+                ['navigate', 'Nav'],
+                ['ink', 'Ink'],
+                ['wl-drag', 'W/L'],
+                ['slice-scrub', 'Scrub'],
+                ['touch-lock', 'Lock'],
+              ] as Array<[MedicalTouchMode, string]>
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                className="sf-btn"
+                aria-pressed={medicalTouchMode === m}
+                onClick={() => setMedicalTouchMode(m)}
+                style={{ fontSize: 11, padding: '3px 7px' }}
+                title={`Medical Touch Mode: ${m}`}
+              >
+                {label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline"
+              onClick={cycleReachDockPreset}
+              style={{ fontSize: 11, padding: '3px 7px' }}
+              title="Cycle Ergonomic Reach Dock Position"
+            >
+              Dock: {reachDockPreset}
+            </button>
+
+            {effPState.controlAuthority && effPState.controlAuthority !== 'shared' && (
+              <span
+                className="sf-hud-pill"
+                style={{ fontSize: 10.5, padding: '2px 7px' }}
+                title={
+                  effPState.controlAuthority === 'operator-priority'
+                    ? 'Operator controls navigation/camera; board ink still syncs'
+                    : 'Smart Board has priority control'
+                }
+              >
+                {effPState.controlAuthority === 'operator-priority'
+                  ? 'Operator Priority · Ink Active'
+                  : 'Board Priority'}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -587,8 +936,15 @@ export const AudienceView: React.FC = () => {
           visible={toolbarVisible}
           onToggleVisible={() => setToolbarVisible((v) => !v)}
           defaultBottomPx={20}
+          placement={dockPlacement}
+          onChangePlacement={setDockPlacement}
           smartBoardMode
-          smartBoardSettings={appSettings.smartBoard}
+          smartBoardSettings={effectiveSmartBoardSettings}
+          onChangeSmartBoardSettings={(patch) => {
+            if (patch.touchLock !== undefined) {
+              setMedicalTouchMode(patch.touchLock ? 'touch-lock' : 'navigate');
+            }
+          }}
           settings={annSettings}
           onChange={setAnnSettings}
           canUndo
@@ -602,6 +958,23 @@ export const AudienceView: React.FC = () => {
             })
           }
           radiologyFilter={effPState.radiologyFilter}
+          onRadiologyFilterChange={(nextFilter) =>
+            window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
+          }
+          annotationsVisible={effPState.annotationsVisible !== false}
+          onToggleAnnotationsVisible={() =>
+            window.slideflow?.sendAudienceInput({
+              type: 'annotations-visible',
+              visible: effPState.annotationsVisible === false,
+            })
+          }
+          whiteboard={effPState.whiteboard}
+          onToggleWhiteboard={() => window.slideflow?.sendAudienceInput({ type: 'whiteboard-toggle' })}
+          splitActive={Boolean(effPState.splitCompare?.active)}
+          onToggleSplitCompare={() => window.slideflow?.sendAudienceInput({ type: 'split-toggle' })}
+          onRevealAllPins={(revealed) =>
+            window.slideflow?.sendAudienceInput({ type: 'pins-reveal-all', revealed })
+          }
         />
       )}
 

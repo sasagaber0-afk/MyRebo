@@ -75,7 +75,7 @@ jobs:
         run: npm run build
 
   build-windows:
-    name: Build Windows x64 NSIS + Blockmap
+    name: Build & Verify Windows x64 NSIS
     needs: verify
     runs-on: windows-latest
     timeout-minutes: 30
@@ -114,8 +114,21 @@ jobs:
           fi
           npm run package:win
 
-      - name: Verify Windows Release Artifacts (EXE + Blockmap + latest.yml)
+      - name: Verify Windows Release Artifacts (EXE + Blockmap + Channel YML)
         run: npm run verify:release-artifacts -- --platform=win
+
+      - name: Run Native Windows x64 Installer & Runtime Qualification
+        env:
+          SLIDEFLOW_CI_SMOKE: '1'
+        run: node scripts/qa/ci_verify_windows_native.cjs
+
+      - name: Upload Windows Native QA Evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-qa-evidence
+          retention-days: 14
+          if-no-files-found: error
+          path: windows-ci-evidence/**
 
       - name: Upload Windows Release Assets
         uses: actions/upload-artifact@v4
@@ -130,10 +143,24 @@ jobs:
             !release/builder-*.yml
 
   build-macos:
-    name: Build macOS x64 DMG + ZIP + Blockmap
+    name: Build macOS (${{ matrix.arch }}) DMG + ZIP + Blockmap
     needs: verify
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows-only' }}
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            pkg_cmd: package:mac:arm64
+            platform: mac-arm64
+            artifact_name: release-macos-arm64
+          - os: macos-15-intel
+            arch: x64
+            pkg_cmd: package:mac:x64
+            platform: mac-x64
+            artifact_name: release-macos-x64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - name: Checkout Repository
@@ -159,7 +186,7 @@ jobs:
           npm run build
           npm run smoke:electron
 
-      - name: Package macOS DMG, ZIP & Update Metadata
+      - name: Package macOS DMG, ZIP & Update Metadata (${{ matrix.arch }})
         shell: bash
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -171,22 +198,31 @@ jobs:
           if [ -z "${CSC_LINK:-}" ]; then
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
-          npm run package:mac
+          npm run ${{ matrix.pkg_cmd }}
 
-      - name: Verify macOS Release Artifacts (DMG + ZIP + Blockmap + latest-mac.yml)
-        run: npm run verify:release-artifacts -- --platform=mac
+      - name: Verify macOS Release Artifacts (${{ matrix.platform }})
+        run: npm run verify:release-artifacts -- --platform=${{ matrix.platform }}
 
-      - name: Upload macOS Release Assets
+      - name: Tag macOS Channel Metadata by Arch
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+        run: |
+          VERSION=$(node -e "console.log(require('./package.json').version)")
+          MAC_YML=$(node -e "console.log(require('./scripts/verifyReleaseArtifacts.cjs').resolveUpdateMetadataFilenames(process.argv[1]).macYml)" "$VERSION")
+          cp "release/${MAC_YML}" "release/${MAC_ARCH}-${MAC_YML}"
+
+      - name: Upload macOS Release Assets (${{ matrix.arch }})
         uses: actions/upload-artifact@v4
         with:
-          name: release-macos-x64
+          name: ${{ matrix.artifact_name }}
           retention-days: 7
           if-no-files-found: error
           path: |
-            release/SlideFlow-Studio-*-x64.dmg
-            release/SlideFlow-Studio-*-x64.zip
-            release/SlideFlow-Studio-*-x64.zip.blockmap
-            release/*.yml
+            release/SlideFlow-Studio-*-${{ matrix.arch }}.dmg
+            release/SlideFlow-Studio-*-${{ matrix.arch }}.zip
+            release/SlideFlow-Studio-*-${{ matrix.arch }}.zip.blockmap
+            release/*-*.yml
             !release/builder-*.yml
 
   publish-release:
@@ -212,16 +248,32 @@ jobs:
           name: release-windows-x64
           path: release
 
-      - name: Download macOS Release Assets
+      - name: Download macOS ARM64 Release Assets
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: release
+
+      - name: Download macOS Intel x64 Release Assets
         if: ${{ needs.build-macos.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: release-macos-x64
           path: release
 
-      - name: Validate Complete Cross-Platform Release Set
+      - name: Merge Dual-Arch macOS Metadata & Validate Complete Cross-Platform Release Set
         if: ${{ needs.build-macos.result == 'success' }}
-        run: npm run verify:release-artifacts -- --platform=all
+        shell: bash
+        run: |
+          VERSION=$(node -e "console.log(require('./package.json').version)")
+          MAC_YML=$(node -e "console.log(require('./scripts/verifyReleaseArtifacts.cjs').resolveUpdateMetadataFilenames(process.argv[1]).macYml)" "$VERSION")
+          node scripts/mergeMacUpdateYml.cjs \
+            --arm64 "release/arm64-${MAC_YML}" \
+            --x64 "release/x64-${MAC_YML}" \
+            --out "release/${MAC_YML}"
+          rm -f "release/arm64-${MAC_YML}" "release/x64-${MAC_YML}"
+          npm run verify:release-artifacts -- --platform=all
 
       - name: Validate Windows Release Set (Windows-Only Dispatch)
         if: ${{ needs.build-macos.result != 'success' }}
@@ -246,6 +298,9 @@ jobs:
           )
           if [ "$INCLUDE_MAC" = "true" ]; then
             FILES+=(
+              SlideFlow-Studio-*-arm64.dmg
+              SlideFlow-Studio-*-arm64.zip
+              SlideFlow-Studio-*-arm64.zip.blockmap
               SlideFlow-Studio-*-x64.dmg
               SlideFlow-Studio-*-x64.zip
               SlideFlow-Studio-*-x64.zip.blockmap
@@ -297,6 +352,9 @@ jobs:
           )
           if [ "$INCLUDE_MAC" = "true" ]; then
             ASSETS+=(
+              release/SlideFlow-Studio-*-arm64.dmg
+              release/SlideFlow-Studio-*-arm64.zip
+              release/SlideFlow-Studio-*-arm64.zip.blockmap
               release/SlideFlow-Studio-*-x64.dmg
               release/SlideFlow-Studio-*-x64.zip
               release/SlideFlow-Studio-*-x64.zip.blockmap
