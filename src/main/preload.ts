@@ -1,14 +1,33 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AppInfoSnapshot,
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
+  DiagnosticExportResult,
+  DiagnosticHeartbeatPayload,
+  DiagnosticIncident,
+  DiagnosticStatusSnapshot,
+  DicomAudienceSyncStatus,
+  DicomFolderOpenResult,
+  DicomReadStudyFileRequest,
+  DicomReadStudyFileResult,
+  DicomRelayManifestCheckRequestPayload,
+  DicomRelayManifestCheckResponsePayload,
+  DicomRelayRegistrationRequest,
+  DicomRelaySliceRequestPayload,
+  DicomRelaySliceResponsePayload,
+  DicomVerifyStudyManifestRequest,
+  DicomVerifyStudyManifestResult,
   DisplayDescriptor,
   DisplayPreferences,
   FileOpenResult,
   InstallUpdateResult,
   RecoveryEntry,
+  SampleFileDescriptor,
   SaveFileOptions,
+  SaveFileResult,
+  SessionFileOpenResult,
   UpdateStateSnapshot,
 } from '../shared/ipc';
 import type { AppSettings } from '../shared/settings';
@@ -16,12 +35,30 @@ import type { AppSettings } from '../shared/settings';
 export interface SlideFlowBridge {
   openPresentationDialog: () => Promise<FileOpenResult | null>;
   openImageDialog: () => Promise<FileOpenResult | null>;
-  readFileByPath: (filePath: string) => Promise<FileOpenResult>;
-  saveFileDialog: (options: SaveFileOptions) => Promise<string | null>;
-  writeFileDirect: (filePath: string, base64: string) => Promise<boolean>;
+  openMediaDialog: () => Promise<FileOpenResult | null>;
+  openDicomFolderDialog: () => Promise<DicomFolderOpenResult | null>;
+  openSessionDialog: () => Promise<SessionFileOpenResult | null>;
+  readDicomStudyFile: (req: DicomReadStudyFileRequest) => Promise<DicomReadStudyFileResult>;
+  verifyDicomStudyManifest: (req: DicomVerifyStudyManifestRequest) => Promise<DicomVerifyStudyManifestResult>;
+  registerDicomRelayStudy: (req: DicomRelayRegistrationRequest) => Promise<string>;
+  releaseDicomStudy: (studyToken: string) => Promise<boolean>;
+  onDicomRelaySliceRequest: (cb: (req: DicomRelaySliceRequestPayload) => void) => () => void;
+  sendDicomRelaySliceResponse: (res: DicomRelaySliceResponsePayload) => void;
+  onDicomRelayManifestRequest: (cb: (req: DicomRelayManifestCheckRequestPayload) => void) => () => void;
+  sendDicomRelayManifestResponse: (res: DicomRelayManifestCheckResponsePayload) => void;
+  sendAudienceDicomSyncStatus: (status: DicomAudienceSyncStatus) => void;
+  onAudienceDicomSyncStatus: (cb: (status: DicomAudienceSyncStatus) => void) => () => void;
+  onOpenDicomFolderRequest: (cb: (folder: DicomFolderOpenResult) => void) => () => void;
+  consumePendingDicomFolder: () => Promise<DicomFolderOpenResult | null>;
+  readAuthorizedFile: (fileToken: string) => Promise<FileOpenResult>;
+  saveFileDialog: (options: SaveFileOptions) => Promise<SaveFileResult | null>;
+  writeAuthorizedFile: (fileToken: string, base64: string) => Promise<boolean>;
+  revokeFileCapability: (fileToken: string) => Promise<boolean>;
+  openRecentFile: (recentId: string) => Promise<FileOpenResult>;
+  openSampleFile: (sampleName: string) => Promise<FileOpenResult>;
   confirmOverwriteOriginal: (fileName: string, reason: string) => Promise<'save-copy' | 'overwrite' | 'cancel'>;
   openExternalSafe: (url: string) => Promise<boolean>;
-  listSampleFiles: () => Promise<Array<{ name: string; path: string }>>;
+  listSampleFiles: () => Promise<SampleFileDescriptor[]>;
   getDisplays: () => Promise<DisplayDescriptor[]>;
   getDisplayPreferences: () => Promise<DisplayPreferences>;
   setDisplayPreferences: (prefs: Partial<DisplayPreferences>) => Promise<DisplayPreferences>;
@@ -57,19 +94,53 @@ export interface SlideFlowBridge {
   setPresentationActive?: (active: boolean) => void;
   onUpdateStateChanged?: (cb: (state: UpdateStateSnapshot) => void) => () => void;
   platform: NodeJS.Platform;
-  getAppInfo: () => Promise<{ version: string; platform: string; arch: string; windowRole: 'studio' | 'audience' }>;
+  getAppInfo: () => Promise<AppInfoSnapshot>;
+  getDiagnosticsStatus?: () => Promise<DiagnosticStatusSnapshot>;
+  sendDiagnosticHeartbeat?: (payload: DiagnosticHeartbeatPayload) => void;
+  markDiagnosticIncident?: (note?: string) => Promise<DiagnosticIncident | null>;
+  exportDiagnosticsBundle?: () => Promise<DiagnosticExportResult>;
 }
-
-const locHash =
-  (globalThis as unknown as { location?: { hash?: string } }).location?.hash ?? '';
-const windowRole: 'studio' | 'audience' = locHash.includes('audience') ? 'audience' : 'studio';
 
 const api: SlideFlowBridge = {
   openPresentationDialog: () => ipcRenderer.invoke('dialog:open-presentation'),
   openImageDialog: () => ipcRenderer.invoke('dialog:open-image'),
-  readFileByPath: (filePath) => ipcRenderer.invoke('file:read-path', filePath),
+  openMediaDialog: () => ipcRenderer.invoke('dialog:open-media'),
+  openDicomFolderDialog: () => ipcRenderer.invoke('dialog:open-dicom-folder'),
+  openSessionDialog: () => ipcRenderer.invoke('file:open-session-dialog'),
+  readDicomStudyFile: (req) => ipcRenderer.invoke('dicom:read-study-file', req),
+  verifyDicomStudyManifest: (req) => ipcRenderer.invoke('dicom:verify-study-manifest', req),
+  registerDicomRelayStudy: (req) => ipcRenderer.invoke('dicom:register-relay-study', req),
+  releaseDicomStudy: (studyToken) => ipcRenderer.invoke('dicom:release-study', studyToken),
+  onDicomRelaySliceRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, req: DicomRelaySliceRequestPayload) => cb(req);
+    ipcRenderer.on('dicom:relay-slice-request', handler);
+    return () => ipcRenderer.removeListener('dicom:relay-slice-request', handler);
+  },
+  sendDicomRelaySliceResponse: (res) => ipcRenderer.send('dicom:relay-slice-response', res),
+  onDicomRelayManifestRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, req: DicomRelayManifestCheckRequestPayload) => cb(req);
+    ipcRenderer.on('dicom:relay-manifest-request', handler);
+    return () => ipcRenderer.removeListener('dicom:relay-manifest-request', handler);
+  },
+  sendDicomRelayManifestResponse: (res) => ipcRenderer.send('dicom:relay-manifest-response', res),
+  sendAudienceDicomSyncStatus: (status) => ipcRenderer.send('audience:dicom-sync-status', status),
+  onAudienceDicomSyncStatus: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: DicomAudienceSyncStatus) => cb(status);
+    ipcRenderer.on('audience:dicom-sync-status', handler);
+    return () => ipcRenderer.removeListener('audience:dicom-sync-status', handler);
+  },
+  onOpenDicomFolderRequest: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, folder: DicomFolderOpenResult) => cb(folder);
+    ipcRenderer.on('app:open-dicom-folder', handler);
+    return () => ipcRenderer.removeListener('app:open-dicom-folder', handler);
+  },
+  consumePendingDicomFolder: () => ipcRenderer.invoke('app:consume-pending-dicom-folder'),
+  readAuthorizedFile: (fileToken) => ipcRenderer.invoke('file:read-authorized', fileToken),
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:save-file', options),
-  writeFileDirect: (filePath, base64) => ipcRenderer.invoke('file:write-direct', filePath, base64),
+  writeAuthorizedFile: (fileToken, base64) => ipcRenderer.invoke('file:write-authorized', fileToken, base64),
+  revokeFileCapability: (fileToken) => ipcRenderer.invoke('file:revoke-capability', fileToken),
+  openRecentFile: (recentId) => ipcRenderer.invoke('file:open-recent', recentId),
+  openSampleFile: (sampleName) => ipcRenderer.invoke('file:open-sample', sampleName),
   confirmOverwriteOriginal: (fileName, reason) =>
     ipcRenderer.invoke('dialog:confirm-overwrite', fileName, reason),
   openExternalSafe: (url) => ipcRenderer.invoke('shell:open-external-safe', url),
@@ -143,7 +214,11 @@ const api: SlideFlowBridge = {
     return () => ipcRenderer.removeListener('updater:state', handler);
   },
   platform: process.platform,
-  getAppInfo: () => ipcRenderer.invoke('app:info', windowRole),
+  getAppInfo: () => ipcRenderer.invoke('app:info'),
+  getDiagnosticsStatus: () => ipcRenderer.invoke('diagnostics:get-status'),
+  sendDiagnosticHeartbeat: (payload) => ipcRenderer.send('diagnostics:heartbeat', payload),
+  markDiagnosticIncident: (note) => ipcRenderer.invoke('diagnostics:mark-incident', note),
+  exportDiagnosticsBundle: () => ipcRenderer.invoke('diagnostics:export-bundle'),
 };
 
 contextBridge.exposeInMainWorld('slideflow', api);

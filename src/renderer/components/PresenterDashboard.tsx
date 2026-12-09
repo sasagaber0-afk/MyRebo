@@ -30,15 +30,17 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { AnnotationItem, AnnotationLayerId, AnnotationLayerState, SlideFlowDocument } from '@shared/documentModel';
 import type { ControlsModesState, QuickInkStroke } from '@shared/controlsModes';
 import type {
   CameraBookmark,
+  ControlAuthorityMode,
   LivePresenterState,
   RadiologyFilter,
   SplitCompareState,
   WhiteboardState,
 } from '@shared/ipc';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
 import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import { formatMenuShortcut } from '@shared/platform';
@@ -46,6 +48,8 @@ import { formatShortcut, type ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import type { ViewportState } from '@engine/zoom/zoomEngine';
+import type { DicomWindowLevel } from '@shared/dicomModel';
+import { DicomToolbarStrip } from './DicomToolbarStrip';
 import { FloatingAnnotationDock } from './AnnotationToolbar';
 import { DropdownMenu, type MenuEntry } from './DropdownMenu';
 import { PanelResizer } from './PanelResizer';
@@ -73,10 +77,17 @@ interface PresenterDashboardProps {
   onChangeToolboxPlacement?: (next: ToolboxPlacementState) => void;
   radiologyFilter?: RadiologyFilter;
   onRadiologyFilterChange?: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
+  onToggleDicomPrivacyMask?: () => void;
+  onExportAnonymizedDicom?: () => void;
   toolbarVisible?: boolean;
   onToggleToolbarVisible?: () => void;
   mirrorMode?: boolean;
   onToggleMirrorMode?: () => void;
+  controlAuthority?: ControlAuthorityMode;
+  onChangeControlAuthority?: (mode: ControlAuthorityMode) => void;
   showAudienceFrame?: boolean;
   onToggleAudienceFrame?: () => void;
   audienceAspectRatio?: number;
@@ -147,6 +158,14 @@ interface PresenterDashboardProps {
   onAddQuickOverlayStroke?: (slideId: string, stroke: QuickInkStroke) => void;
   activeSplitPane?: 'primary' | 'compare';
   onPaneFocus?: (pane: 'primary' | 'compare') => void;
+  annotationLayers?: AnnotationLayerState[];
+  onSelectLayer?: (id: AnnotationLayerId) => void;
+  onToggleLayerVisible?: (id: AnnotationLayerId) => void;
+  onToggleLayerLocked?: (id: AnnotationLayerId) => void;
+  onClearActiveLayer?: () => void;
+  onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -180,10 +199,17 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onChangeToolboxPlacement,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask = true,
+  onToggleDicomPrivacyMask,
+  onExportAnonymizedDicom,
   toolbarVisible = true,
   onToggleToolbarVisible,
   mirrorMode = true,
   onToggleMirrorMode,
+  controlAuthority = 'shared',
+  onChangeControlAuthority,
   showAudienceFrame = true,
   onToggleAudienceFrame,
   audienceAspectRatio = 16 / 9,
@@ -250,6 +276,14 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   compareQuickOverlayStrokes,
   onAddQuickOverlayStroke,
   onPaneFocus,
+  annotationLayers,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLocked,
+  onClearActiveLayer,
+  onBlockedLockedLayer,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const [notesFontSize, setNotesFontSize] = useState(15);
   const [localLeftOpen, setLocalLeftOpen] = useState(true);
@@ -568,6 +602,24 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 <span>Mirror</span>
                 {hint('toggleMirror') && <kbd className="sf-kbd-hint">{hint('toggleMirror')}</kbd>}
               </button>
+            )}
+
+            {onChangeControlAuthority && (
+              <select
+                aria-label="Multi-display control authority"
+                className="sf-btn"
+                value={controlAuthority}
+                onChange={(e) => {
+                  e.currentTarget.blur();
+                  onChangeControlAuthority(e.target.value as ControlAuthorityMode);
+                }}
+                title="Shared Control vs Operator Priority vs Board Priority"
+                style={{ fontSize: 11.5, padding: '2px 6px', height: 26 }}
+              >
+                <option value="shared">Shared Control</option>
+                <option value="operator-priority">Operator Priority</option>
+                <option value="board-priority">Board Priority</option>
+              </select>
             )}
 
             {onToggleAudienceFrame && (
@@ -1001,6 +1053,19 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
             </div>
           )}
 
+          {doc.sourceFormat === 'dicom' && !whiteboard.active && onDicomWindowLevelChange && onToggleDicomPrivacyMask && (
+            <DicomToolbarStrip
+              doc={doc}
+              slideIndex={presenterState.currentSlideIndex}
+              windowLevel={dicomWindowLevel ?? null}
+              onChangeWindowLevel={onDicomWindowLevelChange}
+              privacyMask={dicomPrivacyMask}
+              onTogglePrivacyMask={onToggleDicomPrivacyMask}
+              onJumpToSlide={onJumpToSlide}
+              onExportAnonymized={onExportAnonymizedDicom}
+            />
+          )}
+
           <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
             <div
               data-split-pane="primary"
@@ -1020,11 +1085,15 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onAnnotationsChanged={onAnnotationsChanged}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={onRadiologyFilterChange}
+                dicomWindowLevel={dicomWindowLevel}
+                onDicomWindowLevelChange={onDicomWindowLevelChange}
+                dicomPrivacyMask={dicomPrivacyMask}
                 laserPoint={presenterState.showPointer ? presenterState.laserPoint : null}
                 spotlightPoint={presenterState.showPointer ? presenterState.spotlightPoint : null}
                 magnifierPoint={presenterState.showPointer ? presenterState.magnifierPoint : null}
                 onPointerActivity={onPointerActivity}
                 onAdjustPointerSize={onAdjustPointerSize}
+                onBlockedLockedLayer={onBlockedLockedLayer}
                 onTogglePin={onTogglePin}
                 calibratingRuler={calibratingRuler}
                 onCompleteCalibrationLine={onCompleteCalibrationLine}
@@ -1054,6 +1123,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 }
                 canPrevSlide={presenterState.currentSlideIndex > 0}
                 canNextSlide={presenterState.currentSlideIndex < doc.slides.length - 1}
+                mediaStates={mediaStates ?? presenterState.mediaStates}
+                onMediaCommand={onMediaCommand}
               />
             </div>
 
@@ -1078,7 +1149,11 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     onAnnotationsChanged={onAnnotationsChanged}
                     radiologyFilter={radiologyFilter}
                     onRadiologyFilterChange={onRadiologyFilterChange}
+                    dicomWindowLevel={dicomWindowLevel}
+                    onDicomWindowLevelChange={onDicomWindowLevelChange}
+                    dicomPrivacyMask={dicomPrivacyMask}
                     hideAnnotations={!annotationsVisible}
+                    onBlockedLockedLayer={onBlockedLockedLayer}
                     cineScrollMode={cineScrollMode}
                     onTogglePin={onTogglePin}
                     onNextSlide={() =>
@@ -1093,6 +1168,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     }
                     smartBoardSettings={smartBoardSettings}
                     controlsModes={controlsModes}
+                    mediaStates={mediaStates ?? presenterState.mediaStates}
+                    onMediaCommand={onMediaCommand}
                     onPaneFocus={() => onPaneFocus?.('compare')}
                     quickOverlayStrokes={compareQuickOverlayStrokes}
                     onAddQuickOverlayStroke={
@@ -1114,14 +1191,30 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               onChangePlacement={onChangeToolboxPlacement}
               settings={annotationSettings}
               onChange={onChangeAnnotationSettings}
-              canUndo={annotationStore.canUndo()}
-              canRedo={annotationStore.canRedo()}
+              canUndo={
+                presenterState.audienceConnected
+                  ? annotationStore.canUndoForOwner('operator')
+                  : annotationStore.canUndo()
+              }
+              canRedo={
+                presenterState.audienceConnected
+                  ? annotationStore.canRedoForOwner('operator')
+                  : annotationStore.canRedo()
+              }
               onUndo={() => {
-                annotationStore.undo();
+                if (presenterState.audienceConnected) {
+                  annotationStore.undoForOwner('operator');
+                } else {
+                  annotationStore.undo();
+                }
                 onAnnotationsChanged();
               }}
               onRedo={() => {
-                annotationStore.redo();
+                if (presenterState.audienceConnected) {
+                  annotationStore.redoForOwner('operator');
+                } else {
+                  annotationStore.redo();
+                }
                 onAnnotationsChanged();
               }}
               onClearSlide={() => {
@@ -1157,6 +1250,12 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               cameraBookmarks={cameraBookmarks}
               onSaveCameraBookmark={onSaveCameraBookmark}
               onJumpCameraBookmark={onJumpCameraBookmark}
+              layers={annotationLayers}
+              activeLayerId={annotationSettings.activeLayerId}
+              onSelectLayer={onSelectLayer}
+              onToggleLayerVisible={onToggleLayerVisible}
+              onToggleLayerLocked={onToggleLayerLocked}
+              onClearActiveLayer={onClearActiveLayer}
             />
           </div>
 

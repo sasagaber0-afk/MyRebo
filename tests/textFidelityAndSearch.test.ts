@@ -6,7 +6,7 @@ import { PDFDocument } from 'pdf-lib';
 import { createBlankDocument, createParagraph, createTextElement } from '@engine/document/documentFactory';
 import { PresentationSearchIndex, normalizeSearchText } from '@engine/document/searchIndex';
 import { searchPresentation } from '@engine/document/searchEngine';
-import { parsePdfBuffer, reconstructPdfPageReadingOrder } from '@engine/parser/pdfParser';
+import { parsePdfBuffer, reconstructPdfPageReadingOrder, releasePdfBundle } from '@engine/parser/pdfParser';
 import { parsePptxBuffer } from '@engine/parser/pptxParser';
 import { computeTextBoxLayout, type TextMeasureLike } from '@engine/renderer/slideRenderer';
 import { matchesAction, resolveShortcuts } from '@shared/shortcuts';
@@ -484,8 +484,12 @@ describe('Task B — Text Fidelity, RTL/Arabic Layout & Global Search', () => {
     pdf.addPage([612, 792]);
     const blankBytes = await pdf.save();
     const parsed = await parsePdfBuffer(blankBytes, { fileName: 'scanned-mock.pdf' });
-    expect(parsed.slides[0].pdfHasSelectableText).toBe(false);
-    expect(parsed.warnings.some((w) => w.code === 'PDF_NO_SELECTABLE_TEXT')).toBe(true);
+    try {
+      expect(parsed.slides[0].pdfHasSelectableText).toBe(false);
+      expect(parsed.warnings.some((w) => w.code === 'PDF_NO_SELECTABLE_TEXT')).toBe(true);
+    } finally {
+      await releasePdfBundle(parsed.id);
+    }
   });
 
   it('maps Cmd/Ctrl+F to findInPresentation without colliding with bare F toggleAllPanels', () => {

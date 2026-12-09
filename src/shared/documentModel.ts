@@ -1,4 +1,7 @@
-export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'new';
+import type { RoiStatsSummary } from './clinicalTools';
+import type { DicomSeriesSummary, DicomSliceMeta } from './dicomModel';
+
+export type SourceFormat = 'pptx' | 'pptm' | 'ppsx' | 'ppt' | 'pdf' | 'media' | 'dicom' | 'new';
 
 export type SlideLayoutKind =
   | 'title'
@@ -197,8 +200,11 @@ export interface TableCell {
   textColor?: string;
   bold?: boolean;
   align?: 'left' | 'center' | 'right';
+  fontSize?: number;
   colSpan?: number;
   rowSpan?: number;
+  hMerge?: boolean;
+  vMerge?: boolean;
 }
 
 export interface TableElement extends BaseElement {
@@ -248,6 +254,11 @@ export interface MediaElement extends BaseElement {
   type: 'media';
   mediaKind: 'video' | 'audio';
   assetId?: string;
+  mediaAssetId?: string;
+  mimeType?: string;
+  loop?: boolean;
+  muted?: boolean;
+  autoplay?: boolean;
   label: string;
 }
 
@@ -275,6 +286,13 @@ export interface SlideTransition {
   rawXml?: string;
 }
 
+export interface PptxRelEntry {
+  id: string;
+  type: string;
+  target: string;
+  targetMode?: string;
+}
+
 export interface SlideModel {
   id: string;
   index: number;
@@ -289,11 +307,14 @@ export interface SlideModel {
   animationsCount: number;
   animationsRawXml?: string;
   pptxPartPath?: string;
+  pptxLayoutPath?: string;
   pptxRawSlideXml?: string;
   pptxNotesPath?: string;
   pptxRels?: Record<string, string>;
+  pptxRelEntries?: PptxRelEntry[];
   pdfPageIndex?: number;
   pdfHasSelectableText?: boolean;
+  dicomMeta?: DicomSliceMeta;
   dirty?: boolean;
 }
 
@@ -341,6 +362,7 @@ export interface SlideFlowDocument {
   id: string;
   title: string;
   filePath?: string;
+  fileToken?: string;
   sourceFormat: SourceFormat;
   readOnlySource: boolean;
   hasMacros: boolean;
@@ -354,6 +376,7 @@ export interface SlideFlowDocument {
   favorites: string[];
   recentSlides: number[];
   warnings: CompatibilityWarning[];
+  dicomSeries?: DicomSeriesSummary[];
   originalPptxBase64?: string;
   dirty: boolean;
   lastModified: number;
@@ -372,6 +395,9 @@ export type AnnotationTool =
   | 'focusFreehand'
   | 'ruler'
   | 'angle'
+  | 'cobbAngle'
+  | 'roiEllipse'
+  | 'roiPolygon'
   | 'pin'
   | 'arrow'
   | 'pen'
@@ -382,6 +408,33 @@ export type AnnotationTool =
   | 'text'
   | 'eraser';
 
+export type AnnotationLayerId =
+  | 'anatomy'
+  | 'pathology'
+  | 'teaching-notes'
+  | 'quiz-answers'
+  | 'live-ink';
+
+export interface AnnotationLayerState {
+  id: AnnotationLayerId;
+  name: string;
+  color: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export const DEFAULT_ANNOTATION_LAYER_ID: AnnotationLayerId = 'live-ink';
+
+export function createDefaultAnnotationLayers(): AnnotationLayerState[] {
+  return [
+    { id: 'anatomy', name: 'Anatomy', color: '#38BDF8', visible: true, locked: false },
+    { id: 'pathology', name: 'Pathology', color: '#EF4444', visible: true, locked: false },
+    { id: 'teaching-notes', name: 'Teaching Notes', color: '#F59E0B', visible: true, locked: false },
+    { id: 'quiz-answers', name: 'Quiz Answers', color: '#10B981', visible: true, locked: false },
+    { id: 'live-ink', name: 'Live Ink', color: '#A855F7', visible: true, locked: false },
+  ];
+}
+
 export interface AnnotationPoint {
   x: number; // canonical slide pt
   y: number; // canonical slide pt
@@ -391,6 +444,8 @@ export interface AnnotationPoint {
 export interface AnnotationItem {
   id: string;
   slideId: string;
+  layerId?: AnnotationLayerId;
+  author?: 'operator' | 'board' | 'imported';
   kind:
     | 'pen'
     | 'highlighter'
@@ -404,6 +459,9 @@ export interface AnnotationItem {
     | 'focusFreehand'
     | 'ruler'
     | 'angle'
+    | 'cobbAngle'
+    | 'roiEllipse'
+    | 'roiPolygon'
     | 'pin';
   color: string;
   thickness: number; // pt
@@ -412,12 +470,20 @@ export interface AnnotationItem {
   borderOpacity?: number; // 0..1 for focus shape perimeter
   dashed?: boolean; // dashed outline for focus cutouts
   mmPerPt?: number; // calibrated radiology ruler factor
+  roiStats?: RoiStatsSummary;
   pinNumber?: number; // numbered anatomical pin (1, 2, 3...)
   revealed?: boolean; // quiz pin label reveal toggle
   temporary: boolean;
   points: AnnotationPoint[];
   text?: string;
   createdAt: number;
+}
+
+export function resolveAnnotationLayerId(
+  item: Pick<AnnotationItem, 'layerId' | 'kind'>
+): AnnotationLayerId {
+  if (item.layerId) return item.layerId;
+  return item.kind === 'pin' ? 'quiz-answers' : DEFAULT_ANNOTATION_LAYER_ID;
 }
 
 export type AppMode = 'reading' | 'presenter' | 'smartboard' | 'edit';

@@ -1,0 +1,794 @@
+{
+  "id": "UI-TCIA-CT-LIDC-65",
+  "name": "Real Public TCIA 65-Slice 512x512 LIDC CT Full UI + MPR + Audience",
+  "mode": "gpu",
+  "launchFlags": [
+    "(default GPU enabled)"
+  ],
+  "gpuInfo": {
+    "glVendor": "Google Inc. (Apple)",
+    "glRenderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"
+  },
+  "startupMs": 731,
+  "expectedSlides": 65,
+  "expectedFiles": 65,
+  "openMs": 220.75,
+  "scrubThresholdMs": 80,
+  "scrubLatencyMs": {
+    "count": 20,
+    "minMs": 11.3,
+    "p50Ms": 12.35,
+    "p95Ms": 26.25,
+    "maxMs": 30.14,
+    "meanMs": 15.99
+  },
+  "rafFrameTimeMs": {
+    "count": 26,
+    "minMs": 0.01,
+    "p50Ms": 16.7,
+    "p95Ms": 16.8,
+    "maxMs": 17.6,
+    "meanMs": 16.03
+  },
+  "droppedFrames33ms": 0,
+  "droppedFrames50ms": 0,
+  "finalWorkerStats": {
+    "workerCount": 0,
+    "activeJobs": 0,
+    "queuedJobs": 0,
+    "cancelledQueuedJobs": 0,
+    "cancelledActiveJobs": 0,
+    "workerRecycles": 0,
+    "mode": "worker",
+    "workerInitError": null
+  },
+  "mprPlaneUpdateMs": {
+    "count": 10,
+    "minMs": 32.77,
+    "p50Ms": 33.31,
+    "p95Ms": 33.66,
+    "maxMs": 40.44,
+    "meanMs": 34
+  },
+  "mprSlabSwitchMs": {
+    "count": 4,
+    "minMs": 33.11,
+    "p50Ms": 33.23,
+    "p95Ms": 33.71,
+    "maxMs": 49.93,
+    "meanMs": 37.49
+  },
+  "audienceSyncMs": 797.39,
+  "memPeakBeforeClose": {
+    "processCount": 4,
+    "totalRssMb": 492,
+    "processes": [
+      {
+        "pid": 12049,
+        "rssMb": 138.91,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12051,
+        "rssMb": 142.69,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12052,
+        "rssMb": 37.47,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12054,
+        "rssMb": 172.94,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterClose": {
+    "processCount": 4,
+    "totalRssMb": 506.91,
+    "processes": [
+      {
+        "pid": 12049,
+        "rssMb": 139.06,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12051,
+        "rssMb": 147.48,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12052,
+        "rssMb": 37.63,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12054,
+        "rssMb": 182.73,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterReopenClose": {
+    "processCount": 4,
+    "totalRssMb": 658.36,
+    "processes": [
+      {
+        "pid": 12049,
+        "rssMb": 177.7,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12051,
+        "rssMb": 144.14,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12052,
+        "rssMb": 37.56,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12054,
+        "rssMb": 298.95,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "status": "PASS",
+  "assertions": [
+    {
+      "step": "1_open_full_series",
+      "status": "PASS",
+      "openMs": 220.75,
+      "slideCount": 65,
+      "worker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "store": {
+        "sliceCount": 65,
+        "rawFileCount": 0,
+        "totalBytes": 34078720,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 65
+      }
+    },
+    {
+      "step": "2_first_slice_render",
+      "status": "PASS",
+      "totalLargeCanvases": 3,
+      "nonBlankCanvases": 1,
+      "maxUniqueLumas": 194,
+      "signature": "3004232:",
+      "rect": {
+        "x": 237,
+        "y": 134,
+        "width": 797,
+        "height": 569
+      }
+    },
+    {
+      "step": "3_first_mid_last_navigation",
+      "status": "PASS",
+      "midJump": {
+        "ok": true,
+        "ms": 44.5,
+        "uniqueLumas": 189
+      },
+      "lastJump": {
+        "ok": true,
+        "ms": 30.4,
+        "uniqueLumas": 185
+      },
+      "backFirstJump": {
+        "ok": true,
+        "ms": 27.3,
+        "uniqueLumas": 194
+      }
+    },
+    {
+      "step": "4_fast_keyboard_scrub_and_raf",
+      "status": "PASS",
+      "scrubThresholdMs": 80,
+      "isEvictionStudy": false,
+      "scrubLatencyMs": {
+        "count": 20,
+        "minMs": 11.3,
+        "p50Ms": 12.35,
+        "p95Ms": 26.25,
+        "maxMs": 30.14,
+        "meanMs": 15.99
+      },
+      "rafFrameTimeMs": {
+        "count": 26,
+        "minMs": 0.01,
+        "p50Ms": 16.7,
+        "p95Ms": 16.8,
+        "maxMs": 17.6,
+        "meanMs": 16.03
+      },
+      "droppedFrames33ms": 0,
+      "droppedFrames50ms": 0
+    },
+    {
+      "step": "5_mouse_wheel_and_cdp_touch_scrub",
+      "status": "PASS",
+      "wheelOk": true,
+      "touchScrubOk": true
+    },
+    {
+      "step": "7_wl_presets_drag_and_invert",
+      "status": "PASS",
+      "sigBefore": "2873012:",
+      "sigPreset": "7738905:",
+      "sigInvert": "4825838:"
+    },
+    {
+      "step": "8_filmstrip_thumbnails",
+      "status": "PASS",
+      "totalThumbCanvases": 65,
+      "sampledNonBlank": 3
+    },
+    {
+      "step": "9_bookmark_and_annotation",
+      "status": "PASS",
+      "bookmarked": true,
+      "penSelected": true
+    },
+    {
+      "step": "10_mpr_3d_crosshair_slabs_and_release",
+      "status": "PASS",
+      "mprReadyCanvases": 68,
+      "planesNonBlank": [
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 125
+        },
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 120
+        },
+        {
+          "w": 364,
+          "h": 364,
+          "uniqueLumas": 119
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 300,
+          "h": 150,
+          "uniqueLumas": 0
+        },
+        {
+          "w": 884,
+          "h": 1004,
+          "uniqueLumas": 49
+        },
+        {
+          "w": 706,
+          "h": 500,
+          "uniqueLumas": 65
+        },
+        {
+          "w": 706,
+          "h": 500,
+          "uniqueLumas": 88
+        }
+      ],
+      "mprPlaneUpdateMs": {
+        "count": 10,
+        "minMs": 32.77,
+        "p50Ms": 33.31,
+        "p95Ms": 33.66,
+        "maxMs": 40.44,
+        "meanMs": 34
+      },
+      "mprSlabSwitchMs": {
+        "count": 4,
+        "minMs": 33.11,
+        "p50Ms": 33.23,
+        "p95Ms": 33.71,
+        "maxMs": 49.93,
+        "meanMs": 37.49
+      },
+      "mprTelOpen": {
+        "volumeCount": 1,
+        "totalBytes": 68157440,
+        "maxBytes": 536870912
+      },
+      "mprTelClosed": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      }
+    },
+    {
+      "step": "11_audience_full_series_sync",
+      "status": "PASS",
+      "syncLatencyMs": 797.39,
+      "phase": "ready",
+      "verifiedFiles": 65,
+      "expectedFiles": 65,
+      "slideCount": 65,
+      "wlSyncedSignatureChanged": true,
+      "audWorker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "audStore": {
+        "sliceCount": 11,
+        "rawFileCount": 11,
+        "totalBytes": 5767168,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 5787624,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 11,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 65
+      },
+      "audExceptions": 0
+    },
+    {
+      "step": "13_close_and_release_resources",
+      "status": "PASS",
+      "afterCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "afterCloseMpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "memPeakBeforeClose": {
+        "processCount": 4,
+        "totalRssMb": 492,
+        "processes": [
+          {
+            "pid": 12049,
+            "rssMb": 138.91,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12051,
+            "rssMb": 142.69,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12052,
+            "rssMb": 37.47,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12054,
+            "rssMb": 172.94,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "memAfterClose": {
+        "processCount": 4,
+        "totalRssMb": 506.91,
+        "processes": [
+          {
+            "pid": 12049,
+            "rssMb": 139.06,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12051,
+            "rssMb": 147.48,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12052,
+            "rssMb": 37.63,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12054,
+            "rssMb": 182.73,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    },
+    {
+      "step": "14_reopen_after_close",
+      "status": "PASS",
+      "reopenSlideCount": 65,
+      "reopenNonBlankCanvases": 1,
+      "afterReopenCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "memAfterReopenClose": {
+        "processCount": 4,
+        "totalRssMb": 658.36,
+        "processes": [
+          {
+            "pid": 12049,
+            "rssMb": 177.7,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12051,
+            "rssMb": 144.14,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12052,
+            "rssMb": 37.56,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12054,
+            "rssMb": 298.95,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    }
+  ],
+  "screenshots": [
+    "gpu_ct65_lidc_2d.png",
+    "gpu_ct65_lidc_mpr.png"
+  ],
+  "exceptions": [],
+  "consoleErrors": []
+}

@@ -88,10 +88,32 @@ function assertUpdateYaml(releaseDir, fileName, version, expectedPrimaryArtifact
   if (!text.includes('sha512:')) {
     throw new Error(`${fileName} is missing mandatory sha512 integrity hash`);
   }
-  if (expectedPrimaryArtifact && !text.includes(expectedPrimaryArtifact)) {
-    throw new Error(`${fileName} does not reference expected artifact "${expectedPrimaryArtifact}"`);
+  if (expectedPrimaryArtifact) {
+    const required = Array.isArray(expectedPrimaryArtifact)
+      ? expectedPrimaryArtifact
+      : [expectedPrimaryArtifact];
+    for (const item of required) {
+      if (item && !text.includes(item)) {
+        throw new Error(`${fileName} does not reference expected artifact "${item}"`);
+      }
+    }
   }
   return { present: true, fileName };
+}
+
+function verifyMacArch(releaseDir, version, arch, minArtifactBytes) {
+  const dmgName = `SlideFlow-Studio-${version}-${arch}.dmg`;
+  const zipName = `SlideFlow-Studio-${version}-${arch}.zip`;
+  const blockmapName = `${zipName}.blockmap`;
+  const dmg = assertExistsMinBytes(releaseDir, dmgName, minArtifactBytes);
+  const zip = assertExistsMinBytes(releaseDir, zipName, minArtifactBytes);
+  const chunks = assertValidBlockmap(releaseDir, blockmapName);
+  return {
+    dmgName,
+    zipName,
+    blockmapName,
+    text: `${dmgName} (${(dmg.size / (1024 * 1024)).toFixed(1)} MB), ${zipName} (${(zip.size / (1024 * 1024)).toFixed(1)} MB), ${blockmapName} (${chunks} chunks)`,
+  };
 }
 
 function verifyReleaseArtifacts(options = {}) {
@@ -121,17 +143,18 @@ function verifyReleaseArtifacts(options = {}) {
     );
   }
 
+  if (platform === 'mac-arm64' || platform === 'mac-x64') {
+    const arch = platform === 'mac-arm64' ? 'arm64' : 'x64';
+    const mac = verifyMacArch(releaseDir, version, arch, minArtifactBytes);
+    assertUpdateYaml(releaseDir, meta.macYml, version, mac.zipName, allowMissingYml);
+    summary.push(`${platform}: ${mac.text}, ${meta.macYml}`);
+  }
+
   if (platform === 'mac' || platform === 'all') {
-    const dmgName = `SlideFlow-Studio-${version}-x64.dmg`;
-    const zipName = `SlideFlow-Studio-${version}-x64.zip`;
-    const blockmapName = `${zipName}.blockmap`;
-    const dmg = assertExistsMinBytes(releaseDir, dmgName, minArtifactBytes);
-    const zip = assertExistsMinBytes(releaseDir, zipName, minArtifactBytes);
-    const chunks = assertValidBlockmap(releaseDir, blockmapName);
-    assertUpdateYaml(releaseDir, meta.macYml, version, zipName, allowMissingYml);
-    summary.push(
-      `mac: ${dmgName} (${(dmg.size / (1024 * 1024)).toFixed(1)} MB), ${zipName} (${(zip.size / (1024 * 1024)).toFixed(1)} MB), ${blockmapName} (${chunks} chunks), ${meta.macYml}`
-    );
+    const arm = verifyMacArch(releaseDir, version, 'arm64', minArtifactBytes);
+    const x64 = verifyMacArch(releaseDir, version, 'x64', minArtifactBytes);
+    assertUpdateYaml(releaseDir, meta.macYml, version, [arm.zipName, x64.zipName], allowMissingYml);
+    summary.push(`mac-arm64: ${arm.text}`, `mac-x64: ${x64.text}`, `mac-yml: ${meta.macYml}`);
   }
 
   return {

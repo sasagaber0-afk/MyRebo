@@ -1,0 +1,20 @@
+{
+  "id": "UI-STARTUP",
+  "mode": "gpu",
+  "coldMs": {
+    "count": 3,
+    "minMs": 670,
+    "p50Ms": 691,
+    "p95Ms": 691,
+    "maxMs": 1177,
+    "meanMs": 846
+  },
+  "warmMs": {
+    "count": 3,
+    "minMs": 651,
+    "p50Ms": 655,
+    "p95Ms": 655,
+    "maxMs": 695,
+    "meanMs": 667
+  }
+}

@@ -1,0 +1,429 @@
+{
+  "id": "UI-SYNTH-CT-540-EVICTION",
+  "name": "540-Slice 512x512 CT (Cache Eviction/Restore + >180 MiB Audience Sync + 512 MiB MPR Cap)",
+  "mode": "software",
+  "launchFlags": [
+    "--disable-gpu",
+    "--no-sandbox"
+  ],
+  "gpuInfo": {
+    "glVendor": null,
+    "glRenderer": null
+  },
+  "startupMs": 1672,
+  "expectedSlides": 540,
+  "expectedFiles": 540,
+  "openMs": 928.34,
+  "scrubThresholdMs": 250,
+  "scrubLatencyMs": {
+    "count": 20,
+    "minMs": 58.95,
+    "p50Ms": 75.11,
+    "p95Ms": 109.17,
+    "maxMs": 115.27,
+    "meanMs": 80
+  },
+  "rafFrameTimeMs": {
+    "count": 72,
+    "minMs": 0.01,
+    "p50Ms": 16.7,
+    "p95Ms": 50,
+    "maxMs": 50.1,
+    "meanMs": 23.83
+  },
+  "droppedFrames33ms": 10,
+  "droppedFrames50ms": 2,
+  "finalWorkerStats": {
+    "workerCount": 0,
+    "activeJobs": 0,
+    "queuedJobs": 0,
+    "cancelledQueuedJobs": 0,
+    "cancelledActiveJobs": 2,
+    "workerRecycles": 2,
+    "mode": "worker",
+    "workerInitError": null
+  },
+  "mprPlaneUpdateMs": null,
+  "mprSlabSwitchMs": null,
+  "audienceSyncMs": 834.39,
+  "memPeakBeforeClose": {
+    "processCount": 4,
+    "totalRssMb": 931.33,
+    "processes": [
+      {
+        "pid": 12238,
+        "rssMb": 169.41,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12239,
+        "rssMb": 231.52,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12240,
+        "rssMb": 37.59,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12246,
+        "rssMb": 492.81,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterClose": {
+    "processCount": 4,
+    "totalRssMb": 936.63,
+    "processes": [
+      {
+        "pid": 12238,
+        "rssMb": 163.86,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12239,
+        "rssMb": 239.72,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12240,
+        "rssMb": 37.64,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12246,
+        "rssMb": 495.41,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "memAfterReopenClose": {
+    "processCount": 4,
+    "totalRssMb": 1089.89,
+    "processes": [
+      {
+        "pid": 12238,
+        "rssMb": 163.53,
+        "comm": "Electron"
+      },
+      {
+        "pid": 12239,
+        "rssMb": 208.31,
+        "comm": "Electron Helper (GPU)"
+      },
+      {
+        "pid": 12240,
+        "rssMb": 37.56,
+        "comm": "Electron Helper"
+      },
+      {
+        "pid": 12246,
+        "rssMb": 680.48,
+        "comm": "Electron Helper (Renderer)"
+      }
+    ]
+  },
+  "status": "PASS",
+  "assertions": [
+    {
+      "step": "1_open_full_series",
+      "status": "PASS",
+      "openMs": 928.34,
+      "slideCount": 540,
+      "worker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "store": {
+        "sliceCount": 512,
+        "rawFileCount": 0,
+        "totalBytes": 268435456,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 28,
+        "rawEvictionCount": 0,
+        "redecodeCount": 0,
+        "inFlightCount": 2,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 540
+      }
+    },
+    {
+      "step": "2_first_slice_render",
+      "status": "PASS",
+      "totalLargeCanvases": 3,
+      "nonBlankCanvases": 1,
+      "maxUniqueLumas": 7,
+      "signature": "321238:",
+      "rect": {
+        "x": 237,
+        "y": 134,
+        "width": 797,
+        "height": 567
+      }
+    },
+    {
+      "step": "3_first_mid_last_navigation",
+      "status": "PASS",
+      "midJump": {
+        "ok": true,
+        "ms": 72.4,
+        "uniqueLumas": 21
+      },
+      "lastJump": {
+        "ok": true,
+        "ms": 49.8,
+        "uniqueLumas": 21
+      },
+      "backFirstJump": {
+        "ok": true,
+        "ms": 45.8,
+        "uniqueLumas": 22
+      }
+    },
+    {
+      "step": "4_fast_keyboard_scrub_and_raf",
+      "status": "PASS",
+      "scrubThresholdMs": 250,
+      "isEvictionStudy": true,
+      "scrubLatencyMs": {
+        "count": 20,
+        "minMs": 58.95,
+        "p50Ms": 75.11,
+        "p95Ms": 109.17,
+        "maxMs": 115.27,
+        "meanMs": 80
+      },
+      "rafFrameTimeMs": {
+        "count": 72,
+        "minMs": 0.01,
+        "p50Ms": 16.7,
+        "p95Ms": 50,
+        "maxMs": 50.1,
+        "meanMs": 23.83
+      },
+      "droppedFrames33ms": 10,
+      "droppedFrames50ms": 2
+    },
+    {
+      "step": "5_mouse_wheel_and_cdp_touch_scrub",
+      "status": "PASS",
+      "wheelOk": true,
+      "touchScrubOk": true
+    },
+    {
+      "step": "6_cache_eviction_and_restoration",
+      "status": "PASS",
+      "store": {
+        "sliceCount": 512,
+        "rawFileCount": 12,
+        "totalBytes": 268435456,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 6301224,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 40,
+        "rawEvictionCount": 0,
+        "redecodeCount": 12,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 540
+      }
+    },
+    {
+      "step": "7_wl_presets_drag_and_invert",
+      "status": "PASS",
+      "sigBefore": "2507339:",
+      "sigPreset": "5886694:",
+      "sigInvert": "6039792:"
+    },
+    {
+      "step": "8_filmstrip_thumbnails",
+      "status": "PASS",
+      "totalThumbCanvases": 540,
+      "sampledNonBlank": 3
+    },
+    {
+      "step": "9_bookmark_and_annotation",
+      "status": "PASS",
+      "bookmarked": true,
+      "penSelected": true
+    },
+    {
+      "step": "10_mpr_512mib_cap_fallback",
+      "status": "PASS",
+      "fellBackSafely": true
+    },
+    {
+      "step": "11_audience_full_series_sync",
+      "status": "PASS",
+      "syncLatencyMs": 834.39,
+      "phase": "ready",
+      "verifiedFiles": 540,
+      "expectedFiles": 540,
+      "slideCount": 540,
+      "wlSyncedSignatureChanged": true,
+      "audWorker": {
+        "workerCount": 2,
+        "activeJobs": 0,
+        "queuedJobs": 0,
+        "cancelledQueuedJobs": 0,
+        "cancelledActiveJobs": 0,
+        "workerRecycles": 0,
+        "mode": "worker",
+        "workerInitError": null
+      },
+      "audStore": {
+        "sliceCount": 12,
+        "rawFileCount": 12,
+        "totalBytes": 6291456,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 6301262,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 0,
+        "rawEvictionCount": 0,
+        "redecodeCount": 12,
+        "inFlightCount": 0,
+        "sourceDocCount": 1,
+        "indexedSliceCount": 540
+      },
+      "audExceptions": 0
+    },
+    {
+      "step": "13_close_and_release_resources",
+      "status": "PASS",
+      "afterCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 40,
+        "rawEvictionCount": 0,
+        "redecodeCount": 12,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "afterCloseMpr": {
+        "volumeCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 536870912
+      },
+      "memPeakBeforeClose": {
+        "processCount": 4,
+        "totalRssMb": 931.33,
+        "processes": [
+          {
+            "pid": 12238,
+            "rssMb": 169.41,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12239,
+            "rssMb": 231.52,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12240,
+            "rssMb": 37.59,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12246,
+            "rssMb": 492.81,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      },
+      "memAfterClose": {
+        "processCount": 4,
+        "totalRssMb": 936.63,
+        "processes": [
+          {
+            "pid": 12238,
+            "rssMb": 163.86,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12239,
+            "rssMb": 239.72,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12240,
+            "rssMb": 37.64,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12246,
+            "rssMb": 495.41,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    },
+    {
+      "step": "14_reopen_after_close",
+      "status": "PASS",
+      "reopenSlideCount": 540,
+      "reopenNonBlankCanvases": 1,
+      "afterReopenCloseStore": {
+        "sliceCount": 0,
+        "rawFileCount": 0,
+        "totalBytes": 0,
+        "maxBytes": 268435456,
+        "rawBytesTotal": 0,
+        "maxRawBytes": 134217728,
+        "maxRawBytesPerDoc": 67108864,
+        "evictionCount": 68,
+        "rawEvictionCount": 0,
+        "redecodeCount": 12,
+        "inFlightCount": 0,
+        "sourceDocCount": 0,
+        "indexedSliceCount": 0
+      },
+      "memAfterReopenClose": {
+        "processCount": 4,
+        "totalRssMb": 1089.89,
+        "processes": [
+          {
+            "pid": 12238,
+            "rssMb": 163.53,
+            "comm": "Electron"
+          },
+          {
+            "pid": 12239,
+            "rssMb": 208.31,
+            "comm": "Electron Helper (GPU)"
+          },
+          {
+            "pid": 12240,
+            "rssMb": 37.56,
+            "comm": "Electron Helper"
+          },
+          {
+            "pid": 12246,
+            "rssMb": 680.48,
+            "comm": "Electron Helper (Renderer)"
+          }
+        ]
+      }
+    }
+  ],
+  "screenshots": [],
+  "exceptions": [],
+  "consoleErrors": []
+}

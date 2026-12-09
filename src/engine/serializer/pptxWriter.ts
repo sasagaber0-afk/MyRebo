@@ -6,6 +6,7 @@ import {
   type ImageElement,
   type LineConnectorElement,
   type MediaAsset,
+  type PptxRelEntry,
   type ShapeElement,
   type ShapeKind,
   type SlideElement,
@@ -16,6 +17,7 @@ import {
   type TextElement,
   type TextParagraph,
 } from '@shared/documentModel';
+import { findDescendants, getAttr, parseXml } from '@engine/parser/xmlUtils';
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
 
 function escXml(str: string): string {
@@ -115,7 +117,8 @@ function serializeStroke(stroke?: StrokeStyle): string {
 function serializeParagraphs(
   paragraphs: TextParagraph[],
   verticalAlign: 'top' | 'middle' | 'bottom' = 'top',
-  direction: 'ltr' | 'rtl' = 'ltr'
+  direction: 'ltr' | 'rtl' = 'ltr',
+  ctx?: SlideSerializeContext
 ): string {
   const anchor = verticalAlign === 'middle' ? 'ctr' : verticalAlign === 'bottom' ? 'b' : 't';
   const rtlCol = direction === 'rtl' ? ' rtlCol="1"' : '';
@@ -143,8 +146,28 @@ function serializeParagraphs(
           const highlight = r.highlightColor
             ? `<a:highlight><a:srgbClr val="${hex6(r.highlightColor, 'FEF08A')}"/></a:highlight>`
             : '';
+          let hlinkXml = '';
+          if (r.hyperlink && ctx) {
+            const tooltipAttr = r.hyperlink.tooltip ? ` tooltip="${escXml(r.hyperlink.tooltip)}"` : '';
+            if (r.hyperlink.type === 'url' && /^(https?:|mailto:)/i.test(r.hyperlink.target)) {
+              const rid = ctx.addExternalRel(
+                'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+                r.hyperlink.target
+              );
+              hlinkXml = `<a:hlinkClick r:id="${rid}"${tooltipAttr}/>`;
+            } else if (r.hyperlink.type === 'slide') {
+              const targetRel = ctx.resolveSlideJumpTarget(r.hyperlink.target);
+              if (targetRel) {
+                const rid = ctx.addRel(
+                  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide',
+                  targetRel
+                );
+                hlinkXml = `<a:hlinkClick r:id="${rid}" action="ppaction://hlinksldjump"${tooltipAttr}/>`;
+              }
+            }
+          }
           const face = escXml(r.fontFamily || 'Inter');
-          return `<a:r><a:rPr lang="en-US" sz="${sz}"${b}${i}${u}${strike} dirty="0"><a:solidFill><a:srgbClr val="${hex6(r.color)}"/></a:solidFill>${highlight}<a:latin typeface="${face}"/></a:rPr><a:t>${escXml(r.text)}</a:t></a:r>`;
+          return `<a:r><a:rPr lang="en-US" sz="${sz}"${b}${i}${u}${strike} dirty="0"><a:solidFill><a:srgbClr val="${hex6(r.color)}"/></a:solidFill>${highlight}<a:latin typeface="${face}"/>${hlinkXml}</a:rPr><a:t>${escXml(r.text)}</a:t></a:r>`;
         })
         .join('');
 
@@ -159,14 +182,17 @@ interface SlideRelItem {
   id: string;
   type: string;
   target: string;
+  targetMode?: string;
 }
 
 class SlideSerializeContext {
   public rels: SlideRelItem[] = [];
+  private relById = new Map<string, SlideRelItem>();
   private relSeq = 1;
   private nodeSeq = 2;
 
   constructor(
+    private doc: SlideFlowDocument,
     private zip: JSZip,
     private assets: Record<string, MediaAsset>,
     private mediaPathByAssetId: Map<string, string>,
@@ -178,10 +204,44 @@ class SlideSerializeContext {
     return this.nodeSeq;
   }
 
-  public addRel(type: string, target: string): string {
+  public reserveExactRel(id: string, type: string, target: string, targetMode?: string): void {
+    if (!id || !target || this.relById.has(id)) return;
+    const item: SlideRelItem = targetMode ? { id, type, target, targetMode } : { id, type, target };
+    this.relById.set(id, item);
+    this.rels.push(item);
+    const match = /^rId(\d+)$/.exec(id);
+    if (match) {
+      this.relSeq = Math.max(this.relSeq, Number(match[1]) + 1);
+    }
+  }
+
+  public addRel(type: string, target: string, targetMode?: string): string {
+    while (this.relById.has(`rId${this.relSeq}`)) {
+      this.relSeq += 1;
+    }
     const id = `rId${this.relSeq++}`;
-    this.rels.push({ id, type, target });
+    const item: SlideRelItem = targetMode ? { id, type, target, targetMode } : { id, type, target };
+    this.relById.set(id, item);
+    this.rels.push(item);
     return id;
+  }
+
+  public addExternalRel(type: string, target: string): string {
+    return this.addRel(type, target, 'External');
+  }
+
+  public resolveSlideJumpTarget(rawTarget: string): string | null {
+    const clean = rawTarget.trim();
+    if (!clean) return null;
+    const byIdIdx = this.doc.slides.findIndex((s) => s.id === clean);
+    if (byIdIdx >= 0) {
+      return `slide${byIdIdx + 1}.xml`;
+    }
+    const m = /(?:^|\/)slide(\d+)\.xml$/i.exec(clean);
+    if (m) {
+      return `slide${m[1]}.xml`;
+    }
+    return null;
   }
 
   public registerAsset(assetId: string): string | null {
@@ -228,7 +288,8 @@ function serializeElement(el: SlideElement, ctx: SlideSerializeContext): string 
     const txBody = serializeParagraphs(
       te.paragraphs,
       te.textStyle.verticalAlign,
-      te.textStyle.direction ?? 'ltr'
+      te.textStyle.direction ?? 'ltr',
+      ctx
     );
     const ph = te.placeholderType ? `<p:nvPr><p:ph type="${escXml(te.placeholderType)}"/></p:nvPr>` : '<p:nvPr/>';
     return `<p:sp><p:nvSpPr><p:cNvPr id="${nodeId}" name="${name}"/><p:cNvSpPr txBox="1"/>${ph}</p:nvSpPr><p:spPr>${xfrm}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${stroke}</p:spPr>${txBody}</p:sp>`;
@@ -273,7 +334,12 @@ function serializeElement(el: SlideElement, ctx: SlideSerializeContext): string 
     const fill = serializeFill({ ...se.fill, opacity: se.opacity });
     const stroke = serializeStroke(se.stroke);
     const txBody = se.paragraphs
-      ? serializeParagraphs(se.paragraphs, se.textStyle?.verticalAlign ?? 'middle', se.textStyle?.direction ?? 'ltr')
+      ? serializeParagraphs(
+          se.paragraphs,
+          se.textStyle?.verticalAlign ?? 'middle',
+          se.textStyle?.direction ?? 'ltr',
+          ctx
+        )
       : '<p:txBody><a:bodyPr wrap="square" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>';
 
     return `<p:sp><p:nvSpPr><p:cNvPr id="${nodeId}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm}${geomXml}${fill}${stroke}</p:spPr>${txBody}</p:sp>`;
@@ -321,7 +387,14 @@ function serializeElement(el: SlideElement, ctx: SlideSerializeContext): string 
             const fill = cell.fillColor
               ? `<a:solidFill><a:srgbClr val="${hex6(cell.fillColor)}"/></a:solidFill>`
               : '';
-            return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1200"${cell.bold ? ' b="1"' : ''}><a:solidFill><a:srgbClr val="${hex6(cell.textColor)}"/></a:solidFill></a:rPr><a:t>${escXml(cell.text)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fill}</a:tcPr></a:tc>`;
+            const gridSpanAttr = (cell.colSpan ?? 1) > 1 ? ` gridSpan="${Math.round(cell.colSpan!)}"` : '';
+            const rowSpanAttr = (cell.rowSpan ?? 1) > 1 ? ` rowSpan="${Math.round(cell.rowSpan!)}"` : '';
+            const hMergeAttr = cell.hMerge ? ' hMerge="1"' : '';
+            const vMergeAttr = cell.vMerge ? ' vMerge="1"' : '';
+            const algn =
+              cell.align === 'center' ? ' algn="ctr"' : cell.align === 'right' ? ' algn="r"' : ' algn="l"';
+            const sz = Math.round((cell.fontSize || 12) * 100);
+            return `<a:tc${gridSpanAttr}${rowSpanAttr}${hMergeAttr}${vMergeAttr}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr${algn}/><a:r><a:rPr lang="en-US" sz="${sz}"${cell.bold ? ' b="1"' : ''}><a:solidFill><a:srgbClr val="${hex6(cell.textColor)}"/></a:solidFill></a:rPr><a:t>${escXml(cell.text)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fill}</a:tcPr></a:tc>`;
           })
           .join('');
         return `<a:tr h="${rh}">${cellsXml}</a:tr>`;
@@ -334,6 +407,10 @@ function serializeElement(el: SlideElement, ctx: SlideSerializeContext): string 
     const ge = el as GroupElement;
     const childrenXml = ge.children.map((c) => serializeElement(c, ctx)).join('');
     return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${nodeId}" name="${name}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm${ge.rotation ? ` rot="${Math.round(ge.rotation * 60000)}"` : ''}><a:off x="${ptToEmu(ge.x)}" y="${ptToEmu(ge.y)}"/><a:ext cx="${ptToEmu(ge.width)}" cy="${ptToEmu(ge.height)}"/><a:chOff x="${ptToEmu(ge.x)}" y="${ptToEmu(ge.y)}"/><a:chExt cx="${ptToEmu(ge.width)}" cy="${ptToEmu(ge.height)}"/></a:xfrm></p:grpSpPr>${childrenXml}</p:grpSp>`;
+  }
+
+  if (el.pptxRawXml) {
+    return el.pptxRawXml;
   }
 
   return '';
@@ -431,10 +508,111 @@ function createMinimalBaseZip(zip: JSZip): void {
   );
 }
 
+function inferFallbackRelEntry(id: string, resolvedPath: string): PptxRelEntry | null {
+  if (/^https?:|^mailto:/i.test(resolvedPath)) {
+    return {
+      id,
+      type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+      target: resolvedPath,
+      targetMode: 'External',
+    };
+  }
+  const fileName = resolvedPath.split('/').pop();
+  if (!fileName) return null;
+  if (resolvedPath.includes('charts/')) {
+    return {
+      id,
+      type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart',
+      target: `../charts/${fileName}`,
+    };
+  }
+  if (resolvedPath.includes('diagrams/')) {
+    const type = fileName.startsWith('layout')
+      ? 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout'
+      : fileName.startsWith('quickStyle')
+      ? 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramQuickStyle'
+      : fileName.startsWith('colors')
+      ? 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramColors'
+      : fileName.startsWith('drawing')
+      ? 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing'
+      : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData';
+    return { id, type, target: `../diagrams/${fileName}` };
+  }
+  if (resolvedPath.includes('embeddings/')) {
+    return {
+      id,
+      type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject',
+      target: `../embeddings/${fileName}`,
+    };
+  }
+  if (resolvedPath.includes('media/')) {
+    return {
+      id,
+      type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/video',
+      target: `../media/${fileName}`,
+    };
+  }
+  return null;
+}
+
+function collectReferencedRelIds(slide: SlideModel): Set<string> {
+  const ids = new Set<string>();
+  const scanXml = (xml?: string) => {
+    if (!xml) return;
+    const re = /\br:[A-Za-z0-9_]+\s*=\s*"([^"]+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(xml)) !== null) {
+      if (m[1]) ids.add(m[1]);
+    }
+  };
+  const walk = (list: SlideElement[]) => {
+    for (const el of list) {
+      if (el.pptxRawXml) {
+        scanXml(el.pptxRawXml);
+      }
+      if (el.type === 'group') {
+        walk(el.children);
+      }
+    }
+  };
+  walk(slide.elements);
+  scanXml(slide.transition?.rawXml);
+  scanXml(slide.animationsRawXml);
+  return ids;
+}
+
 export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise<Uint8Array> {
   const zip = doc.originalPptxBase64
     ? await JSZip.loadAsync(base64ToUint8Array(doc.originalPptxBase64))
     : new JSZip();
+
+  // Capture preserved custom Default/Override content types from original archive before regenerating
+  const preservedDefaults = new Map<string, string>();
+  const preservedOverrides = new Map<string, string>();
+  const origContentTypes = zip.file('[Content_Types].xml');
+  if (origContentTypes) {
+    try {
+      const ctDoc = parseXml(await origContentTypes.async('string'));
+      for (const d of findDescendants(ctDoc, 'Default')) {
+        const ext = getAttr(d, 'Extension');
+        const contentType = getAttr(d, 'ContentType');
+        if (ext && contentType) preservedDefaults.set(ext.toLowerCase(), contentType);
+      }
+      for (const o of findDescendants(ctDoc, 'Override')) {
+        const partName = getAttr(o, 'PartName');
+        const contentType = getAttr(o, 'ContentType');
+        if (
+          partName &&
+          contentType &&
+          !/^\/ppt\/(slides\/slide\d+\.xml|notesSlides\/notesSlide\d+\.xml|presentation\.xml)$/.test(partName)
+        ) {
+          preservedOverrides.set(partName, contentType);
+        }
+      }
+    } catch {
+      // Ignore malformed original [Content_Types].xml
+    }
+  }
 
   const hasBaseLayout = Boolean(zip.file('ppt/slideLayouts/slideLayout1.xml'));
   if (!hasBaseLayout) {
@@ -499,29 +677,34 @@ export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise
       `<Override PartName="/${slidePath}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`
     );
 
-    const ctx = new SlideSerializeContext(zip, doc.assets, mediaPathByAssetId, usedExtensions);
-    ctx.addRel(
-      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout',
-      defaultLayoutRelTarget
-    );
+    const ctx = new SlideSerializeContext(doc, zip, doc.assets, mediaPathByAssetId, usedExtensions);
 
-    // Register protected charts/diagrams if slide preserves raw XML references
-    if (slide.pptxRels) {
-      for (const target of Object.values(slide.pptxRels)) {
-        if (target.includes('charts/')) {
-          ctx.addRel(
-            'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart',
-            `../charts/${target.split('/').pop()}`
-          );
-        } else if (target.includes('diagrams/')) {
-          // Keep diagram rels attached if present
-          ctx.addRel(
-            'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData',
-            `../diagrams/${target.split('/').pop()}`
-          );
+    // Reserve exact original relationship IDs for protected charts, multi-part SmartArt, OLE, and media BEFORE allocating layout/new rels
+    const referencedRelIds = collectReferencedRelIds(slide);
+    const entryById = new Map<string, PptxRelEntry>();
+    for (const entry of slide.pptxRelEntries ?? []) {
+      entryById.set(entry.id, entry);
+    }
+    for (const relId of referencedRelIds) {
+      const exact = entryById.get(relId);
+      if (exact) {
+        ctx.reserveExactRel(exact.id, exact.type, exact.target, exact.targetMode);
+      } else if (slide.pptxRels?.[relId]) {
+        const fallback = inferFallbackRelEntry(relId, slide.pptxRels[relId]);
+        if (fallback) {
+          ctx.reserveExactRel(fallback.id, fallback.type, fallback.target, fallback.targetMode);
         }
       }
     }
+
+    const preferredLayout =
+      slide.pptxLayoutPath && zip.file(slide.pptxLayoutPath)
+        ? `../slideLayouts/${slide.pptxLayoutPath.split('/').pop()}`
+        : defaultLayoutRelTarget;
+    ctx.addRel(
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout',
+      preferredLayout
+    );
 
     // Speaker notes
     if (slide.notes && slide.notes.trim().length > 0) {
@@ -581,7 +764,12 @@ export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise
     const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${ctx.rels
-    .map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escXml(r.target)}"/>`)
+    .map(
+      (r) =>
+        `<Relationship Id="${r.id}" Type="${r.type}" Target="${escXml(r.target)}"${
+          r.targetMode ? ` TargetMode="${escXml(r.targetMode)}"` : ''
+        }/>`
+    )
     .join('\n  ')}
 </Relationships>`;
     zip.file(slideRelsPath, relsXml);
@@ -626,6 +814,22 @@ export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise
 </Relationships>`
   );
 
+  const defaultExtMap = new Map<string, string>([
+    ['rels', 'application/vnd.openxmlformats-package.relationships+xml'],
+    ['xml', 'application/xml'],
+    ['png', 'image/png'],
+    ['jpg', 'image/jpeg'],
+    ['jpeg', 'image/jpeg'],
+    ['svg', 'image/svg+xml'],
+    ['webp', 'image/webp'],
+    ['gif', 'image/gif'],
+  ]);
+  for (const [ext, ct] of preservedDefaults.entries()) {
+    if (!defaultExtMap.has(ext)) {
+      defaultExtMap.set(ext, ct);
+    }
+  }
+
   const masterOverrides = masterFiles.map(
     (m) =>
       `<Override PartName="/${m}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>`
@@ -640,19 +844,52 @@ export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise
       (c) =>
         `<Override PartName="/${c}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`
     );
+  const diagramOverrides: string[] = [];
+  for (const p of Object.keys(zip.files)) {
+    if (!/^ppt\/diagrams\/[^/]+\.xml$/.test(p)) continue;
+    const base = p.split('/').pop() ?? '';
+    const ct = base.startsWith('layout')
+      ? 'application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml'
+      : base.startsWith('quickStyle')
+      ? 'application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml'
+      : base.startsWith('colors')
+      ? 'application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml'
+      : base.startsWith('drawing')
+      ? 'application/vnd.ms-office.drawingml.diagramDrawing+xml'
+      : 'application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml';
+    diagramOverrides.push(`<Override PartName="/${p}" ContentType="${ct}"/>`);
+  }
+
+  const emittedPartNames = new Set<string>([
+    '/ppt/presentation.xml',
+    '/ppt/theme/theme1.xml',
+    ...masterFiles.map((m) => `/${m}`),
+    ...availableLayouts.map((l) => `/${l}`),
+    ...doc.slides.map((_, idx) => `/ppt/slides/slide${idx + 1}.xml`),
+    ...doc.slides.flatMap((s, idx) =>
+      s.notes && s.notes.trim().length > 0 ? [`/ppt/notesSlides/notesSlide${idx + 1}.xml`] : []
+    ),
+    ...Object.keys(zip.files)
+      .filter((p) => /^ppt\/charts\/chart\d+\.xml$/.test(p) || /^ppt\/diagrams\/[^/]+\.xml$/.test(p))
+      .map((p) => `/${p}`),
+  ]);
+  const extraOverrides: string[] = [];
+  for (const [partName, ct] of preservedOverrides.entries()) {
+    const zipKey = partName.replace(/^\/+/, '');
+    if (!emittedPartNames.has(partName) && zip.file(zipKey)) {
+      extraOverrides.push(`<Override PartName="${escXml(partName)}" ContentType="${escXml(ct)}"/>`);
+    }
+  }
+
+  const defaultTags = [...defaultExtMap.entries()]
+    .map(([ext, ct]) => `<Default Extension="${escXml(ext)}" ContentType="${escXml(ct)}"/>`)
+    .join('\n  ');
 
   zip.file(
     '[Content_Types].xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Default Extension="png" ContentType="image/png"/>
-  <Default Extension="jpg" ContentType="image/jpeg"/>
-  <Default Extension="jpeg" ContentType="image/jpeg"/>
-  <Default Extension="svg" ContentType="image/svg+xml"/>
-  <Default Extension="webp" ContentType="image/webp"/>
-  <Default Extension="gif" ContentType="image/gif"/>
+  ${defaultTags}
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
   <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
   ${masterOverrides.join('\n  ')}
@@ -660,6 +897,8 @@ export async function exportDocumentToPptxBytes(doc: SlideFlowDocument): Promise
   ${slideOverrides.join('\n  ')}
   ${notesOverrides.join('\n  ')}
   ${chartOverrides.join('\n  ')}
+  ${diagramOverrides.join('\n  ')}
+  ${extraOverrides.join('\n  ')}
 </Types>`
   );
 

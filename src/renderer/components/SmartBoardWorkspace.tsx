@@ -14,7 +14,7 @@ import {
   Settings,
   Square,
 } from 'lucide-react';
-import type { AnnotationItem, SlideFlowDocument } from '@shared/documentModel';
+import type { AnnotationItem, AnnotationLayerId, AnnotationLayerState, SlideFlowDocument } from '@shared/documentModel';
 import type {
   ControlsModesPatch,
   ControlsModesState,
@@ -22,7 +22,16 @@ import type {
   QuickInkStroke,
 } from '@shared/controlsModes';
 import type { RadiologyFilter, WhiteboardState } from '@shared/ipc';
+import type { DicomWindowLevel } from '@shared/dicomModel';
+import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import { DicomToolbarStrip } from './DicomToolbarStrip';
 import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shared/settings';
+import {
+  computeReachDockPlacement,
+  type MedicalTouchMode,
+  type PalmStylusPolicy,
+  type ReachDockPreset,
+} from '@shared/smartBoardTouch';
 import type { ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import type { SlideRenderer } from '@engine/renderer/slideRenderer';
@@ -53,6 +62,11 @@ export interface SmartBoardWorkspaceProps {
   onGestureAction: (actionId: GestureActionId, direction: 'up' | 'down' | 'left' | 'right') => void;
   radiologyFilter: RadiologyFilter;
   onRadiologyFilterChange: (next: RadiologyFilter) => void;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  onDicomWindowLevelChange?: (next: DicomWindowLevel) => void;
+  dicomPrivacyMask?: boolean;
+  onToggleDicomPrivacyMask?: () => void;
+  onExportAnonymizedDicom?: () => void;
   whiteboard: WhiteboardState;
   onToggleWhiteboard: () => void;
   onChangeWhiteboardTheme: (theme: 'dark' | 'light') => void;
@@ -89,7 +103,45 @@ export interface SmartBoardWorkspaceProps {
   onToggleSplitView?: () => void;
   onSwapSplitPanes?: () => void;
   onNotify?: (msg: string) => void;
+  annotationLayers?: AnnotationLayerState[];
+  onSelectLayer?: (id: AnnotationLayerId) => void;
+  onToggleLayerVisible?: (id: AnnotationLayerId) => void;
+  onToggleLayerLocked?: (id: AnnotationLayerId) => void;
+  onClearActiveLayer?: () => void;
+  onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
+  mediaStates?: Record<string, MediaPlaybackState>;
+  onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
+
+const SmartBoardClock: React.FC = React.memo(() => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+  const clockLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
+        <Clock size={15} aria-hidden="true" />
+        <span className="sf-tabular">{clockLabel}</span>
+      </span>
+      <button
+        type="button"
+        className="sf-btn"
+        style={{ fontSize: 11, padding: '2px 8px' }}
+        onClick={() => setElapsedSec(0)}
+      >
+        Reset Timer
+      </button>
+    </div>
+  );
+});
 
 export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   doc,
@@ -109,6 +161,11 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onGestureAction,
   radiologyFilter,
   onRadiologyFilterChange,
+  dicomWindowLevel,
+  onDicomWindowLevelChange,
+  dicomPrivacyMask = true,
+  onToggleDicomPrivacyMask,
+  onExportAnonymizedDicom,
   whiteboard,
   onToggleWhiteboard,
   onChangeWhiteboardTheme,
@@ -145,20 +202,22 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onToggleSplitView,
   onSwapSplitPanes,
   onNotify,
+  annotationLayers,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLocked,
+  onClearActiveLayer,
+  onBlockedLockedLayer,
+  mediaStates,
+  onMediaCommand,
 }) => {
   const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [screenCover, setScreenCover] = useState<'none' | 'black' | 'white'>('none');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
     void window.slideflow?.getWindowFullscreen?.().then(setIsFullscreen);
-  }, []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
   }, []);
 
   const scaleClass =
@@ -168,10 +227,6 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   const nextSlide = slideIndex + 1 < doc.slides.length ? doc.slides[slideIndex + 1] : null;
   const activeSlideId = whiteboard.active ? '__whiteboard__' : curSlide.id;
   const activeAnnotations = annotationsBySlide[activeSlideId] ?? [];
-
-  const mins = Math.floor(elapsedSec / 60);
-  const secs = elapsedSec % 60;
-  const clockLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
   return (
     <section
@@ -397,6 +452,18 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
         )}
 
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          {doc.sourceFormat === 'dicom' && !whiteboard.active && screenCover === 'none' && onDicomWindowLevelChange && onToggleDicomPrivacyMask && (
+            <DicomToolbarStrip
+              doc={doc}
+              slideIndex={slideIndex}
+              windowLevel={dicomWindowLevel ?? null}
+              onChangeWindowLevel={onDicomWindowLevelChange}
+              privacyMask={dicomPrivacyMask}
+              onTogglePrivacyMask={onToggleDicomPrivacyMask}
+              onJumpToSlide={onSelectSlide}
+              onExportAnonymized={onExportAnonymizedDicom}
+            />
+          )}
           {whiteboard.active && screenCover === 'none' && (
             <div
               style={{
@@ -460,10 +527,14 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 onAnnotationsChanged={onAnnotationsChanged}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={onRadiologyFilterChange}
+                dicomWindowLevel={dicomWindowLevel}
+                onDicomWindowLevelChange={onDicomWindowLevelChange}
+                dicomPrivacyMask={dicomPrivacyMask}
                 smartBoardSettings={smartBoardSettings}
                 gestureSettings={gestureSettings}
                 onGestureAction={onGestureAction}
                 hideAnnotations={!annotationsVisible}
+                onBlockedLockedLayer={onBlockedLockedLayer}
                 whiteboard={whiteboard}
                 onTogglePin={onTogglePin}
                 onNextSlide={onNextSlide}
@@ -475,6 +546,8 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                 onAddQuickOverlayStroke={onAddQuickOverlayStroke}
                 canPrevSlide={slideIndex > 0}
                 canNextSlide={slideIndex < doc.slides.length - 1}
+                mediaStates={mediaStates}
+                onMediaCommand={onMediaCommand}
               />
               {controlsModes?.smartBoard.quickDockEnabled && onPatchControlsModes && onToggleZoomOverview && (
                 <QuickSmartBoardDock
@@ -509,6 +582,100 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                   bottomOffsetPx={toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 92 : 18}
                 />
               )}
+
+              {/* Lower-Reach Medical Touch & Dock Placement Bar */}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="sf-dock"
+                style={{
+                  position: 'absolute',
+                  ...(smartBoardSettings.reachDockPreset === 'left' ? { right: 14 } : { left: 14 }),
+                  bottom: toolbarVisible && toolboxPlacement.snappedEdge === 'bottom' ? 84 : 16,
+                  zIndex: 42,
+                  padding: '4px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  flexWrap: 'wrap',
+                  maxWidth: 'calc(100% - 28px)',
+                }}
+              >
+                {(
+                  [
+                    ['navigate', 'Nav'],
+                    ['ink', 'Ink'],
+                    ['wl-drag', 'W/L'],
+                    ['slice-scrub', 'Scrub'],
+                    ['touch-lock', 'Lock'],
+                  ] as Array<[MedicalTouchMode, string]>
+                ).map(([m, label]) => {
+                  const active = (smartBoardSettings.medicalTouchMode ?? 'navigate') === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      className="sf-btn"
+                      aria-pressed={active}
+                      onClick={() =>
+                        onChangeSmartBoardSettings({
+                          medicalTouchMode: m,
+                          touchLock: m === 'touch-lock',
+                        })
+                      }
+                      style={{ fontSize: 11, padding: '3px 7px' }}
+                      title={`Medical Touch Mode: ${m}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+
+                <span className="sf-divider-v" />
+
+                <select
+                  aria-label="Reach dock position"
+                  className="sf-btn"
+                  value={smartBoardSettings.reachDockPreset ?? 'bottom'}
+                  onChange={(e) => {
+                    const nextPreset = e.target.value as ReachDockPreset;
+                    onChangeSmartBoardSettings({ reachMode: true, reachDockPreset: nextPreset });
+                    onChangeToolboxPlacement(
+                      computeReachDockPlacement(nextPreset, {
+                        width: window.innerWidth || 1280,
+                        height: window.innerHeight || 720,
+                      })
+                    );
+                  }}
+                  style={{ fontSize: 11, padding: '2px 6px', height: 26 }}
+                  title="Reach Mode dock position"
+                >
+                  <option value="bottom">Dock: Bottom</option>
+                  <option value="left">Dock: Left</option>
+                  <option value="right">Dock: Right</option>
+                  <option value="floating">Dock: Float</option>
+                </select>
+
+                <select
+                  aria-label="Palm and stylus handling"
+                  className="sf-btn"
+                  value={smartBoardSettings.palmStylusPolicy ?? 'auto'}
+                  onChange={(e) => {
+                    const nextPolicy = e.target.value as PalmStylusPolicy;
+                    onChangeSmartBoardSettings({
+                      palmStylusPolicy: nextPolicy,
+                      stylusOnlyInk:
+                        nextPolicy === 'stylus-ink-finger-pan' || nextPolicy === 'strict-stylus-only',
+                    });
+                  }}
+                  style={{ fontSize: 11, padding: '2px 6px', height: 26 }}
+                  title="Configure how finger touch vs stylus behaves"
+                >
+                  <option value="auto">Auto Palm/Stylus</option>
+                  <option value="stylus-ink-finger-pan">Stylus Ink · Finger Pan</option>
+                  <option value="touch-and-stylus">Touch &amp; Stylus Ink</option>
+                  <option value="strict-stylus-only">Strict Stylus Only</option>
+                </select>
+              </div>
             </div>
           )}
         </div>
@@ -527,20 +694,7 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
               gap: 12,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
-                <Clock size={15} aria-hidden="true" />
-                <span className="sf-tabular">{clockLabel}</span>
-              </span>
-              <button
-                type="button"
-                className="sf-btn"
-                style={{ fontSize: 11, padding: '2px 8px' }}
-                onClick={() => setElapsedSec(0)}
-              >
-                Reset Timer
-              </button>
-            </div>
+            <SmartBoardClock />
 
             {nextSlide && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -624,6 +778,12 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
         onToggleWhiteboard={onToggleWhiteboard}
         keymap={keymap}
         showShortcutHints={showShortcutHints}
+        layers={annotationLayers}
+        activeLayerId={annotationSettings.activeLayerId}
+        onSelectLayer={onSelectLayer}
+        onToggleLayerVisible={onToggleLayerVisible}
+        onToggleLayerLocked={onToggleLayerLocked}
+        onClearActiveLayer={onClearActiveLayer}
       />
     </section>
   );

@@ -13,8 +13,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AnnotationItem,
+  AnnotationLayerId,
+  AnnotationLayerState,
   AppMode,
   ImageElement,
+  MediaElement,
   ShapeKind,
   SlideBackground,
   SlideElement,
@@ -41,22 +45,41 @@ import {
 } from '@shared/controlsModes';
 import {
   DEFAULT_RADIOLOGY_FILTER,
+  applyAnnotationDeltaToMap,
   resolvePresentationLaunchStrategy,
+  type AnnotationDeltaOp,
+  type AppInfoSnapshot,
   type CameraBookmark,
+  type ControlAuthorityMode,
+  type DicomAudienceSyncStatus,
+  type DicomFolderOpenResult,
   type DisplayDescriptor,
   type DisplayPreferences,
   type FileOpenResult,
   type LivePresenterState,
   type RadiologyFilter,
   type RecoveryEntry,
+  type SampleFileDescriptor,
   type SplitCompareState,
   type UpdateStateSnapshot,
   type WhiteboardState,
 } from '@shared/ipc';
+import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
+import { inferMediaMimeType } from '@shared/mediaPlayback';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
+import {
+  evaluateResourcePolicyWithHysteresis,
+  type AdaptiveResourcePolicy,
+} from '@shared/resourcePolicy';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
+import {
+  parseTeachingSessionJson,
+  remapSessionAnnotationsToDocument,
+  serializeTeachingSession,
+  type TeachingSessionV1,
+} from '@shared/teachingSession';
 import { AnnotationStore, DEFAULT_ANNOTATION_SETTINGS, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   cloneElementWithNewIds,
@@ -92,9 +115,16 @@ import {
   setSlideHidden,
 } from '@engine/editor/slideOperations';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '@engine/export/exportEngine';
-import { loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
-import { getPdfBase64 } from '@engine/parser/pdfParser';
+import { buildAudienceDicomSyncDescriptor } from '@engine/dicom/audienceDicomSync';
+import { dicomRuntimeStore } from '@engine/dicom/dicomPixelPipeline';
+import { dicomWorkerPool } from '@engine/dicom/dicomWorkerPool';
+import { getMprVolumeCacheStats } from '@engine/dicom/mprVolume';
+import { isDicomMagic } from '@engine/dicom/dicomParser';
+import { loadDicomFilesIntoDocument, loadDicomStudyFromSource } from '@engine/dicom/dicomSeries';
+import { base64ToUint8Array, loadDocumentFromBase64, loadDocumentFromBytes, uint8ArrayToBase64 } from '@engine/parser/documentLoader';
+import { acquirePdfLease, getPdfBase64, releasePdfBundle } from '@engine/parser/pdfParser';
 import { SlideRenderer, type RenderDiagnostics } from '@engine/renderer/slideRenderer';
+import { sharedThumbnailService } from '@engine/renderer/thumbnailCache';
 import { exportDocumentToPptxBase64 } from '@engine/serializer/pptxWriter';
 import {
   actualSize,
@@ -110,6 +140,7 @@ import {
 } from '@engine/zoom/zoomEngine';
 import { FloatingAnnotationDock } from './components/AnnotationToolbar';
 import { BottomBar } from './components/BottomBar';
+import { DicomToolbarStrip } from './components/DicomToolbarStrip';
 import { FullScreenSlideBrowser } from './components/FullScreenSlideBrowser';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
 import {
@@ -127,117 +158,25 @@ import { PresenterDashboard } from './components/PresenterDashboard';
 import { QuickSmartBoardDock } from './components/QuickSmartBoardDock';
 import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
-import { SmartBoardWorkspace } from './components/SmartBoardWorkspace';
 import { TopBar } from './components/TopBar';
+import { createWelcomeShowcaseDoc, type OpenDocSession } from './hooks/welcomeDoc';
+import { startRendererDiagnostics, type RendererDiagnosticsController } from './diagnosticsClient';
+import { useMediaPlayback } from './hooks/useMediaPlayback';
+import {
+  releaseAllDocRuntimeResources,
+  releaseDocRuntimeResources,
+  useDicomClinicalState,
+} from './hooks/useDicomClinicalState';
 
-interface OpenDocSession {
-  doc: SlideFlowDocument;
-  history: HistoryManager;
-  activeSlideIndex: number;
-  selectedSlideIds: string[];
-  selectedElementIds: string[];
-}
-
-function createWelcomeShowcaseDoc(): SlideFlowDocument {
-  const doc = createBlankDocument('SlideFlow Studio Showcase');
-  const s1 = doc.slides[0];
-  s1.title = 'Welcome to SlideFlow Studio';
-  s1.background = {
-    type: 'gradient',
-    color: '#0F172A',
-    gradientAngle: 135,
-    gradientStops: [
-      { offset: 0, color: '#0F172A' },
-      { offset: 1, color: '#1E3A8A' },
-    ],
-    opacity: 1,
-  };
-  s1.elements = [
-    createTextElement(64, 130, 832, 86, 'SlideFlow Studio', {
-      fontSize: 50,
-      bold: true,
-      color: '#FFFFFF',
-      align: 'center',
-      placeholderType: 'ctrTitle',
-    }),
-    createTextElement(
-      110,
-      236,
-      740,
-      74,
-      'Professional PowerPoint Reader, 10%–3600% Vector Zoom, Smart Board, Multi-Display Presenter & Lightweight Editor',
-      {
-        fontSize: 20,
-        color: '#BFDBFE',
-        align: 'center',
-        placeholderType: 'subTitle',
-      }
-    ),
-    createShapeElement('roundRect', 320, 344, 320, 56, '#3B82F6', '#60A5FA'),
-  ];
-  const badgeShape = s1.elements[2];
-  if (badgeShape.type === 'shape') {
-    badgeShape.paragraphs = [
-      {
-        id: makeId('p'),
-        align: 'center',
-        listType: 'none',
-        level: 0,
-        lineSpacing: 1.2,
-        spaceBefore: 0,
-        spaceAfter: 0,
-        runs: [
-          {
-            id: makeId('r'),
-            text: 'Scroll / Pinch up to 3600% · Switch Modes Above',
-            fontFamily: 'Inter',
-            fontSize: 13,
-            bold: true,
-            color: '#FFFFFF',
-          },
-        ],
-      },
-    ];
-  }
-  s1.notes =
-    'Welcome to SlideFlow Studio!\n\nTry zooming up to 3600% with the mouse wheel or trackpad pinch, or switch to Edit Mode, Smart Board Mode, or Presenter Mode.';
-
-  const add2 = addSlideAt(doc, 'titleAndContent', 1);
-  const s2 = add2.doc.slides[1];
-  s2.title = 'Vector Precision & Architecture';
-  s2.elements = [
-    createTextElement(56, 36, 848, 56, 'Architecture & Vector Zoom Pipeline', {
-      fontSize: 30,
-      bold: true,
-      placeholderType: 'title',
-    }),
-    createShapeElement('diagramProcess', 56, 120, 848, 160, '#2563EB', '#1D4ED8'),
-    {
-      id: makeId('cht'),
-      type: 'chart',
-      name: 'Zoom Clarity Benchmark',
-      x: 56,
-      y: 300,
-      width: 480,
-      height: 200,
-      rotation: 0,
-      opacity: 1,
-      chartKind: 'column',
-      title: 'Frame Time (ms) Across Zoom Levels',
-      categories: ['10%', '100%', '800%', '2400%', '3600%'],
-      series: [
-        { name: 'Vector Viewport Engine', color: '#3B82F6', values: [2.1, 2.8, 3.0, 2.6, 2.4] },
-      ],
-    },
-    createTextElement(560, 304, 344, 196, '• Viewport-clipped vector rendering\n• Image pyramid mipmap caching\n• Independent Audience Display\n• Non-destructive PPTX round-trip\n• Full Undo / Redo history', {
-      fontSize: 16,
-      color: '#1E293B',
-    }),
-  ];
-  s2.notes = 'Slide 2 demonstrates vector diagrams, charts, and viewport-culled rendering.';
-  add2.doc.dirty = false;
-  return add2.doc;
-}
+const MprViewer = React.lazy(() =>
+  import('./components/MprViewer').then((m) => ({ default: m.MprViewer }))
+);
+const SmartBoardWorkspace = React.lazy(() =>
+  import('./components/SmartBoardWorkspace').then((m) => ({ default: m.SmartBoardWorkspace }))
+);
+const TeachingCasePanel = React.lazy(() =>
+  import('./components/TeachingCasePanel').then((m) => ({ default: m.TeachingCasePanel }))
+);
 
 export const App: React.FC = () => {
   const renderer = useMemo(() => new SlideRenderer(), []);
@@ -258,6 +197,51 @@ export const App: React.FC = () => {
   const [activeDocId, setActiveDocId] = useState<string>(() => sessions[0].doc.id);
   const [mode, setMode] = useState<AppMode>('reading');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const pendingSettingsSaveCountRef = useRef(0);
+  const persistSettings = useCallback((next: AppSettings) => {
+    settingsRef.current = next;
+    setSettings(next);
+    const savePromise = window.slideflow?.saveSettings(next);
+    if (savePromise) {
+      pendingSettingsSaveCountRef.current += 1;
+      void savePromise.finally(() => {
+        pendingSettingsSaveCountRef.current = Math.max(0, pendingSettingsSaveCountRef.current - 1);
+      });
+    }
+  }, []);
+  const commitSettingsPatch = useCallback(
+    (updater: (prev: AppSettings) => AppSettings) => {
+      const next = updater(settingsRef.current);
+      persistSettings(next);
+    },
+    [persistSettings]
+  );
+  const [audienceSyncNonce, setAudienceSyncNonce] = useState(0);
+  const appInfoRef = useRef<AppInfoSnapshot | null>(null);
+  const resourcePolicyRef = useRef<AdaptiveResourcePolicy | null>(null);
+  const [diagnosticsEnabled, setDiagnosticsEnabled] = useState(false);
+  const diagnosticsControllerRef = useRef<RendererDiagnosticsController | null>(null);
+  const lastUserInteractionAtRef = useRef(0);
+  const applyResourcePolicy = useCallback((info: AppInfoSnapshot, activeDocCount: number) => {
+    const policy = evaluateResourcePolicyWithHysteresis(resourcePolicyRef.current, {
+      cpuCores: info.cpuCores,
+      totalMemoryBytes: info.totalMemoryBytes,
+      freeMemoryBytes: info.freeMemoryBytes,
+      activeDocCount,
+      profileOverride: info.resourceProfileOverride,
+    });
+    resourcePolicyRef.current = policy;
+    dicomWorkerPool.setMaxWorkers(policy.maxWorkers);
+    dicomRuntimeStore.configureBudgets({
+      maxDecodedBytes: policy.maxDecodedBytes,
+      maxRawBytes: policy.maxRawBytes,
+      maxRawBytesPerDoc: policy.maxRawBytesPerDoc,
+      prefetchOffsets: policy.prefetchOffsets,
+      maxEnsureConcurrency: policy.maxEnsureConcurrency,
+    });
+  }, []);
   const [displays, setDisplays] = useState<DisplayDescriptor[]>([]);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(DEFAULT_APP_SETTINGS.displays);
 
@@ -268,7 +252,18 @@ export const App: React.FC = () => {
   const [editTool, setEditTool] = useState<EditCanvasTool>('select');
 
   const [annotationSettings, setAnnotationSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
+  const [annotationLayers, setAnnotationLayers] = useState<AnnotationLayerState[]>(() => annotationStore.getLayers());
   const [annotationsVersion, setAnnotationsVersion] = useState(0);
+  const annotationsVersionRef = useRef(annotationsVersion);
+  annotationsVersionRef.current = annotationsVersion;
+  const visibleAnnotationsBySlide = useMemo(
+    () => annotationStore.getVisibleAll(),
+    [annotationStore, annotationsVersion, annotationLayers]
+  );
+  const visibleLayerIds = useMemo(
+    () => annotationLayers.filter((l) => l.visible).map((l) => l.id),
+    [annotationLayers]
+  );
 
   const [elementClipboard, setElementClipboard] = useState<SlideElement[]>([]);
   const [slideClipboard, setSlideClipboard] = useState<{ slides: SlideModel[]; sourceDoc: SlideFlowDocument } | null>(null);
@@ -287,7 +282,7 @@ export const App: React.FC = () => {
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(-1);
   const [slideBrowserOpen, setSlideBrowserOpen] = useState(false);
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
-  const [sampleFiles, setSampleFiles] = useState<Array<{ name: string; path: string }>>([]);
+  const [sampleFiles, setSampleFiles] = useState<SampleFileDescriptor[]>([]);
   const [controlsModes, setControlsModes] = useState<ControlsModesState>(() => loadControlsModesFromStorage());
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [leftPanelOpen, setLeftPanelOpen] = useState(() => !controlsModes.layout.panelsCollapsed);
@@ -299,6 +294,8 @@ export const App: React.FC = () => {
   const [rightPanelWidth, setRightPanelWidth] = useState(290);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const [radiologyFilter, setRadiologyFilter] = useState<RadiologyFilter>(DEFAULT_RADIOLOGY_FILTER);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
   const [favoritesOnlyNav, setFavoritesOnlyNav] = useState(false);
   const [whiteboard, setWhiteboard] = useState<WhiteboardState>({ active: false, theme: 'dark', showGrid: true });
@@ -326,6 +323,8 @@ export const App: React.FC = () => {
     primary: null,
     compare: null,
   });
+  const cameraBookmarksBySlideRef = useRef(cameraBookmarksBySlide);
+  cameraBookmarksBySlideRef.current = cameraBookmarksBySlide;
   const controlsModesRef = useRef(controlsModes);
   controlsModesRef.current = controlsModes;
 
@@ -407,6 +406,38 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [statusToast]);
 
+  const {
+    mediaStates,
+    mediaStatesRef,
+    handleMediaCommand,
+    applyBoardMediaCommand,
+  } = useMediaPlayback();
+
+  const {
+    dicomWindowLevel,
+    setDicomWindowLevel,
+    dicomWindowLevelRef,
+    dicomPrivacyMask,
+    setDicomPrivacyMask,
+    dicomPrivacyMaskRef,
+    calibrationsBySlide,
+    setCalibrationsBySlide,
+    calibrationsBySlideRef,
+    teachingCaseOpen,
+    setTeachingCaseOpen,
+    teachingCase,
+    setTeachingCase,
+    teachingCaseRef,
+    mprOpen,
+    setMprOpen,
+    handleExportAnonymizedDicom,
+  } = useDicomClinicalState({
+    activeDoc,
+    activeSlide,
+    setAnnotationSettings,
+    showToast,
+  });
+
   // Block accidental Chromium page-level Ctrl+Wheel zoom anywhere outside SlideCanvas
   useEffect(() => {
     const preventBrowserCtrlZoom = (e: WheelEvent) => {
@@ -423,12 +454,56 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
+  useEffect(() => {
+    if (appInfoRef.current) {
+      applyResourcePolicy(appInfoRef.current, sessions.length);
+    }
+  }, [sessions.length, applyResourcePolicy]);
+
   // Load initial settings, displays, recovery snapshots, and sample deck
   useEffect(() => {
     const api = window.slideflow;
     if (!api) return;
 
+    void api.getAppInfo?.().then((info) => {
+      appInfoRef.current = info;
+      applyResourcePolicy(info, sessionsRef.current.length);
+      if (info.diagnosticsEnabled) {
+        setDiagnosticsEnabled(true);
+        diagnosticsControllerRef.current?.stop();
+        const ctrl = startRendererDiagnostics({
+          windowRole: 'studio',
+          getContextStats: () => {
+            const storeStats = dicomRuntimeStore.getStats();
+            const workerStats = dicomWorkerPool.getWorkerStats();
+            const curDoc = activeDocRef.current;
+            const curSess = sessionsRef.current.find((s) => s.doc.id === curDoc?.id);
+            return {
+              activeFormat: curDoc?.sourceFormat ?? null,
+              slideCount: curDoc?.slides.length ?? 0,
+              activeSlideIndex: curSess?.activeSlideIndex ?? 0,
+              dicomStoreBytes: storeStats.totalBytes,
+              dicomRawBytes: storeStats.rawBytesTotal,
+              workerQueued: workerStats.queuedJobs,
+              workerActive: workerStats.activeJobs,
+            };
+          },
+          onHeartbeat: (hb) => {
+            api.sendDiagnosticHeartbeat?.(hb);
+          },
+        });
+        diagnosticsControllerRef.current = ctrl;
+        (window as unknown as Record<string, unknown>).__slideflowDiagnostics = {
+          getStatus: () => api.getDiagnosticsStatus?.(),
+          getRecentHeartbeats: () => ctrl.getRecentHeartbeats(),
+          markIncident: (note?: string) => api.markDiagnosticIncident?.(note),
+          exportBundle: () => api.exportDiagnosticsBundle?.(),
+        };
+      }
+    });
+
     void api.loadSettings().then((loaded) => {
+      settingsRef.current = loaded;
       setSettings(loaded);
       setDisplayPrefs(loaded.displays);
       setAnnotationSettings((prev) => ({
@@ -443,6 +518,8 @@ export const App: React.FC = () => {
       }));
     });
     const unsubSettingsChanged = api.onSettingsChanged?.((updated) => {
+      if (pendingSettingsSaveCountRef.current > 0) return;
+      settingsRef.current = updated;
       setSettings(updated);
     });
     void api.getDisplays().then(setDisplays);
@@ -461,6 +538,9 @@ export const App: React.FC = () => {
     void api.consumePendingFile().then((pending) => {
       if (pending) void openFileResult(pending);
     });
+    void api.consumePendingDicomFolder?.().then((pendingFolder) => {
+      if (pendingFolder) void openDicomFolderResultRef.current?.(pendingFolder);
+    });
 
     const unsubDisp = api.onDisplaysChanged((nextDisplays, reason) => {
       setDisplays(nextDisplays);
@@ -472,11 +552,72 @@ export const App: React.FC = () => {
     });
 
     const unsubAudClosed = api.onAudienceClosed(() => {
+      setAudienceDicomSyncStatus(null);
       setPresenterState((prev) => ({ ...prev, audienceConnected: false }));
     });
 
     const unsubOpenReq = api.onOpenFileRequest((file) => {
       void openFileResult(file);
+    });
+    const unsubOpenDicomReq = api.onOpenDicomFolderRequest?.((folder) => {
+      void openDicomFolderResultRef.current?.(folder);
+    });
+    const unsubRelaySliceReq = api.onDicomRelaySliceRequest?.((req) => {
+      void dicomRuntimeStore
+        .getOrLoadRawFileBytes(req.docId, req.fileName)
+        .then((bytes) => {
+          if (!bytes) {
+            api.sendDicomRelaySliceResponse?.({
+              requestId: req.requestId,
+              ok: false,
+              code: 'NOT_FOUND',
+              message: `Slice "${req.fileName}" unavailable in Studio source.`,
+            });
+            return;
+          }
+          api.sendDicomRelaySliceResponse?.({
+            requestId: req.requestId,
+            ok: true,
+            bytes,
+          });
+        })
+        .catch((err) => {
+          api.sendDicomRelaySliceResponse?.({
+            requestId: req.requestId,
+            ok: false,
+            code: 'RELAY_FAILED',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        });
+    });
+    const unsubRelayManifestReq = api.onDicomRelayManifestRequest?.((req) => {
+      const src = dicomRuntimeStore.getDocumentSource(req.docId);
+      const manifestSet = new Set(src?.fileManifest.map((m) => m.fileName) ?? []);
+      const missingFiles: string[] = [];
+      let verifiedFileCount = 0;
+      for (const fname of req.fileNames) {
+        if (manifestSet.has(fname) || dicomRuntimeStore.getRawFileBytes(req.docId, fname)) {
+          verifiedFileCount += 1;
+        } else {
+          missingFiles.push(fname);
+        }
+      }
+      api.sendDicomRelayManifestResponse?.({
+        requestId: req.requestId,
+        ok: Boolean(src) && missingFiles.length === 0,
+        verifiedFileCount,
+        missingFiles,
+        ...(!src ? { message: 'Studio DICOM document source is closed.' } : {}),
+      });
+    });
+    const unsubAudienceDicomStatus = api.onAudienceDicomSyncStatus?.((status) => {
+      setAudienceDicomSyncStatus(status);
+      if (status.phase === 'incomplete' || status.phase === 'error') {
+        showToast(
+          status.errorMessage || `Audience DICOM sync ${status.phase}: ${status.missingFiles.length} missing slice(s).`,
+          5500
+        );
+      }
     });
 
     void api.getUpdateState?.().then((snap) => {
@@ -487,9 +628,16 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      diagnosticsControllerRef.current?.stop();
+      diagnosticsControllerRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__slideflowDiagnostics;
       unsubDisp();
       unsubAudClosed();
       unsubOpenReq();
+      unsubOpenDicomReq?.();
+      unsubRelaySliceReq?.();
+      unsubRelayManifestReq?.();
+      unsubAudienceDicomStatus?.();
       unsubSettingsChanged?.();
       unsubUpdateState?.();
     };
@@ -528,27 +676,196 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [presenterState.timerRunning]);
 
-  // Autosave recovery snapshot for dirty documents
+  // Ensure all PDF workers, document proxies, and thumbnail caches are torn down on real Studio window unload
+  // (Not in React effect cleanup, which React StrictMode replays in development without unloading the renderer)
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      releaseAllDocRuntimeResources(sessionsRef.current.map((s) => s.doc));
+    };
+    (window as unknown as Record<string, unknown>).__slideflowReadTelemetry = () => ({
+      role: 'studio',
+      activeDocId: activeDocRef.current?.id ?? null,
+      openDocCount: sessionsRef.current.length,
+      openDocs: sessionsRef.current.map((s) => ({
+        id: s.doc.id,
+        title: s.doc.title,
+        sourceFormat: s.doc.sourceFormat,
+        slideCount: s.doc.slides.length,
+        activeSlideIndex: s.activeSlideIndex,
+      })),
+      store: dicomRuntimeStore.getStats(),
+      worker: dicomWorkerPool.getWorkerStats(),
+      mpr: getMprVolumeCacheStats(),
+      resourcePolicy: resourcePolicyRef.current,
+    });
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, []);
+
+  // Keep PDF runtime resources alive while liveAudienceDoc is actively presenting even if its tab closes.
+  // Depend on stable document ID rather than object reference so clones/updates never drop the live lease.
+  // Invariant: parsePdfBuffer mints a unique docId per PDF; any future in-place replacement under an existing
+  // docId must propagate `resourceId` (or the leased `ParsedPdfBundle`) to Presenter and frozen SlideCanvas consumers.
+  const liveAudiencePdfDocId = liveAudienceDoc?.sourceFormat === 'pdf' ? liveAudienceDoc.id : null;
+  useEffect(() => {
+    if (!liveAudiencePdfDocId) return;
+    const lease = acquirePdfLease(liveAudiencePdfDocId, 'live-audience-doc');
+    return () => {
+      if (lease) {
+        void lease.release();
+      }
+    };
+  }, [liveAudiencePdfDocId]);
+
+  const buildTeachingSessionSnapshot = useCallback(
+    (sess: OpenDocSession): string => {
+      const persistentAll = annotationStore.getPersistentAll();
+      const slideIds = new Set(sess.doc.slides.map((s) => s.id));
+      const docAnnotations: Record<string, AnnotationItem[]> = {};
+      for (const [sid, list] of Object.entries(persistentAll)) {
+        if (slideIds.has(sid) || (sid === '__whiteboard__' && sess.doc.id === activeDocRef.current.id)) {
+          docAnnotations[sid] = list;
+        }
+      }
+      const docCamBookmarks: Record<string, CameraBookmark[]> = {};
+      for (const [sid, list] of Object.entries(cameraBookmarksBySlideRef.current)) {
+        if (slideIds.has(sid)) {
+          docCamBookmarks[sid] = list;
+        }
+      }
+      const docCalibrations: Record<string, number> = {};
+      for (const [sid, val] of Object.entries(calibrationsBySlideRef.current)) {
+        if (slideIds.has(sid)) {
+          docCalibrations[sid] = val;
+        }
+      }
+      return serializeTeachingSession({
+        doc: sess.doc,
+        activeSlideIndex: sess.activeSlideIndex,
+        cameraBookmarks: docCamBookmarks,
+        calibrationsBySlide: docCalibrations,
+        teachingCase: teachingCaseRef.current,
+        mmPerPt: annotationSettingsRef.current.mmPerPt,
+        radiologyFilter: radiologyFilterRef.current,
+        splitCompare: splitCompareRef.current,
+        whiteboard: whiteboardRef.current,
+        annotationsVisible: annotationsVisibleRef.current,
+        activeLayerId: annotationSettingsRef.current.activeLayerId,
+        layers: annotationStore.getLayers(),
+        annotationsBySlide: docAnnotations,
+      });
+    },
+    [annotationStore]
+  );
+
+  const objRevIdsRef = useRef<{ map: WeakMap<object, number>; next: number }>({
+    map: new WeakMap<object, number>(),
+    next: 1,
+  });
+  const lastAutosavedRevRef = useRef<Map<string, string>>(new Map());
+  const inFlightAutosaveDocsRef = useRef<Set<string>>(new Set());
+  const autosaveDeferTimerRef = useRef<number | null>(null);
+
+  const getObjRev = useCallback((obj: object | null | undefined): number => {
+    if (!obj) return 0;
+    const store = objRevIdsRef.current;
+    let id = store.map.get(obj);
+    if (id === undefined) {
+      id = store.next++;
+      store.map.set(obj, id);
+    }
+    return id;
+  }, []);
+
+  // Autosave recovery snapshot only for modified sessions and never mid-gesture
   useEffect(() => {
     if (!settings.autosaveEnabled || !window.slideflow) return;
     const intervalMs = Math.max(10, settings.autosaveIntervalSec) * 1000;
-    const id = window.setInterval(() => {
-      for (const s of sessions) {
-        if (s.doc.dirty) {
-          // Omit giant originalPptxBase64 from fast JSON recovery snapshot if needed or keep lightweight
-          const lightweight: SlideFlowDocument = { ...s.doc, originalPptxBase64: undefined };
-          void window.slideflow.writeRecovery({
-            docId: s.doc.id,
-            title: s.doc.title,
-            filePath: s.doc.filePath,
-            savedAt: Date.now(),
-            documentJson: JSON.stringify(lightweight),
-          });
+
+    const computeSessionRev = (s: OpenDocSession): string =>
+      `${getObjRev(s.doc)}:${s.doc.dirty ? 1 : 0}:${s.doc.slides.length}:${s.activeSlideIndex}:${annotationsVersionRef.current}:${getObjRev(cameraBookmarksBySlideRef.current)}:${getObjRev(calibrationsBySlideRef.current)}:${getObjRev(radiologyFilterRef.current)}:${getObjRev(whiteboardRef.current)}:${getObjRev(splitCompareRef.current)}:${annotationsVisibleRef.current ? 1 : 0}:${annotationSettingsRef.current.mmPerPt ?? ''}`;
+
+    const flushAutosave = (): void => {
+      if (Date.now() - lastUserInteractionAtRef.current < 1500) {
+        if (autosaveDeferTimerRef.current === null) {
+          autosaveDeferTimerRef.current = window.setTimeout(() => {
+            autosaveDeferTimerRef.current = null;
+            flushAutosave();
+          }, 1500);
+        }
+        return;
+      }
+
+      const curSessions = sessionsRef.current;
+      const changedSessions = curSessions.filter(
+        (s) =>
+          !inFlightAutosaveDocsRef.current.has(s.doc.id) &&
+          lastAutosavedRevRef.current.get(s.doc.id) !== computeSessionRev(s)
+      );
+      if (changedSessions.length === 0) {
+        return;
+      }
+
+      const started = performance.now();
+      const persistentAll = annotationStore.getPersistentAll();
+      const persistentKeys = Object.keys(persistentAll);
+
+      for (const s of changedSessions) {
+        const docId = s.doc.id;
+        const nextRev = computeSessionRev(s);
+        let hasPersistentAnns = false;
+        if (persistentKeys.length > 0) {
+          const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
+          hasPersistentAnns = persistentKeys.some(
+            (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && docId === activeDocRef.current.id)
+          );
+        }
+        if (s.doc.dirty || hasPersistentAnns) {
+          // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
+          const lightweight: SlideFlowDocument = {
+            ...s.doc,
+            originalPptxBase64: undefined,
+            fileToken: undefined,
+          };
+          inFlightAutosaveDocsRef.current.add(docId);
+          void Promise.resolve(
+            window.slideflow?.writeRecovery({
+              docId,
+              title: s.doc.title,
+              filePath: s.doc.filePath,
+              savedAt: Date.now(),
+              documentJson: JSON.stringify(lightweight),
+              sessionJson: buildTeachingSessionSnapshot(s),
+            })
+          )
+            .then(() => {
+              lastAutosavedRevRef.current.set(docId, nextRev);
+            })
+            .catch(() => {
+              // Keep prior revision so the next autosave tick retries failed persistence.
+            })
+            .finally(() => {
+              inFlightAutosaveDocsRef.current.delete(docId);
+            });
+        } else {
+          lastAutosavedRevRef.current.set(docId, nextRev);
         }
       }
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [sessions, settings.autosaveEnabled, settings.autosaveIntervalSec]);
+      diagnosticsControllerRef.current?.recordAutosaveDuration(performance.now() - started);
+    };
+
+    const id = window.setInterval(flushAutosave, intervalMs);
+    return () => {
+      window.clearInterval(id);
+      if (autosaveDeferTimerRef.current !== null) {
+        window.clearTimeout(autosaveDeferTimerRef.current);
+        autosaveDeferTimerRef.current = null;
+      }
+    };
+  }, [annotationStore, buildTeachingSessionSnapshot, getObjRev, settings.autosaveEnabled, settings.autosaveIntervalSec]);
 
   const otherOpenDocs = useMemo(
     () => sessions.filter((s) => s.doc.id !== activeDoc.id).map((s) => s.doc),
@@ -564,7 +881,23 @@ export const App: React.FC = () => {
 
   const lastSentDocRef = useRef<SlideFlowDocument | null>(null);
   const lastSentAnnVersionRef = useRef(-1);
+  const pendingDeltaRef = useRef<AnnotationDeltaOp | null>(null);
   const wasAudienceConnectedRef = useRef(false);
+  const dicomSyncGenRef = useRef(0);
+  const lastSyncedDicomKeyRef = useRef<string | null>(null);
+  const dicomRelayRegisteringRef = useRef<Set<string>>(new Set());
+  const [dicomRelayTick, setDicomRelayTick] = useState(0);
+  const [audienceDicomSyncStatus, setAudienceDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
+  const openDicomFolderResultRef = useRef<((folder: DicomFolderOpenResult) => Promise<void>) | null>(null);
+
+  const queueAnnotationDelta = useCallback((delta: AnnotationDeltaOp) => {
+    if (pendingDeltaRef.current === null) {
+      pendingDeltaRef.current = delta;
+    } else {
+      // Coalesce multiple annotation ops in the same frame into a full visible sync
+      pendingDeltaRef.current = { kind: 'full-sync', annotations: {} };
+    }
+  }, []);
   const activeDocRef = useRef(activeDoc);
   activeDocRef.current = activeDoc;
   const presenterStateRef = useRef(presenterState);
@@ -585,29 +918,54 @@ export const App: React.FC = () => {
   compareViewportRef.current = compareViewport;
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 480, y: 270 });
   const liveViewportLatestRef = useRef(viewport);
+  const pendingAudienceVpRef = useRef<ViewportState | null>(null);
+  const audienceVpRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (audienceVpRafRef.current !== null) {
+        window.cancelAnimationFrame(audienceVpRafRef.current);
+        audienceVpRafRef.current = null;
+      }
+    };
+  }, []);
 
   const sendLiveViewportToAudience = useCallback((vp: ViewportState) => {
     liveViewportLatestRef.current = vp;
     if (!window.slideflow || !presenterStateRef.current.audienceConnected || !displayPrefsRef.current.mirrorMode) {
       return;
     }
-    const doc = activeDocRef.current;
-    const norm = toNormalizedViewport(vp, doc.slideWidth, doc.slideHeight, 32);
-    const cmpNorm = toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
-    window.slideflow.syncAudienceState({
-      presenterState: {
-        ...presenterStateRef.current,
-        mirrorMode: true,
-        interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
-        annotationsVisible: annotationsVisibleRef.current,
-        whiteboard: whiteboardRef.current,
-        splitCompare: splitCompareRef.current,
-        mmPerPt: mmPerPtRef.current,
-        normalizedViewport: norm,
-        compareNormalizedViewport: cmpNorm,
-        radiologyFilter: radiologyFilterRef.current,
-        audienceViewport: { zoom: vp.zoom, panX: vp.panX, panY: vp.panY },
-      },
+    pendingAudienceVpRef.current = vp;
+    if (audienceVpRafRef.current !== null) return;
+    audienceVpRafRef.current = window.requestAnimationFrame(() => {
+      audienceVpRafRef.current = null;
+      const latestVp = pendingAudienceVpRef.current;
+      pendingAudienceVpRef.current = null;
+      if (!latestVp || !window.slideflow || !presenterStateRef.current.audienceConnected || !displayPrefsRef.current.mirrorMode) {
+        return;
+      }
+      const doc = activeDocRef.current;
+      const norm = toNormalizedViewport(latestVp, doc.slideWidth, doc.slideHeight, 32);
+      const cmpNorm = toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
+      window.slideflow.syncAudienceState({
+        presenterState: {
+          ...presenterStateRef.current,
+          mirrorMode: true,
+          controlAuthority: displayPrefsRef.current.controlAuthority ?? 'shared',
+          interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
+          annotationsVisible: annotationsVisibleRef.current,
+          whiteboard: whiteboardRef.current,
+          splitCompare: splitCompareRef.current,
+          mmPerPt: mmPerPtRef.current,
+          normalizedViewport: norm,
+          compareNormalizedViewport: cmpNorm,
+          radiologyFilter: radiologyFilterRef.current,
+          dicomWindowLevel: dicomWindowLevelRef.current,
+          dicomPrivacyMask: dicomPrivacyMaskRef.current,
+          mediaStates: mediaStatesRef.current,
+          audienceViewport: { zoom: latestVp.zoom, panX: latestVp.panX, panY: latestVp.panY },
+        },
+      });
     });
   }, []);
 
@@ -775,22 +1133,20 @@ export const App: React.FC = () => {
   );
 
   const toggleShortcutHints = useCallback(() => {
-    setSettings((prev) => {
+    commitSettingsPatch((prev) => {
       const next = { ...prev, showShortcutHints: !prev.showShortcutHints };
-      void window.slideflow?.saveSettings(next);
       showToast(next.showShortcutHints ? 'Shortcut Badges: ON' : 'Shortcut Badges: OFF');
       return next;
     });
-  }, [showToast]);
+  }, [commitSettingsPatch, showToast]);
 
   const toggleAudienceBox = useCallback(() => {
-    setSettings((prev) => {
+    commitSettingsPatch((prev) => {
       const next = { ...prev, showAudienceFrame: !prev.showAudienceFrame };
-      void window.slideflow?.saveSettings(next);
       showToast(next.showAudienceFrame ? 'Audience View Box: ON' : 'Audience View Box: OFF');
       return next;
     });
-  }, [showToast]);
+  }, [commitSettingsPatch, showToast]);
 
   const toggleMirrorMode = useCallback(() => {
     const next = { ...displayPrefsRef.current, mirrorMode: !displayPrefsRef.current.mirrorMode };
@@ -846,6 +1202,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!window.slideflow || !presenterState.audienceConnected) {
       wasAudienceConnectedRef.current = false;
+      lastSyncedDicomKeyRef.current = null;
       return;
     }
     const justConnected = !wasAudienceConnectedRef.current;
@@ -857,6 +1214,7 @@ export const App: React.FC = () => {
       presenterState: {
         ...presenterState,
         mirrorMode: displayPrefs.mirrorMode,
+        controlAuthority: displayPrefs.controlAuthority ?? 'shared',
         interactiveDisplayIds: displayPrefs.interactiveDisplayIds ?? [],
         annotationsVisible,
         whiteboard,
@@ -875,6 +1233,9 @@ export const App: React.FC = () => {
           32
         ),
         radiologyFilter,
+        dicomWindowLevel,
+        dicomPrivacyMask,
+        mediaStates,
       },
     };
 
@@ -884,10 +1245,74 @@ export const App: React.FC = () => {
         lightweightAudienceDoc.sourceFormat === 'pdf'
           ? getPdfBase64(lightweightAudienceDoc.id) ?? null
           : null;
+      if (lightweightAudienceDoc.sourceFormat !== 'dicom') {
+        lastSyncedDicomKeyRef.current = null;
+        payload.dicomSync = null;
+      }
       lastSentDocRef.current = lightweightAudienceDoc;
     }
+
+    if (lightweightAudienceDoc.sourceFormat === 'dicom') {
+      const docSource = dicomRuntimeStore.getDocumentSource(lightweightAudienceDoc.id);
+      if (docSource?.studyToken) {
+        const syncKey = `${lightweightAudienceDoc.id}::${docSource.studyToken}`;
+        if (justConnected || docChanged || lastSyncedDicomKeyRef.current !== syncKey) {
+          dicomSyncGenRef.current += 1;
+          lastSyncedDicomKeyRef.current = syncKey;
+          payload.dicomSync = buildAudienceDicomSyncDescriptor({
+            doc: lightweightAudienceDoc,
+            syncGeneration: dicomSyncGenRef.current,
+            studyToken: docSource.studyToken,
+            sourceKind: docSource.sourceKind === 'disk-backed' ? 'disk-backed' : 'studio-relay',
+          });
+        }
+      } else if (
+        docSource &&
+        docSource.fileManifest.length > 0 &&
+        window.slideflow.registerDicomRelayStudy &&
+        !dicomRelayRegisteringRef.current.has(lightweightAudienceDoc.id)
+      ) {
+        const targetDocId = lightweightAudienceDoc.id;
+        dicomRelayRegisteringRef.current.add(targetDocId);
+        void window.slideflow
+          .registerDicomRelayStudy({
+            docId: targetDocId,
+            fileManifest: docSource.fileManifest.map((m) => ({
+              fileName: m.fileName,
+              sizeBytes: m.sizeBytes,
+            })),
+          })
+          .then((token) => {
+            dicomRelayRegisteringRef.current.delete(targetDocId);
+            const liveSource = dicomRuntimeStore.getDocumentSource(targetDocId);
+            if (!liveSource) {
+              void window.slideflow?.releaseDicomStudy?.(token);
+              return;
+            }
+            const prevRelease = liveSource.onRelease;
+            liveSource.studyToken = token;
+            liveSource.onRelease = () => {
+              prevRelease?.();
+              void window.slideflow?.releaseDicomStudy?.(token);
+            };
+            setDicomRelayTick((t) => t + 1);
+          })
+          .catch(() => {
+            dicomRelayRegisteringRef.current.delete(targetDocId);
+          });
+      } else if ((justConnected || docChanged) && !docSource) {
+        payload.dicomSync = null;
+      }
+    }
+
     if (justConnected || annChanged) {
-      payload.annotations = annotationStore.getAll();
+      const queuedDelta = !justConnected ? pendingDeltaRef.current : null;
+      pendingDeltaRef.current = null;
+      if (queuedDelta && queuedDelta.kind !== 'full-sync') {
+        payload.annotationDelta = queuedDelta;
+      } else {
+        payload.annotations = annotationStore.getVisibleAll();
+      }
       lastSentAnnVersionRef.current = annotationsVersion;
     }
 
@@ -895,6 +1320,7 @@ export const App: React.FC = () => {
   }, [
     presenterState,
     displayPrefs.mirrorMode,
+    displayPrefs.controlAuthority,
     radiologyFilter,
     lightweightAudienceDoc,
     activeDoc.slideWidth,
@@ -907,6 +1333,34 @@ export const App: React.FC = () => {
     splitCompare,
     compareViewport,
     annotationSettings.mmPerPt,
+    annotationLayers,
+    dicomWindowLevel,
+    dicomPrivacyMask,
+    mediaStates,
+    dicomRelayTick,
+    audienceSyncNonce,
+  ]);
+
+  const compareDoc = useMemo(
+    () =>
+      (splitCompare.compareDocId
+        ? sessions.find((s) => s.doc.id === splitCompare.compareDocId)?.doc
+        : undefined) ?? activeDoc,
+    [splitCompare.compareDocId, sessions, activeDoc]
+  );
+
+  useEffect(() => {
+    if (!splitCompare.active || !splitCompare.patientSpaceLock || !activeSlide.dicomMeta) return;
+    const matched = findNearestSlideByPatientZ(activeSlide, compareDoc.slides);
+    if (matched >= 0 && matched !== splitCompare.compareSlideIndex) {
+      updateSplitCompareRef.current({ compareSlideIndex: matched });
+    }
+  }, [
+    splitCompare.active,
+    splitCompare.patientSpaceLock,
+    splitCompare.compareSlideIndex,
+    activeSlide,
+    compareDoc.slides,
   ]);
 
   const updateActiveSession = useCallback(
@@ -937,11 +1391,31 @@ export const App: React.FC = () => {
 
   const openFileResult = useCallback(async (file: FileOpenResult) => {
     try {
+      const studyToken = file.dicomStudyToken;
       const parsed = await loadDocumentFromBase64(file.base64, {
         filePath: file.filePath,
         fileName: file.fileName,
         extension: file.extension,
+        ...(studyToken && typeof window.slideflow?.readDicomStudyFile === 'function'
+          ? {
+              dicomStudySource: {
+                sourceKind: 'disk-backed' as const,
+                studyToken,
+                readFileBytes: async (fileName: string) => {
+                  const res = await window.slideflow!.readDicomStudyFile({ studyToken, fileName });
+                  return res.ok && res.bytes ? res.bytes : null;
+                },
+                onRelease: () => {
+                  void window.slideflow?.releaseDicomStudy?.(studyToken);
+                },
+              },
+            }
+          : {}),
       });
+      parsed.fileToken = file.fileToken;
+      if (file.canWrite === false) {
+        parsed.readOnlySource = true;
+      }
       setSessions((prev) => [
         ...prev,
         {
@@ -964,22 +1438,10 @@ export const App: React.FC = () => {
       } else {
         showToast(`Opened "${parsed.title}"`);
       }
-
-      if (window.slideflow) {
-        setSettings((prev) => {
-          const nextRecent = [
-            { filePath: file.filePath, title: parsed.title, openedAt: Date.now(), lastSlideIndex: 0 },
-            ...prev.recentFiles.filter((r) => r.filePath !== file.filePath),
-          ].slice(0, 12);
-          const next = { ...prev, recentFiles: nextRecent };
-          void window.slideflow.saveSettings(next);
-          return next;
-        });
-      }
     } catch (err) {
       showToast(`Failed to open file: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [showToast]);
+  }, [showToast, syncSessionSwitch]);
 
   const handleOpenFileDialog = useCallback(async () => {
     if (!window.slideflow) return;
@@ -987,29 +1449,104 @@ export const App: React.FC = () => {
     if (res) await openFileResult(res);
   }, [openFileResult]);
 
+  const openDicomFolderResult = useCallback(async (folder: DicomFolderOpenResult) => {
+    try {
+      let parsed: SlideFlowDocument;
+      if (
+        folder.studyToken &&
+        folder.fileManifest &&
+        folder.fileManifest.length > 0 &&
+        typeof window.slideflow?.readDicomStudyFile === 'function'
+      ) {
+        const studyToken = folder.studyToken;
+        parsed = await loadDicomStudyFromSource({
+          title: folder.folderName,
+          fileManifest: folder.fileManifest,
+          studyToken,
+          sourceKind: 'disk-backed',
+          readFileBytes: async (fileName) => {
+            const res = await window.slideflow!.readDicomStudyFile({ studyToken, fileName });
+            return res.ok && res.bytes ? res.bytes : null;
+          },
+          onRelease: () => {
+            void window.slideflow?.releaseDicomStudy?.(studyToken);
+          },
+        });
+      } else {
+        const decodedFiles = (folder.files ?? []).map((f) => ({
+          fileName: f.fileName,
+          bytes: f.base64 ? base64ToUint8Array(f.base64) : new Uint8Array(0),
+        }));
+        parsed = loadDicomFilesIntoDocument(decodedFiles, { title: folder.folderName });
+      }
+      setSessions((prev) => [
+        ...prev,
+        {
+          doc: parsed,
+          history: new HistoryManager(),
+          activeSlideIndex: 0,
+          selectedSlideIds: parsed.slides[0] ? [parsed.slides[0].id] : [],
+          selectedElementIds: [],
+        },
+      ]);
+      setActiveDocId(parsed.id);
+      syncSessionSwitch(parsed, 0);
+      setViewport((vp) => {
+        const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
+        liveViewportLatestRef.current = next;
+        return next;
+      });
+      const truncNotice = folder.truncated ? ' (series reached configured file cap)' : '';
+      const rejectNotice = folder.rejectedCount > 0 ? ` · ${folder.rejectedCount} unsafe symlink(s) skipped` : '';
+      showToast(`Loaded DICOM ${parsed.slides.length} slice(s)${truncNotice}${rejectNotice}`);
+    } catch (err) {
+      if (folder.studyToken) {
+        void window.slideflow?.releaseDicomStudy?.(folder.studyToken);
+      }
+      showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [showToast, syncSessionSwitch]);
+  openDicomFolderResultRef.current = openDicomFolderResult;
+
+  const handleOpenDicomFolder = useCallback(async () => {
+    if (!window.slideflow?.openDicomFolderDialog) return;
+    try {
+      const folder = await window.slideflow.openDicomFolderDialog();
+      if (!folder) return;
+      await openDicomFolderResult(folder);
+    } catch (err) {
+      showToast(`Failed to open DICOM folder: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [openDicomFolderResult, showToast]);
+
   const handleSaveAs = useCallback(async () => {
     try {
       const base64 = await exportDocumentToPptxBase64(activeDoc);
       if (!window.slideflow) return;
-      const savedPath = await window.slideflow.saveFileDialog({
+      const saved = await window.slideflow.saveFileDialog({
         defaultPath: `${activeDoc.title}.pptx`,
         base64,
         filters: [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }],
       });
-      if (savedPath) {
+      if (saved) {
+        const prevToken = activeDoc.fileToken;
         updateActiveSession((sess) => ({
           ...sess,
           doc: {
             ...sess.doc,
-            filePath: savedPath,
+            filePath: saved.fileName,
+            fileToken: saved.fileToken,
             sourceFormat: 'pptx',
-            readOnlySource: false,
+            readOnlySource: !saved.canWrite,
             dirty: false,
             originalPptxBase64: base64,
           },
         }));
+        if (prevToken && prevToken !== saved.fileToken) {
+          void window.slideflow.revokeFileCapability(prevToken);
+        }
         void window.slideflow.clearRecovery(activeDoc.id);
-        showToast(`Saved "${savedPath.split(/[\\/]/).pop()}"`);
+        showToast(`Saved "${saved.fileName}"`);
       }
     } catch (err) {
       showToast(
@@ -1021,11 +1558,11 @@ export const App: React.FC = () => {
 
   const handleSave = useCallback(async () => {
     if (!window.slideflow) return;
-    if (!activeDoc.filePath || activeDoc.sourceFormat !== 'pptx' || activeDoc.readOnlySource) {
+    if (!activeDoc.fileToken || activeDoc.sourceFormat !== 'pptx' || activeDoc.readOnlySource) {
       await handleSaveAs();
       return;
     }
-    const targetName = activeDoc.filePath.split(/[\\/]/).pop() ?? activeDoc.title;
+    const targetName = activeDoc.filePath?.split(/[\\/]/).pop() ?? activeDoc.title;
     const decision = await window.slideflow.confirmOverwriteOriginal(
       targetName,
       'Original file protection is active. You can save a new .pptx copy or explicitly confirm overwriting the original file.'
@@ -1037,7 +1574,7 @@ export const App: React.FC = () => {
     }
     try {
       const base64 = await exportDocumentToPptxBase64(activeDoc);
-      await window.slideflow.writeFileDirect(activeDoc.filePath, base64);
+      await window.slideflow.writeAuthorizedFile(activeDoc.fileToken, base64);
       updateActiveSession((sess) => ({
         ...sess,
         doc: { ...sess.doc, dirty: false, originalPptxBase64: base64 },
@@ -1048,6 +1585,145 @@ export const App: React.FC = () => {
       showToast(formatFileWriteErrorMessage(err, { action: 'save', fileName: targetName }), 6500);
     }
   }, [activeDoc, handleSaveAs, updateActiveSession, showToast]);
+
+  const applyTeachingSession = useCallback(
+    (parsedSession: TeachingSessionV1, targetDoc: SlideFlowDocument) => {
+      const remapped = remapSessionAnnotationsToDocument(parsedSession, targetDoc);
+      const existingPersistent = annotationStore.getPersistentAll();
+      const targetSlideIds = new Set(targetDoc.slides.map((s) => s.id));
+      const mergedBySlide: Record<string, AnnotationItem[]> = {};
+      for (const [sid, list] of Object.entries(existingPersistent)) {
+        if (!targetSlideIds.has(sid) && sid !== '__whiteboard__') {
+          mergedBySlide[sid] = list;
+        }
+      }
+      for (const [sid, list] of Object.entries(remapped.annotationsBySlide)) {
+        mergedBySlide[sid] = list;
+      }
+
+      annotationStore.loadPersistentState(mergedBySlide, parsedSession.layers);
+      setAnnotationLayers(annotationStore.getLayers());
+      setAnnotationSettings((prev) => ({
+        ...prev,
+        activeLayerId: parsedSession.activeLayerId,
+        mmPerPt: parsedSession.mmPerPt,
+      }));
+      setRadiologyFilter(parsedSession.radiologyFilter);
+      setSplitCompare(parsedSession.splitCompare);
+      setWhiteboard(parsedSession.whiteboard);
+      setAnnotationsVisible(parsedSession.annotationsVisible);
+      setCameraBookmarksBySlide((prev) => ({ ...prev, ...remapped.cameraBookmarks }));
+      if (Object.keys(remapped.calibrationsBySlide).length > 0) {
+        setCalibrationsBySlide((prev) => ({ ...prev, ...remapped.calibrationsBySlide }));
+      }
+      if (parsedSession.teachingCase) {
+        setTeachingCase(parsedSession.teachingCase);
+      }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.doc.id === targetDoc.id
+            ? {
+                ...s,
+                doc: { ...s.doc, bookmarks: remapped.bookmarks },
+                activeSlideIndex: remapped.activeSlideIndex,
+                selectedSlideIds: targetDoc.slides[remapped.activeSlideIndex]
+                  ? [targetDoc.slides[remapped.activeSlideIndex].id]
+                  : [],
+              }
+            : s
+        )
+      );
+      setAnnotationsVersion((v) => v + 1);
+      return remapped;
+    },
+    [annotationStore]
+  );
+
+  const handleSaveTeachingSession = useCallback(async () => {
+    if (!window.slideflow) return;
+    try {
+      const json = buildTeachingSessionSnapshot(activeSession);
+      const base64 = uint8ArrayToBase64(new TextEncoder().encode(json));
+      const saved = await window.slideflow.saveFileDialog({
+        defaultPath: `${activeDoc.title}.sfsession`,
+        base64,
+        filters: [{ name: 'SlideFlow Teaching Session', extensions: ['sfsession'] }],
+      });
+      if (saved) {
+        showToast(`Saved teaching session "${saved.fileName}"`);
+      }
+    } catch (err) {
+      showToast(
+        formatFileWriteErrorMessage(err, {
+          action: 'save',
+          fileName: `${activeDoc.title}.sfsession`,
+        }),
+        6500
+      );
+    }
+  }, [activeDoc.title, activeSession, buildTeachingSessionSnapshot, showToast]);
+
+  const handleLoadTeachingSession = useCallback(async () => {
+    if (!window.slideflow) return;
+    try {
+      const opened = await window.slideflow.openSessionDialog();
+      if (!opened) return;
+      const parsed = parseTeachingSessionJson(opened.json);
+      const remapped = applyTeachingSession(parsed.session, activeDoc);
+      const suffix =
+        remapped.remappedSlides > 0
+          ? ` (${remapped.remappedSlides} slide IDs matched by position)`
+          : '';
+      showToast(`Loaded teaching session "${opened.fileName}"${suffix}`);
+    } catch (err) {
+      showToast(`Failed to load teaching session: ${err instanceof Error ? err.message : String(err)}`, 6500);
+    }
+  }, [activeDoc, applyTeachingSession, showToast]);
+
+  const handleSelectLayer = useCallback((layerId: AnnotationLayerId) => {
+    setAnnotationSettings((prev) => ({ ...prev, activeLayerId: layerId }));
+  }, []);
+
+  const handleToggleLayerVisible = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const updated = annotationStore.toggleLayerVisible(layerId);
+      setAnnotationLayers(updated);
+      setAnnotationsVersion((v) => v + 1);
+    },
+    [annotationStore]
+  );
+
+  const handleToggleLayerLocked = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const updated = annotationStore.toggleLayerLocked(layerId);
+      setAnnotationLayers(updated);
+    },
+    [annotationStore]
+  );
+
+  const handleClearActiveLayer = useCallback(() => {
+    const targetId = whiteboardRef.current.active ? '__whiteboard__' : activeSlide.id;
+    const layerId = annotationSettingsRef.current.activeLayerId;
+    const layerName = annotationLayers.find((l) => l.id === layerId)?.name ?? layerId;
+    if (annotationStore.isLayerLocked(layerId)) {
+      showToast(`Layer "${layerName}" is locked`);
+      return;
+    }
+    if (annotationStore.clearLayerOnSlide(targetId, layerId)) {
+      setAnnotationsVersion((v) => v + 1);
+      showToast(`Cleared "${layerName}" on current slide`);
+    } else {
+      showToast(`No "${layerName}" annotations on this slide`);
+    }
+  }, [activeSlide.id, annotationLayers, annotationStore, showToast]);
+
+  const handleBlockedLockedLayer = useCallback(
+    (layerId: AnnotationLayerId) => {
+      const layerName = annotationLayers.find((l) => l.id === layerId)?.name ?? layerId;
+      showToast(`Layer "${layerName}" is locked — unlock it in Layers to draw`);
+    },
+    [annotationLayers, showToast]
+  );
 
   const handleUndo = useCallback(() => {
     updateActiveSession((sess) => {
@@ -1080,6 +1756,15 @@ export const App: React.FC = () => {
       const clamped = Math.max(0, Math.min(activeDoc.slides.length - 1, index));
       const targetId = activeDoc.slides[clamped]?.id;
       if (!targetId) return;
+
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
+      const navStartMs = performance.now();
+      if (diagnosticsControllerRef.current) {
+        window.requestAnimationFrame(() => {
+          diagnosticsControllerRef.current?.recordSlideNavLatency(performance.now() - navStartMs);
+        });
+      }
 
       updateActiveSession((sess) => {
         let nextSel = [targetId];
@@ -1163,6 +1848,7 @@ export const App: React.FC = () => {
   activeSlideIndexRef.current = activeSession.activeSlideIndex;
   const annotationSettingsRef = useRef(annotationSettings);
   annotationSettingsRef.current = annotationSettings;
+  const updateSplitCompareRef = useRef<(patch: Partial<SplitCompareState>) => void>(() => {});
 
   // Subscribe to multi-display Audience metrics & interactive Smart Board input events
   useEffect(() => {
@@ -1175,23 +1861,58 @@ export const App: React.FC = () => {
     });
     const unsubInput = api.onAudienceInput((ev) => {
       if (ev.type === 'annotation-add') {
-        annotationStore.addItem(ev.item);
-        setAnnotationsVersion((v) => v + 1);
+        const boardItem: AnnotationItem = { ...ev.item, author: 'board' };
+        if (annotationStore.addItem(boardItem)) {
+          if (annotationStore.isLayerVisible(boardItem.layerId ?? 'live-ink')) {
+            queueAnnotationDelta({
+              kind: 'add',
+              slideId: boardItem.slideId,
+              item: boardItem,
+              author: 'board',
+            });
+          }
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-replace-slide') {
-        annotationStore.replaceSlideItems(ev.slideId, ev.items, true);
+        const existingById = new Map(annotationStore.getForSlide(ev.slideId).map((it) => [it.id, it]));
+        const attributed = ev.items.map((it) => {
+          const prev = existingById.get(it.id);
+          return prev ? { ...it, author: prev.author ?? it.author } : { ...it, author: 'board' as const };
+        });
+        annotationStore.replaceSlideItems(ev.slideId, attributed, true, 'board');
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: ev.slideId,
+          items: annotationStore.getVisibleForSlide(ev.slideId),
+          author: 'board',
+        });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'annotation-erase') {
-        if (annotationStore.eraseAtPoint(ev.slideId, ev.pt, ev.radiusPt)) {
+        if (annotationStore.eraseAtPoint(ev.slideId, ev.pt, ev.radiusPt, 'board')) {
+          queueAnnotationDelta({
+            kind: 'replace-slide',
+            slideId: ev.slideId,
+            items: annotationStore.getVisibleForSlide(ev.slideId),
+            author: 'board',
+          });
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'annotation-undo') {
-        annotationStore.undo();
-        setAnnotationsVersion((v) => v + 1);
+        if (annotationStore.undoForOwner('board')) {
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-redo') {
-        annotationStore.redo();
-        setAnnotationsVersion((v) => v + 1);
+        if (annotationStore.redoForOwner('board')) {
+          setAnnotationsVersion((v) => v + 1);
+        }
       } else if (ev.type === 'annotation-clear') {
-        annotationStore.clearSlide(ev.slideId);
+        annotationStore.clearSlide(ev.slideId, 'board');
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: ev.slideId,
+          items: annotationStore.getVisibleForSlide(ev.slideId),
+          author: 'board',
+        });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'viewport') {
         applyViewportAndMirror((vp) =>
@@ -1210,17 +1931,58 @@ export const App: React.FC = () => {
         handleSelectSlideRef.current(ev.index, 'single');
       } else if (ev.type === 'pin-toggle') {
         if (annotationStore.togglePinRevealed(ev.slideId, ev.itemId)) {
+          const toggled = annotationStore.getForSlide(ev.slideId).find((it) => it.id === ev.itemId);
+          if (toggled) {
+            queueAnnotationDelta({
+              kind: 'pin-toggle',
+              slideId: ev.slideId,
+              itemId: ev.itemId,
+              revealed: Boolean(toggled.revealed),
+              author: 'board',
+            });
+          }
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'pointer') {
         handlePointerActivity(ev.kind, ev.pt);
+      } else if (ev.type === 'radiology-filter') {
+        setRadiologyFilter(ev.filter);
+      } else if (ev.type === 'annotations-visible') {
+        setAnnotationsVisible(ev.visible);
+      } else if (ev.type === 'whiteboard-toggle') {
+        setWhiteboard((w) => ({
+          ...w,
+          active: ev.active !== undefined ? ev.active : !w.active,
+        }));
+      } else if (ev.type === 'split-toggle') {
+        updateSplitCompareRef.current({
+          active: ev.active !== undefined ? ev.active : !splitCompareRef.current.active,
+        });
+      } else if (ev.type === 'pins-reveal-all') {
+        const curSlide =
+          activeDocRef.current.slides[activeSlideIndexRef.current] ?? activeDocRef.current.slides[0];
+        const targetId = whiteboardRef.current.active ? '__whiteboard__' : curSlide.id;
+        annotationStore.setAllPinsRevealed(targetId, ev.revealed);
+        queueAnnotationDelta({
+          kind: 'replace-slide',
+          slideId: targetId,
+          items: annotationStore.getVisibleForSlide(targetId),
+          author: 'board',
+        });
+        setAnnotationsVersion((v) => v + 1);
+      } else if (ev.type === 'media-command') {
+        applyBoardMediaCommand(ev.command);
+      } else if (ev.type === 'dicom-window-level') {
+        setDicomWindowLevel(ev.windowLevel);
+      } else if (ev.type === 'dicom-privacy') {
+        setDicomPrivacyMask(ev.maskPatientOverlay);
       }
     });
     return () => {
       unsubMetrics();
       unsubInput();
     };
-  }, [annotationStore, applyViewportAndMirror, handlePointerActivity]);
+  }, [annotationStore, applyBoardMediaCommand, applyViewportAndMirror, handlePointerActivity, queueAnnotationDelta]);
 
   const toggleFavoriteSlide = useCallback(
     (slideId: string) => {
@@ -1264,21 +2026,19 @@ export const App: React.FC = () => {
 
   const handleChangeToolboxPlacement = useCallback(
     (nextPlace: ToolboxPlacementState) => {
-      const next: AppSettings = {
-        ...settings,
+      commitSettingsPatch((prev) => ({
+        ...prev,
         toolbox: {
-          ...settings.toolbox,
+          ...prev.toolbox,
           x: nextPlace.x,
           y: nextPlace.y,
           orientation: nextPlace.orientation,
           compact: nextPlace.compact,
           snappedEdge: nextPlace.snappedEdge,
         },
-      };
-      setSettings(next);
-      void window.slideflow?.saveSettings(next);
+      }));
     },
-    [settings]
+    [commitSettingsPatch]
   );
 
   const handleGestureAction = useCallback(
@@ -1354,6 +2114,7 @@ export const App: React.FC = () => {
     },
     [activeDoc.slides.length, activeSession.activeSlideIndex, updateActiveSplitPane]
   );
+  updateSplitCompareRef.current = updateSplitCompare;
 
   const handlePrimaryViewportChange = useCallback(
     (nextVp: ViewportState) => {
@@ -1691,10 +2452,20 @@ export const App: React.FC = () => {
   const handleTogglePin = useCallback(
     (slideId: string, itemId: string) => {
       if (annotationStore.togglePinRevealed(slideId, itemId)) {
+        const toggled = annotationStore.getForSlide(slideId).find((it) => it.id === itemId);
+        if (toggled && annotationStore.isLayerVisible(toggled.layerId ?? 'quiz-answers')) {
+          queueAnnotationDelta({
+            kind: 'pin-toggle',
+            slideId,
+            itemId,
+            revealed: Boolean(toggled.revealed),
+            author: 'operator',
+          });
+        }
         setAnnotationsVersion((v) => v + 1);
       }
     },
-    [annotationStore]
+    [annotationStore, queueAnnotationDelta]
   );
 
   const handleRevealAllPins = useCallback(
@@ -1711,11 +2482,12 @@ export const App: React.FC = () => {
     (distPt: number) => {
       if (distPt <= 0 || calibrateTargetMm <= 0) return;
       const nextMmPerPt = calibrateTargetMm / distPt;
+      setCalibrationsBySlide((prev) => ({ ...prev, [activeSlide.id]: nextMmPerPt }));
       setAnnotationSettings((prev) => ({ ...prev, mmPerPt: nextMmPerPt, tool: 'ruler' }));
       setCalibratingRuler(false);
       showToast(`Ruler calibrated: ${calibrateTargetMm} mm = ${Math.round(distPt)} pt`);
     },
-    [calibrateTargetMm, showToast]
+    [calibrateTargetMm, activeSlide.id, showToast]
   );
 
   // Cancel smooth camera animation on unmount
@@ -1933,6 +2705,57 @@ export const App: React.FC = () => {
     [commitDocMutation, activeSession.activeSlideIndex]
   );
 
+  const handleInsertMediaFile = useCallback(
+    async (file: FileOpenResult) => {
+      const info = inferMediaMimeType(file.extension || file.fileName);
+      if (!info) {
+        showToast(`Unsupported media format: ${file.fileName}`);
+        return;
+      }
+      const assetId = makeId('medasset');
+      const w = info.mediaKind === 'video' ? 480 : 340;
+      const h = info.mediaKind === 'video' ? 270 : 72;
+      commitDocMutation('Insert Media Clip', (doc) => {
+        const nextAssets = {
+          ...doc.assets,
+          [assetId]: {
+            id: assetId,
+            fileName: file.fileName,
+            mimeType: info.mimeType,
+            dataBase64: file.base64,
+          },
+        };
+        const mediaEl: MediaElement = {
+          id: makeId('med'),
+          type: 'media',
+          mediaKind: info.mediaKind,
+          mediaAssetId: assetId,
+          mimeType: info.mimeType,
+          loop: info.mediaKind === 'video',
+          label: file.fileName,
+          name: file.fileName,
+          x: Math.round((doc.slideWidth - w) / 2),
+          y: Math.round((doc.slideHeight - h) / 2),
+          width: w,
+          height: h,
+          rotation: 0,
+          opacity: 1,
+        };
+        return {
+          ...doc,
+          assets: nextAssets,
+          slides: doc.slides.map((s, idx) =>
+            idx === activeSession.activeSlideIndex
+              ? { ...s, elements: [...s.elements, mediaEl], dirty: true }
+              : s
+          ),
+        };
+      });
+      showToast(`Inserted ${info.mediaKind}: ${file.fileName}`);
+    },
+    [activeSession.activeSlideIndex, commitDocMutation, showToast]
+  );
+
   const handleInsertImageFile = useCallback(
     async (file: FileOpenResult, replaceElementId?: string) => {
       const ext = file.extension.toLowerCase();
@@ -2027,12 +2850,16 @@ export const App: React.FC = () => {
       matchesAction(e, id, keymap, customMap);
 
     const onPointerDownWindow = () => {
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
       if (spaceHeldRef.current) {
         spaceUsedForPanRef.current = true;
       }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
       if (
         hit(e, 'findInPresentation') &&
         !shortcutsOpen &&
@@ -2086,6 +2913,13 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (mode === 'edit') {
           handleUndo();
+        } else if (presenterState.audienceConnected) {
+          if (annotationStore.canUndoForOwner('operator')) {
+            annotationStore.undoForOwner('operator');
+            setAnnotationsVersion((v) => v + 1);
+          } else {
+            handleUndo();
+          }
         } else if (annotationStore.canUndo()) {
           annotationStore.undo();
           setAnnotationsVersion((v) => v + 1);
@@ -2098,6 +2932,13 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (mode === 'edit') {
           handleRedo();
+        } else if (presenterState.audienceConnected) {
+          if (annotationStore.canRedoForOwner('operator')) {
+            annotationStore.redoForOwner('operator');
+            setAnnotationsVersion((v) => v + 1);
+          } else {
+            handleRedo();
+          }
         } else if (annotationStore.canRedo()) {
           annotationStore.redo();
           setAnnotationsVersion((v) => v + 1);
@@ -2725,10 +3566,27 @@ export const App: React.FC = () => {
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const files = [...e.dataTransfer.files];
+      const dicomDropFiles = new Map<string, File>();
+      const dicomManifest: Array<{ fileName: string; sizeBytes: number }> = [];
       for (const f of files) {
         const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+        let isDicomFile = ['dcm', 'dicom', 'ima'].includes(ext);
+        if (!isDicomFile) {
+          const head = new Uint8Array(await f.slice(0, 132).arrayBuffer());
+          isDicomFile = isDicomMagic(head);
+        }
+        if (isDicomFile) {
+          let uniqueName = f.name;
+          let dupIdx = 1;
+          while (dicomDropFiles.has(uniqueName)) {
+            uniqueName = `${dupIdx++}_${f.name}`;
+          }
+          dicomDropFiles.set(uniqueName, f);
+          dicomManifest.push({ fileName: uniqueName, sizeBytes: f.size });
+          continue;
+        }
         const buf = new Uint8Array(await f.arrayBuffer());
-        if (['pptx', 'pptm', 'ppsx', 'ppt', 'pdf'].includes(ext)) {
+        if (['pptx', 'pptm', 'ppsx', 'ppt', 'pdf'].includes(ext) || Boolean(inferMediaMimeType(ext))) {
           const parsed = await loadDocumentFromBytes(buf, { fileName: f.name, extension: ext });
           setSessions((prev) => [
             ...prev,
@@ -2757,8 +3615,47 @@ export const App: React.FC = () => {
           });
         }
       }
+      if (dicomManifest.length > 0) {
+        try {
+          const firstName = dicomManifest[0].fileName;
+          const parsed = await loadDicomStudyFromSource({
+            title: dicomManifest.length === 1 ? firstName : `DICOM Drop (${dicomManifest.length} files)`,
+            fileManifest: dicomManifest,
+            sourceKind: 'blob-backed',
+            readFileBytes: async (fileName) => {
+              const fileObj = dicomDropFiles.get(fileName);
+              if (!fileObj) return null;
+              return new Uint8Array(await fileObj.arrayBuffer());
+            },
+            onRelease: () => {
+              dicomDropFiles.clear();
+            },
+          });
+          setSessions((prev) => [
+            ...prev,
+            {
+              doc: parsed,
+              history: new HistoryManager(),
+              activeSlideIndex: 0,
+              selectedSlideIds: parsed.slides[0] ? [parsed.slides[0].id] : [],
+              selectedElementIds: [],
+            },
+          ]);
+          setActiveDocId(parsed.id);
+          syncSessionSwitch(parsed, 0);
+          setViewport((vp) => {
+            const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
+            liveViewportLatestRef.current = next;
+            return next;
+          });
+          showToast(`Loaded DICOM ${parsed.slides.length} slice(s)`);
+        } catch (err) {
+          dicomDropFiles.clear();
+          showToast(`Failed to open dropped DICOM: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     },
-    [mode, handleInsertImageFile, syncSessionSwitch]
+    [mode, handleInsertImageFile, syncSessionSwitch, showToast]
   );
 
   // Export handler
@@ -2794,8 +3691,10 @@ export const App: React.FC = () => {
             slideIndices: indices,
             scaleFactor: opts.scaleFactor,
             includeAnnotations: opts.includeAnnotations,
-            annotationsBySlide: annotationStore.getAll(),
+            annotationsBySlide: annotationStore.getVisibleAll(),
+            visibleLayerIds,
             layout: opts.layout ?? 'standard',
+            radiologyFilter,
           });
           if (window.slideflow) {
             const out = await window.slideflow.saveFileDialog({
@@ -2810,39 +3709,54 @@ export const App: React.FC = () => {
             }
           }
         } else {
-          let exportedCount = 0;
-          for (const idx of indices) {
-            const slide = activeDoc.slides[idx];
-            const bytes = await exportSlideToImageBytes(
-              activeDoc,
-              idx,
-              opts.format,
-              opts.scaleFactor,
-              opts.includeAnnotations ? annotationStore.getForSlide(slide.id) : undefined
-            );
-            if (window.slideflow) {
-              const out = await window.slideflow.saveFileDialog({
-                defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
-                base64: uint8ArrayToBase64(bytes),
-                filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
-              });
-              if (out) exportedCount += 1;
-            }
+          const needsBatchPdfLease =
+            activeDoc.sourceFormat === 'pdf' &&
+            indices.some((idx) => Boolean(activeDoc.slides[idx]?.pdfPageIndex));
+          const batchPdfLease = needsBatchPdfLease ? acquirePdfLease(activeDoc.id, 'export-batch') : null;
+          if (needsBatchPdfLease && !batchPdfLease) {
+            throw new Error('PDF resources are unavailable or have been released for export');
           }
-          if (exportedCount > 0) {
-            showToast(`Exported ${exportedCount} ${opts.format.toUpperCase()} image(s)`);
+          let exportedCount = 0;
+          try {
+            for (const idx of indices) {
+              const slide = activeDoc.slides[idx];
+              const bytes = await exportSlideToImageBytes(
+                activeDoc,
+                idx,
+                opts.format,
+                opts.scaleFactor,
+                opts.includeAnnotations ? annotationStore.getVisibleForSlide(slide.id) : undefined,
+                { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds }
+              );
+              if (window.slideflow) {
+                const out = await window.slideflow.saveFileDialog({
+                  defaultPath: `${activeDoc.title}_slide_${idx + 1}.${opts.format === 'jpeg' ? 'jpg' : 'png'}`,
+                  base64: uint8ArrayToBase64(bytes),
+                  filters: [{ name: opts.format.toUpperCase(), extensions: [opts.format === 'jpeg' ? 'jpg' : 'png'] }],
+                });
+                if (out) exportedCount += 1;
+              }
+            }
+            if (exportedCount > 0) {
+              showToast(`Exported ${exportedCount} ${opts.format.toUpperCase()} image(s)`);
+            }
+          } finally {
+            await batchPdfLease?.release();
           }
         }
       } catch (err) {
         showToast(formatFileWriteErrorMessage(err, { action: 'export', fileName: activeDoc.title }), 6500);
       }
     },
-    [activeDoc, activeSession, annotationStore, showToast]
+    [activeDoc, activeSession, annotationStore, radiologyFilter, showToast, visibleLayerIds]
   );
 
   return (
     <div
       className={controlsModes.smartBoard.largeTouchUi ? 'sf-large-touch-ui' : undefined}
+      data-studio-doc-id={activeDoc.id}
+      data-studio-slide-count={activeDoc.slides.length}
+      data-audience-dicom-phase={audienceDicomSyncStatus?.phase ?? 'idle'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDropOnApp}
       style={{
@@ -2888,8 +3802,17 @@ export const App: React.FC = () => {
         }}
         onCloseDocTab={(id) => {
           if (sessions.length <= 1) return;
+          const closingSession = sessions.find((s) => s.doc.id === id);
           const remaining = sessions.filter((s) => s.doc.id !== id);
           setSessions(remaining);
+          if (closingSession) {
+            releaseDocRuntimeResources(closingSession.doc);
+          } else {
+            sharedThumbnailService.invalidateDoc(id);
+          }
+          if (closingSession?.doc.fileToken) {
+            void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
+          }
           if (activeDocId === id) {
             const next = remaining[0];
             setActiveDocId(next.doc.id);
@@ -2903,13 +3826,23 @@ export const App: React.FC = () => {
         }}
         onNewDeck={handleNewBlankDoc}
         onOpenFile={() => void handleOpenFileDialog()}
-        onOpenRecentOrSample={async (filePath) => {
+        onOpenDicomFolder={() => void handleOpenDicomFolder()}
+        onOpenRecent={async (recentId) => {
           if (!window.slideflow) return;
           try {
-            const res = await window.slideflow.readFileByPath(filePath);
+            const res = await window.slideflow.openRecentFile(recentId);
             await openFileResult(res);
           } catch (err) {
-            showToast(`Could not open file: ${err instanceof Error ? err.message : String(err)}`);
+            showToast(`Could not open recent file: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }}
+        onOpenSample={async (sampleName) => {
+          if (!window.slideflow) return;
+          try {
+            const res = await window.slideflow.openSampleFile(sampleName);
+            await openFileResult(res);
+          } catch (err) {
+            showToast(`Could not open sample file: ${err instanceof Error ? err.message : String(err)}`);
           }
         }}
         onImportSlides={async () => {
@@ -2920,21 +3853,30 @@ export const App: React.FC = () => {
             fileName: res.fileName,
             extension: res.extension,
           });
-          commitDocMutation('Import Slides', (doc) =>
-            insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
-          );
-          showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+          try {
+            commitDocMutation('Import Slides', (doc) =>
+              insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
+            );
+            showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+          } finally {
+            if (imported.sourceFormat === 'pdf') {
+              sharedThumbnailService.invalidateDoc(imported.id);
+              void releasePdfBundle(imported.id);
+            }
+          }
         }}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
+        onSaveTeachingSession={() => void handleSaveTeachingSession()}
+        onLoadTeachingSession={() => void handleLoadTeachingSession()}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onChangeMode={handleChangeMode}
         onToggleTheme={() => {
-          const nextTheme: 'dark' | 'light' = settings.theme === 'dark' ? 'light' : 'dark';
-          const next = { ...settings, theme: nextTheme };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({
+            ...prev,
+            theme: prev.theme === 'dark' ? 'light' : 'dark',
+          }));
         }}
         onOpenExport={() => setExportOpen(true)}
         onPrint={() => void window.slideflow?.printCurrentWindow()}
@@ -2968,6 +3910,12 @@ export const App: React.FC = () => {
           const res = await window.slideflow.openImageDialog();
           if (res) await handleInsertImageFile(res);
           setEditTool('select');
+        }}
+        onInsertMedia={async () => {
+          if (!window.slideflow) return;
+          const res = await window.slideflow.openMediaDialog();
+          if (res) await handleInsertMediaFile(res);
+          setMode('reading');
         }}
         onInsertShape={(kind: ShapeKind) => {
           const el = createShapeElement(kind, 220, 150, 220, 140, activeDoc.theme.colors.accent1, activeDoc.theme.colors.dk2);
@@ -3104,9 +4052,7 @@ export const App: React.FC = () => {
           }
         }}
         onUpdateGridSettings={(patch) => {
-          const next = { ...settings, grid: { ...settings.grid, ...patch } };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({ ...prev, grid: { ...prev.grid, ...patch } }));
         }}
         onSetZoomPercent={(pct) =>
           applyViewportAndMirror((vp) => zoomAtPoint(vp, percentToZoom(pct), vp.viewportWidth / 2, vp.viewportHeight / 2))
@@ -3142,6 +4088,8 @@ export const App: React.FC = () => {
         onToggleShortcutHints={toggleShortcutHints}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenSlideBrowser={() => setSlideBrowserOpen(true)}
+        teachingCaseOpen={teachingCaseOpen}
+        onToggleTeachingCase={() => setTeachingCaseOpen((v) => !v)}
         onOpenSearch={() => {
           setSearchBarOpen(true);
           setSearchFocusTrigger((v) => v + 1);
@@ -3170,8 +4118,16 @@ export const App: React.FC = () => {
             viewport={viewport}
             onViewportChange={handlePrimaryViewportChange}
             onLiveViewportChange={sendLiveViewportToAudience}
-            annotationsBySlide={annotationStore.getAll()}
+            annotationsBySlide={visibleAnnotationsBySlide}
             annotationStore={annotationStore}
+            annotationLayers={annotationLayers}
+            onSelectLayer={handleSelectLayer}
+            onToggleLayerVisible={handleToggleLayerVisible}
+            onToggleLayerLocked={handleToggleLayerLocked}
+            onClearActiveLayer={handleClearActiveLayer}
+            onBlockedLockedLayer={handleBlockedLockedLayer}
+            mediaStates={mediaStates}
+            onMediaCommand={handleMediaCommand}
             annotationSettings={annotationSettings}
             onChangeAnnotationSettings={handleChangeAnnotationSettings}
             onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -3181,16 +4137,29 @@ export const App: React.FC = () => {
             toolboxPlacement={toolboxPlacement}
             onChangeToolboxPlacement={handleChangeToolboxPlacement}
             onChangeSmartBoardSettings={(patch) => {
-              const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-              setSettings(next);
-              void window.slideflow?.saveSettings(next);
+              commitSettingsPatch((prev) => ({
+                ...prev,
+                smartBoard: { ...prev.smartBoard, ...patch },
+              }));
             }}
             radiologyFilter={radiologyFilter}
             onRadiologyFilterChange={setRadiologyFilter}
+            dicomWindowLevel={dicomWindowLevel}
+            onDicomWindowLevelChange={setDicomWindowLevel}
+            dicomPrivacyMask={dicomPrivacyMask}
+            onToggleDicomPrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+            onExportAnonymizedDicom={() => void handleExportAnonymizedDicom()}
             toolbarVisible={toolbarVisible}
             onToggleToolbarVisible={() => setToolbarVisible((v) => !v)}
             mirrorMode={displayPrefs.mirrorMode}
             onToggleMirrorMode={toggleMirrorMode}
+            controlAuthority={displayPrefs.controlAuthority ?? 'shared'}
+            onChangeControlAuthority={(nextMode: ControlAuthorityMode) => {
+              const next = { ...displayPrefs, controlAuthority: nextMode };
+              setDisplayPrefs(next);
+              setPresenterState((p) => ({ ...p, controlAuthority: nextMode }));
+              void window.slideflow?.setDisplayPreferences({ controlAuthority: nextMode });
+            }}
             showAudienceFrame={settings.showAudienceFrame}
             onToggleAudienceFrame={toggleAudienceBox}
             audienceAspectRatio={audienceAspectRatio}
@@ -3255,7 +4224,9 @@ export const App: React.FC = () => {
             onToggleAudienceWindow={async (windowed) => {
               if (!window.slideflow) return;
               await window.slideflow.openAudienceWindow(windowed);
+              wasAudienceConnectedRef.current = false;
               setPresenterState((p) => ({ ...p, audienceConnected: true, windowedAudience: windowed }));
+              setAudienceSyncNonce((n) => n + 1);
             }}
             onOpenDisplays={() => setDisplaysOpen(true)}
             onEndPresentation={() => void handleEndPresentation()}
@@ -3274,28 +4245,43 @@ export const App: React.FC = () => {
           />
         </div>
       ) : mode === 'smartboard' ? (
-        <SmartBoardWorkspace
+        <React.Suspense fallback={null}>
+          <SmartBoardWorkspace
           doc={activeDoc}
           slideIndex={activeSession.activeSlideIndex}
           renderer={renderer}
           viewport={viewport}
           onViewportChange={handlePrimaryViewportChange}
           onLiveViewportChange={sendLiveViewportToAudience}
-          annotationsBySlide={annotationStore.getAll()}
+          annotationsBySlide={visibleAnnotationsBySlide}
           annotationStore={annotationStore}
+          annotationLayers={annotationLayers}
+          onSelectLayer={handleSelectLayer}
+          onToggleLayerVisible={handleToggleLayerVisible}
+          onToggleLayerLocked={handleToggleLayerLocked}
+          onClearActiveLayer={handleClearActiveLayer}
+          onBlockedLockedLayer={handleBlockedLockedLayer}
+          mediaStates={mediaStates}
+          onMediaCommand={handleMediaCommand}
           annotationSettings={annotationSettings}
           onChangeAnnotationSettings={handleChangeAnnotationSettings}
           onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
           smartBoardSettings={settings.smartBoard}
           onChangeSmartBoardSettings={(patch) => {
-            const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-            setSettings(next);
-            void window.slideflow?.saveSettings(next);
+            commitSettingsPatch((prev) => ({
+              ...prev,
+              smartBoard: { ...prev.smartBoard, ...patch },
+            }));
           }}
           gestureSettings={settings.gestures}
           onGestureAction={handleGestureAction}
           radiologyFilter={radiologyFilter}
           onRadiologyFilterChange={setRadiologyFilter}
+          dicomWindowLevel={dicomWindowLevel}
+          onDicomWindowLevelChange={setDicomWindowLevel}
+          dicomPrivacyMask={dicomPrivacyMask}
+          onToggleDicomPrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+          onExportAnonymizedDicom={() => void handleExportAnonymizedDicom()}
           whiteboard={whiteboard}
           onToggleWhiteboard={toggleWhiteboard}
           onChangeWhiteboardTheme={(theme) => setWhiteboard((w) => ({ ...w, theme }))}
@@ -3342,7 +4328,8 @@ export const App: React.FC = () => {
           onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
           onSwapSplitPanes={handleSwapSplitPanes}
           onNotify={showToast}
-        />
+          />
+        </React.Suspense>
       ) : (
         /* READING OR EDIT MODE WORKSPACE */
         <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
@@ -3355,7 +4342,7 @@ export const App: React.FC = () => {
               renderer={renderer}
               activeSlideIndex={activeSession.activeSlideIndex}
               selectedSlideIds={activeSession.selectedSlideIds}
-              annotationsBySlide={annotationStore.getAll()}
+              annotationsBySlide={visibleAnnotationsBySlide}
               onSelectSlide={handleSelectSlide}
               onAddSlide={(layout: SlideLayoutKind) => {
                 let insertedIdx = activeSession.activeSlideIndex + 1;
@@ -3428,10 +4415,17 @@ export const App: React.FC = () => {
                   fileName: res.fileName,
                   extension: res.extension,
                 });
-                commitDocMutation('Import Slides', (doc) =>
-                  insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
-                );
-                showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+                try {
+                  commitDocMutation('Import Slides', (doc) =>
+                    insertClonedSlidesFromSource(doc, imported.slides, imported, activeSession.activeSlideIndex + 1).doc
+                  );
+                  showToast(`Imported ${imported.slides.length} slide(s) from ${res.fileName}`);
+                } finally {
+                  if (imported.sourceFormat === 'pdf') {
+                    sharedThumbnailService.invalidateDoc(imported.id);
+                    void releasePdfBundle(imported.id);
+                  }
+                }
               }}
               onCreateSection={(name, slideIds) => {
                 commitDocMutation('Create Section', (doc) => createSectionAtSlide(doc, name, slideIds));
@@ -3566,23 +4560,71 @@ export const App: React.FC = () => {
 
                 {splitCompare.active && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                    <span className="sf-badge sf-badge-emerald">1x2 Split View</span>
-                    <span className="sf-badge sf-badge-primary">
-                      Active: {activeSplitPane === 'compare' ? 'Right Pane' : 'Left Pane'}
+                    <span className="sf-badge sf-badge-emerald">
+                      {splitCompare.layout === '2x2' ? '2×2 Compare' : '1×2 Compare'}
                     </span>
+                    <button
+                      type="button"
+                      className={`sf-btn ${splitCompare.layout === '2x2' ? 'sf-btn-primary' : ''}`}
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={() =>
+                        updateSplitCompare({
+                          layout: splitCompare.layout === '2x2' ? '1x2' : '2x2',
+                          extraSlideIndices: splitCompare.extraSlideIndices ?? [
+                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 1)),
+                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 2)),
+                          ],
+                        })
+                      }
+                      title="Toggle 1×2 Side-by-Side or 2×2 Clinical Quad Grid"
+                    >
+                      <span>{splitCompare.layout === '2x2' ? '2×2 Grid' : '1×2 Split'}</span>
+                    </button>
+                    {sessions.length > 1 && (
+                      <select
+                        className="sf-select"
+                        aria-label="Compare document"
+                        value={compareDoc.id}
+                        onChange={(e) =>
+                          updateSplitCompare({
+                            compareDocId: e.target.value === activeDoc.id ? null : e.target.value,
+                            compareSlideIndex: 0,
+                          })
+                        }
+                        style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 145 }}
+                      >
+                        {sessions.map((s) => (
+                          <option key={s.doc.id} value={s.doc.id}>
+                            Doc: {s.doc.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       className="sf-select"
                       aria-label="Compare slide"
-                      value={splitCompare.compareSlideIndex}
+                      value={Math.min(Math.max(0, compareDoc.slides.length - 1), splitCompare.compareSlideIndex)}
                       onChange={(e) => updateSplitCompare({ compareSlideIndex: Number(e.target.value) })}
-                      style={{ height: 24, fontSize: 11, padding: '0 6px' }}
+                      style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 170 }}
                     >
-                      {activeDoc.slides.map((s, idx) => (
+                      {compareDoc.slides.map((s, idx) => (
                         <option key={s.id} value={idx}>
-                          Compare: Slide {idx + 1} — {s.title || `Slide ${idx + 1}`}
+                          Compare: {idx + 1}. {s.title || `Slide ${idx + 1}`}
                         </option>
                       ))}
                     </select>
+                    {activeSlide.dicomMeta && compareDoc.slides.some((s) => Boolean(s.dicomMeta)) && (
+                      <button
+                        type="button"
+                        className={`sf-btn ${splitCompare.patientSpaceLock ? 'sf-btn-primary' : ''}`}
+                        aria-pressed={Boolean(splitCompare.patientSpaceLock)}
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => updateSplitCompare({ patientSpaceLock: !splitCompare.patientSpaceLock })}
+                        title="Lock compare slice to nearest DICOM anatomical Z location"
+                      >
+                        <span>Z-Lock</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`sf-btn ${splitCompare.linkZoomPan ? 'sf-btn-primary' : ''}`}
@@ -3637,18 +4679,60 @@ export const App: React.FC = () => {
                 )}
               </div>
             )}
+            {activeDoc.sourceFormat === 'dicom' && !whiteboard.active && (
+              <DicomToolbarStrip
+                doc={activeDoc}
+                slideIndex={activeSession.activeSlideIndex}
+                windowLevel={dicomWindowLevel}
+                onChangeWindowLevel={setDicomWindowLevel}
+                privacyMask={dicomPrivacyMask}
+                onTogglePrivacyMask={() => setDicomPrivacyMask((v) => !v)}
+                onJumpToSlide={(idx) => handleSelectSlide(idx, 'single')}
+                onExportAnonymized={() => void handleExportAnonymizedDicom()}
+                mprActive={mprOpen}
+                onToggleMpr={() => setMprOpen((v) => !v)}
+              />
+            )}
+            {mprOpen && activeDoc.sourceFormat === 'dicom' && mode === 'reading' ? (
+              <React.Suspense fallback={null}>
+                <MprViewer
+                  doc={activeDoc}
+                  activeSlideIndex={activeSession.activeSlideIndex}
+                  windowLevel={dicomWindowLevel}
+                  onChangeWindowLevel={setDicomWindowLevel}
+                  onExitMpr={() => setMprOpen(false)}
+                />
+              </React.Suspense>
+            ) : (
             <div
               ref={splitContainerRef}
-              style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}
+              style={{
+                display: splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2' ? 'grid' : 'flex',
+                ...(splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2'
+                  ? {
+                      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                      gridTemplateRows: 'minmax(0, 1fr) minmax(0, 1fr)',
+                      gap: 2,
+                      background: 'var(--border-subtle)',
+                    }
+                  : {}),
+                flex: 1,
+                minHeight: 0,
+                position: 'relative',
+              }}
             >
               <div
                 data-split-pane="primary"
                 onPointerDownCapture={() => updateActiveSplitPane('primary')}
                 className={splitCompare.active && mode !== 'edit' && activeSplitPane === 'primary' ? 'sf-pane-active-ring' : undefined}
                 style={{
-                  flex: splitCompare.active && mode !== 'edit' ? '0 0 auto' : 1,
-                  width: splitCompare.active && mode !== 'edit' ? `${controlsModes.layout.splitRatio * 100}%` : undefined,
+                  flex: splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2' ? '0 0 auto' : 1,
+                  width:
+                    splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2'
+                      ? `${controlsModes.layout.splitRatio * 100}%`
+                      : undefined,
                   minWidth: 0,
+                  minHeight: 0,
                   position: 'relative',
                   display: 'flex',
                 }}
@@ -3661,12 +4745,16 @@ export const App: React.FC = () => {
                   viewport={viewport}
                   onViewportChange={handlePrimaryViewportChange}
                   onLiveViewportChange={sendLiveViewportToAudience}
-                  annotations={annotationStore.getForSlide(whiteboard.active ? '__whiteboard__' : activeSlide.id)}
+                  annotations={visibleAnnotationsBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id] ?? []}
                   annotationStore={annotationStore}
                   annotationSettings={annotationSettings}
                   onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+                  onBlockedLockedLayer={handleBlockedLockedLayer}
                   radiologyFilter={radiologyFilter}
                   onRadiologyFilterChange={setRadiologyFilter}
+                  dicomWindowLevel={dicomWindowLevel}
+                  onDicomWindowLevelChange={setDicomWindowLevel}
+                  dicomPrivacyMask={dicomPrivacyMask}
                   laserPoint={presenterState.laserPoint}
                   spotlightPoint={presenterState.spotlightPoint}
                   magnifierPoint={presenterState.magnifierPoint}
@@ -3709,6 +4797,16 @@ export const App: React.FC = () => {
                   whiteboard={whiteboard}
                   cineScrollMode={cineScrollMode}
                   calibratingRuler={calibratingRuler}
+                  onAnnotationAdded={(item) => {
+                    if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
+                      queueAnnotationDelta({
+                        kind: 'add',
+                        slideId: item.slideId,
+                        item,
+                        author: 'operator',
+                      });
+                    }
+                  }}
                   onTogglePin={handleTogglePin}
                   onCompleteCalibrationLine={handleCompleteCalibrationLine}
                   onAdjustPointerSize={adjustPointerSize}
@@ -3724,33 +4822,48 @@ export const App: React.FC = () => {
                   canNextSlide={
                     activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
                   }
+                  mediaStates={mediaStates}
+                  onMediaCommand={handleMediaCommand}
                 />
               </div>
 
               {splitCompare.active && mode !== 'edit' && (() => {
-                const compareIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
-                const compareSlide = activeDoc.slides[compareIdx] ?? activeSlide;
+                const compareIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
+                const compareSlide = compareDoc.slides[compareIdx] ?? activeSlide;
+                const isQuad = splitCompare.layout === '2x2';
+                const extraIdxA = Math.max(
+                  0,
+                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[0] ?? compareIdx)
+                );
+                const extraIdxB = Math.max(
+                  0,
+                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[1] ?? compareIdx)
+                );
+                const extraSlideA = compareDoc.slides[extraIdxA] ?? compareSlide;
+                const extraSlideB = compareDoc.slides[extraIdxB] ?? compareSlide;
                 return (
                   <>
-                    <PanelResizer
-                      className="sf-split-resizer"
-                      touchExpanded={controlsModes.smartBoard.largeTouchUi}
-                      showGrip
-                      ariaLabel="Resize Split View panes"
-                      onResize={(dx) => {
-                        const rect = splitContainerRef.current?.getBoundingClientRect();
-                        const totalW = rect?.width || 1000;
-                        const deltaRatio = dx / Math.max(240, totalW);
-                        setControlsModes((prev) =>
-                          patchControlsModes(prev, {
-                            layout: {
-                              splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
-                            },
-                          })
-                        );
-                      }}
-                      onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
-                    />
+                    {!isQuad && (
+                      <PanelResizer
+                        className="sf-split-resizer"
+                        touchExpanded={controlsModes.smartBoard.largeTouchUi}
+                        showGrip
+                        ariaLabel="Resize Split View panes"
+                        onResize={(dx) => {
+                          const rect = splitContainerRef.current?.getBoundingClientRect();
+                          const totalW = rect?.width || 1000;
+                          const deltaRatio = dx / Math.max(240, totalW);
+                          setControlsModes((prev) =>
+                            patchControlsModes(prev, {
+                              layout: {
+                                splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
+                              },
+                            })
+                          );
+                        }}
+                        onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
+                      />
+                    )}
                     <div
                       data-split-pane="compare"
                       onPointerDownCapture={() => updateActiveSplitPane('compare')}
@@ -3758,9 +4871,10 @@ export const App: React.FC = () => {
                       style={{
                         flex: 1,
                         minWidth: 0,
+                        minHeight: 0,
                         position: 'relative',
                         display: 'flex',
-                        borderLeft: '1px solid var(--border-strong)',
+                        borderLeft: isQuad ? undefined : '1px solid var(--border-strong)',
                       }}
                     >
                       <div
@@ -3773,26 +4887,40 @@ export const App: React.FC = () => {
                           pointerEvents: 'none',
                         }}
                       >
-                        Compare: Slide {compareIdx + 1}
+                        {compareDoc.id !== activeDoc.id ? `${compareDoc.title} · ` : ''}Compare: {compareIdx + 1}
                       </div>
                       <SlideCanvas
-                        doc={activeDoc}
+                        doc={compareDoc}
                         slide={compareSlide}
                         mode="reading"
                         renderer={renderer}
                         viewport={compareViewport}
                         onViewportChange={handleCompareViewportChange}
-                        annotations={annotationStore.getForSlide(compareSlide.id)}
+                        annotations={visibleAnnotationsBySlide[compareSlide.id] ?? []}
                         annotationStore={annotationStore}
                         annotationSettings={annotationSettings}
                         onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
+                        onBlockedLockedLayer={handleBlockedLockedLayer}
                         radiologyFilter={radiologyFilter}
+                        dicomWindowLevel={dicomWindowLevel}
+                        onDicomWindowLevelChange={setDicomWindowLevel}
+                        dicomPrivacyMask={dicomPrivacyMask}
                         hideAnnotations={!annotationsVisible}
                         cineScrollMode={cineScrollMode}
+                        onAnnotationAdded={(item) => {
+                          if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
+                            queueAnnotationDelta({
+                              kind: 'add',
+                              slideId: item.slideId,
+                              item,
+                              author: 'operator',
+                            });
+                          }
+                        }}
                         onTogglePin={handleTogglePin}
                         onNextSlide={() =>
                           updateSplitCompare({
-                            compareSlideIndex: Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
+                            compareSlideIndex: Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
                           })
                         }
                         onPrevSlide={() =>
@@ -3808,13 +4936,86 @@ export const App: React.FC = () => {
                         quickOverlayStrokes={quickInkBySlide[compareSlide.id]}
                         onAddQuickOverlayStroke={(stroke) => handleAddQuickOverlayStroke(compareSlide.id, stroke)}
                         canPrevSlide={compareIdx > 0}
-                        canNextSlide={compareIdx < activeDoc.slides.length - 1}
+                        mediaStates={mediaStates}
+                        onMediaCommand={handleMediaCommand}
+                        canNextSlide={compareIdx < compareDoc.slides.length - 1}
                       />
                     </div>
+                    {isQuad && (
+                      <>
+                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
+                            <select
+                              className="sf-select"
+                              aria-label="Quad pane 3 slide"
+                              value={extraIdxA}
+                              onChange={(e) =>
+                                updateSplitCompare({ extraSlideIndices: [Number(e.target.value), extraIdxB] })
+                              }
+                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
+                            >
+                              {compareDoc.slides.map((s, idx) => (
+                                <option key={s.id} value={idx}>
+                                  Pane 3: {idx + 1}. {s.title || `Slide ${idx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <SlideCanvas
+                            doc={compareDoc}
+                            slide={extraSlideA}
+                            mode="reading"
+                            renderer={renderer}
+                            viewport={compareViewport}
+                            onViewportChange={handleCompareViewportChange}
+                            annotations={visibleAnnotationsBySlide[extraSlideA.id] ?? []}
+                            radiologyFilter={radiologyFilter}
+                            dicomWindowLevel={dicomWindowLevel}
+                            dicomPrivacyMask={dicomPrivacyMask}
+                            hideAnnotations={!annotationsVisible}
+                            readOnly
+                          />
+                        </div>
+                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
+                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
+                            <select
+                              className="sf-select"
+                              aria-label="Quad pane 4 slide"
+                              value={extraIdxB}
+                              onChange={(e) =>
+                                updateSplitCompare({ extraSlideIndices: [extraIdxA, Number(e.target.value)] })
+                              }
+                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
+                            >
+                              {compareDoc.slides.map((s, idx) => (
+                                <option key={s.id} value={idx}>
+                                  Pane 4: {idx + 1}. {s.title || `Slide ${idx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <SlideCanvas
+                            doc={compareDoc}
+                            slide={extraSlideB}
+                            mode="reading"
+                            renderer={renderer}
+                            viewport={compareViewport}
+                            onViewportChange={handleCompareViewportChange}
+                            annotations={visibleAnnotationsBySlide[extraSlideB.id] ?? []}
+                            radiologyFilter={radiologyFilter}
+                            dicomWindowLevel={dicomWindowLevel}
+                            dicomPrivacyMask={dicomPrivacyMask}
+                            hideAnnotations={!annotationsVisible}
+                            readOnly
+                          />
+                        </div>
+                      </>
+                    )}
                   </>
                 );
               })()}
             </div>
+            )}
 
             {/* Optional Quick Laser / Annotation Overlay Bar (default OFF) */}
             {mode !== 'edit' && controlsModes.smartBoard.quickOverlayEnabled && (
@@ -3891,10 +5092,10 @@ export const App: React.FC = () => {
 
             {/* Optional Ergonomic Dockable Quick Dock (default OFF) */}
             {mode !== 'edit' && controlsModes.smartBoard.quickDockEnabled && (() => {
-              const cmpIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex));
+              const cmpIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
               const isCmpActive = splitCompare.active && activeSplitPane === 'compare';
               const targetInkSlideId = isCmpActive
-                ? activeDoc.slides[cmpIdx]?.id ?? activeSlide.id
+                ? compareDoc.slides[cmpIdx]?.id ?? activeSlide.id
                 : whiteboard.active
                 ? '__whiteboard__'
                 : activeSlide.id;
@@ -3914,7 +5115,7 @@ export const App: React.FC = () => {
                   }
                   canNextSlide={
                     isCmpActive
-                      ? cmpIdx < activeDoc.slides.length - 1
+                      ? cmpIdx < compareDoc.slides.length - 1
                       : activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
                   }
                   onPrevSlide={() => {
@@ -3927,7 +5128,7 @@ export const App: React.FC = () => {
                   onNextSlide={() => {
                     if (isCmpActive) {
                       updateSplitCompare({
-                        compareSlideIndex: Math.min(activeDoc.slides.length - 1, cmpIdx + 1),
+                        compareSlideIndex: Math.min(compareDoc.slides.length - 1, cmpIdx + 1),
                       });
                     } else {
                       stepSlideRelative(1);
@@ -3961,14 +5162,30 @@ export const App: React.FC = () => {
                 onChangePlacement={handleChangeToolboxPlacement}
                 settings={annotationSettings}
                 onChange={handleChangeAnnotationSettings}
-                canUndo={annotationStore.canUndo()}
-                canRedo={annotationStore.canRedo()}
+                canUndo={
+                  presenterState.audienceConnected
+                    ? annotationStore.canUndoForOwner('operator')
+                    : annotationStore.canUndo()
+                }
+                canRedo={
+                  presenterState.audienceConnected
+                    ? annotationStore.canRedoForOwner('operator')
+                    : annotationStore.canRedo()
+                }
                 onUndo={() => {
-                  annotationStore.undo();
+                  if (presenterState.audienceConnected) {
+                    annotationStore.undoForOwner('operator');
+                  } else {
+                    annotationStore.undo();
+                  }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onRedo={() => {
-                  annotationStore.redo();
+                  if (presenterState.audienceConnected) {
+                    annotationStore.redoForOwner('operator');
+                  } else {
+                    annotationStore.redo();
+                  }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onClearSlide={() => {
@@ -3977,9 +5194,10 @@ export const App: React.FC = () => {
                 }}
                 smartBoardSettings={settings.smartBoard}
                 onChangeSmartBoardSettings={(patch) => {
-                  const next = { ...settings, smartBoard: { ...settings.smartBoard, ...patch } };
-                  setSettings(next);
-                  void window.slideflow?.saveSettings(next);
+                  commitSettingsPatch((prev) => ({
+                    ...prev,
+                    smartBoard: { ...prev.smartBoard, ...patch },
+                  }));
                 }}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={setRadiologyFilter}
@@ -4010,11 +5228,53 @@ export const App: React.FC = () => {
                 cameraBookmarks={cameraBookmarksBySlide[activeSlide.id] ?? []}
                 onSaveCameraBookmark={saveCameraBookmark}
                 onJumpCameraBookmark={jumpCameraBookmark}
+                layers={annotationLayers}
+                activeLayerId={annotationSettings.activeLayerId}
+                onSelectLayer={handleSelectLayer}
+                onToggleLayerVisible={handleToggleLayerVisible}
+                onToggleLayerLocked={handleToggleLayerLocked}
+                onClearActiveLayer={handleClearActiveLayer}
                 keymap={keymap}
                 showShortcutHints={settings.showShortcutHints}
               />
             )}
           </main>
+
+          {teachingCaseOpen && (
+            <React.Suspense fallback={null}>
+              <TeachingCasePanel
+              teachingCase={teachingCase}
+              currentSlideIndex={activeSession.activeSlideIndex}
+              onChange={setTeachingCase}
+              onCaptureSnapshot={(label) => {
+                const snapId = makeId('snap');
+                setTeachingCase((prev) => ({
+                  ...prev,
+                  snapshots: [
+                    ...prev.snapshots,
+                    {
+                      id: snapId,
+                      label,
+                      slideIndex: activeSession.activeSlideIndex,
+                      windowLevel: dicomWindowLevel ? { ...dicomWindowLevel } : null,
+                      createdAt: Date.now(),
+                    },
+                  ],
+                }));
+                showToast(`Saved case snapshot "${label}"`);
+              }}
+              onJumpToSnapshot={(snapId) => {
+                const snap = teachingCase.snapshots.find((s) => s.id === snapId);
+                if (!snap) return;
+                handleSelectSlide(snap.slideIndex, 'single');
+                if (snap.windowLevel) {
+                  setDicomWindowLevel({ ...snap.windowLevel });
+                }
+              }}
+              onClose={() => setTeachingCaseOpen(false)}
+              />
+            </React.Suspense>
+          )}
 
           {rightPanelOpen && (
             <>
@@ -4288,7 +5548,7 @@ export const App: React.FC = () => {
         focusTrigger={searchFocusTrigger}
         doc={activeDoc}
         activeSlideIndex={activeSession.activeSlideIndex}
-        annotationsBySlide={annotationStore.getAll()}
+        annotationsBySlide={visibleAnnotationsBySlide}
         annotationVersion={annotationsVersion}
         shortcutHint={formatShortcut(keymap.findInPresentation)}
         onClose={() => {
@@ -4310,7 +5570,7 @@ export const App: React.FC = () => {
         doc={activeDoc}
         renderer={renderer}
         activeSlideIndex={activeSession.activeSlideIndex}
-        annotationsBySlide={annotationStore.getAll()}
+        annotationsBySlide={visibleAnnotationsBySlide}
         onClose={() => setSlideBrowserOpen(false)}
         onSelectLiveSlide={(idx) => handleSelectSlide(idx, 'single')}
         onToggleFavorite={toggleFavoriteSlide}
@@ -4345,11 +5605,16 @@ export const App: React.FC = () => {
         onUpdatePrefs={async (patch) => {
           const next = { ...displayPrefs, ...patch };
           setDisplayPrefs(next);
-          if (patch.mirrorMode !== undefined || patch.interactiveDisplayIds !== undefined) {
+          if (
+            patch.mirrorMode !== undefined ||
+            patch.interactiveDisplayIds !== undefined ||
+            patch.controlAuthority !== undefined
+          ) {
             setPresenterState((p) => ({
               ...p,
               mirrorMode: patch.mirrorMode ?? p.mirrorMode,
               interactiveDisplayIds: patch.interactiveDisplayIds ?? p.interactiveDisplayIds,
+              controlAuthority: patch.controlAuthority ?? p.controlAuthority,
             }));
           }
           if (window.slideflow) {
@@ -4362,6 +5627,7 @@ export const App: React.FC = () => {
         open={settingsOpen}
         initialTab={settingsInitialTab}
         settings={settings}
+        diagnosticsEnabled={diagnosticsEnabled}
         updateState={updateState}
         onCheckForUpdates={() => {
           void window.slideflow?.checkForUpdates?.();
@@ -4381,10 +5647,23 @@ export const App: React.FC = () => {
         onOpenUpdateReleasePage={() => {
           void window.slideflow?.openUpdateReleasePage?.();
         }}
+        onMarkFreezeIncident={async () => {
+          const inc = await window.slideflow?.markDiagnosticIncident?.('Marked manually from Settings');
+          if (inc) {
+            showToast(`Marked freeze incident (${inc.incidentId}) locally.`, 4000);
+          }
+        }}
+        onExportDiagnostics={async () => {
+          const res = await window.slideflow?.exportDiagnosticsBundle?.();
+          if (res?.ok) {
+            showToast(`Exported redacted diagnostics (${res.incidentCount} incidents).`, 5000);
+          } else {
+            showToast(res?.message || 'Diagnostics export unavailable.', 4000);
+          }
+        }}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={(next) => {
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          persistSettings(next);
         }}
       />
 
@@ -4397,9 +5676,7 @@ export const App: React.FC = () => {
         gestures={settings.gestures}
         onToggleShortcutHints={toggleShortcutHints}
         onUpdateCustomShortcuts={(nextCustom) => {
-          const next = { ...settings, customShortcuts: nextCustom };
-          setSettings(next);
-          void window.slideflow?.saveSettings(next);
+          commitSettingsPatch((prev) => ({ ...prev, customShortcuts: nextCustom }));
         }}
         onClose={() => setShortcutsOpen(false)}
       />
@@ -4420,6 +5697,14 @@ export const App: React.FC = () => {
               },
             ]);
             setActiveDocId(doc.id);
+            if (entry.sessionJson) {
+              try {
+                const parsed = parseTeachingSessionJson(entry.sessionJson);
+                applyTeachingSession(parsed.session, doc);
+              } catch {
+                // Ignore corrupt session payload while still restoring document
+              }
+            }
             setRecoveryEntries((prev) => prev.filter((e) => e.docId !== entry.docId));
             void window.slideflow?.clearRecovery(entry.docId);
             showToast(`Recovered "${doc.title}"`);

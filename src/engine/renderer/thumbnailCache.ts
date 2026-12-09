@@ -1,6 +1,6 @@
 import type { AnnotationItem, SlideFlowDocument, SlideModel } from '@shared/documentModel';
 import { fitSlide } from '@engine/zoom/zoomEngine';
-import { getPdfBundle } from '@engine/parser/pdfParser';
+import { acquirePdfLease, registerPdfCleanupListener } from '@engine/parser/pdfParser';
 import type { SlideRenderer } from './slideRenderer';
 
 export type ThumbnailBucketWidth = 120 | 240 | 420;
@@ -154,6 +154,8 @@ export class LRUBitmapCache<TBitmap> {
 export class SlideThumbnailService {
   private readonly lru: LRUBitmapCache<HTMLCanvasElement>;
   private readonly inflight = new Map<string, Promise<HTMLCanvasElement | null>>();
+  private readonly docGenerations = new Map<string, number>();
+  private clearGeneration = 0;
   private pdfQueue: Promise<void> = Promise.resolve();
 
   constructor(maxEntries = 160) {
@@ -172,7 +174,21 @@ export class SlideThumbnailService {
   }
 
   public invalidateDoc(docId: string): number {
+    this.docGenerations.set(docId, (this.docGenerations.get(docId) ?? 0) + 1);
+    const prefix = `${docId}|`;
+    for (const key of [...this.inflight.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.inflight.delete(key);
+      }
+    }
     return this.lru.invalidateByDocId(docId);
+  }
+
+  public clear(): void {
+    this.clearGeneration += 1;
+    this.docGenerations.clear();
+    this.inflight.clear();
+    this.lru.clear();
   }
 
   public getStats(): ThumbnailCacheStats {
@@ -188,6 +204,11 @@ export class SlideThumbnailService {
     annotations?: AnnotationItem[];
   }): Promise<HTMLCanvasElement | null> {
     const { doc, slide, renderer, logicalWidth, dpr, annotations } = params;
+    const startClearGen = this.clearGeneration;
+    const startDocGen = this.docGenerations.get(doc.id) ?? 0;
+    const isStale = () =>
+      this.clearGeneration !== startClearGen || (this.docGenerations.get(doc.id) ?? 0) !== startDocGen;
+
     const bucketWidth = quantizeThumbnailWidth(logicalWidth);
     const contentRev = computeSlideContentRevision(slide, doc.lastModified);
     const annSig = computeAnnotationSignature(annotations);
@@ -206,8 +227,17 @@ export class SlideThumbnailService {
     const existingPromise = this.inflight.get(key);
     if (existingPromise) return existingPromise;
 
+    const isPdfSlide = Boolean(doc.sourceFormat === 'pdf' && slide.pdfPageIndex);
+    const pdfLease = isPdfSlide ? acquirePdfLease(doc.id, 'thumbnail') : null;
+    if (isPdfSlide && !pdfLease) {
+      return Promise.resolve(null);
+    }
+
     const task = (async (): Promise<HTMLCanvasElement | null> => {
-      if (typeof document === 'undefined') return null;
+      if (typeof document === 'undefined' || isStale()) {
+        await pdfLease?.release();
+        return null;
+      }
 
       const aspect = doc.slideHeight / Math.max(1, doc.slideWidth);
       const bucketHeight = Math.max(1, Math.round(bucketWidth * aspect));
@@ -217,45 +247,70 @@ export class SlideThumbnailService {
       offscreen.width = Math.max(1, Math.round(bucketWidth * dprScale));
       offscreen.height = Math.max(1, Math.round(bucketHeight * dprScale));
 
-      const ctx = offscreen.getContext('2d');
-      if (!ctx) return null;
+      try {
+        const ctx = offscreen.getContext('2d');
+        if (!ctx) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return null;
+        }
 
-      const vp = fitSlide(bucketWidth, bucketHeight, doc.slideWidth, doc.slideHeight, 0);
-      const pdfBundle = doc.sourceFormat === 'pdf' ? getPdfBundle(doc.id) : undefined;
+        const vp = fitSlide(bucketWidth, bucketHeight, doc.slideWidth, doc.slideHeight, 0);
 
-      if (pdfBundle && slide.pdfPageIndex) {
-        // Serialize PDF page rendering so rapid scrolling never overloads pdfjs page workers
-        const runSerialized = this.pdfQueue.then(async () => {
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.clearRect(0, 0, offscreen.width, offscreen.height);
-          await pdfBundle.renderPageViewport(
-            slide.pdfPageIndex! - 1,
-            ctx,
-            vp.zoom,
-            vp.panX,
-            vp.panY,
-            dprScale
-          );
-          renderer.renderSlideToCanvas(
-            ctx,
-            doc,
-            slide,
-            vp,
-            dprScale,
-            { skipBaseBackdrop: true, preserveCanvas: true },
-            annotations
-          );
-        });
-        this.pdfQueue = runSerialized.catch(() => {});
-        await runSerialized;
-      } else {
-        renderer.renderSlideToCanvas(ctx, doc, slide, vp, dprScale, undefined, annotations);
+        if (pdfLease && slide.pdfPageIndex) {
+          // Serialize PDF page rendering so rapid scrolling never overloads pdfjs page workers
+          const runSerialized = this.pdfQueue.then(async () => {
+            try {
+              if (isStale() || pdfLease.bundle.isReleased()) {
+                return;
+              }
+              ctx.setTransform(1, 0, 0, 1, 0, 0);
+              ctx.clearRect(0, 0, offscreen.width, offscreen.height);
+              await pdfLease.bundle.renderPageViewport(
+                slide.pdfPageIndex! - 1,
+                ctx,
+                vp.zoom,
+                vp.panX,
+                vp.panY,
+                dprScale
+              );
+              if (isStale() || pdfLease.bundle.isReleased()) {
+                return;
+              }
+              renderer.renderSlideToCanvas(
+                ctx,
+                doc,
+                slide,
+                vp,
+                dprScale,
+                { skipBaseBackdrop: true, preserveCanvas: true },
+                annotations
+              );
+            } finally {
+              await pdfLease.release();
+            }
+          });
+          this.pdfQueue = runSerialized.catch(() => {});
+          await runSerialized;
+        } else if (!isStale()) {
+          renderer.renderSlideToCanvas(ctx, doc, slide, vp, dprScale, undefined, annotations);
+        }
+
+        if (isStale() || pdfLease?.bundle.isReleased()) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return null;
+        }
+
+        this.lru.set(key, offscreen);
+        return offscreen;
+      } finally {
+        await pdfLease?.release();
       }
-
-      this.lru.set(key, offscreen);
-      return offscreen;
     })().finally(() => {
-      this.inflight.delete(key);
+      if (this.inflight.get(key) === task) {
+        this.inflight.delete(key);
+      }
     });
 
     this.inflight.set(key, task);
@@ -264,3 +319,7 @@ export class SlideThumbnailService {
 }
 
 export const sharedThumbnailService = new SlideThumbnailService(160);
+
+registerPdfCleanupListener((docId) => {
+  sharedThumbnailService.invalidateDoc(docId);
+});

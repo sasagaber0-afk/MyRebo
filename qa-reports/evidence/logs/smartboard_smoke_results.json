@@ -1,0 +1,82 @@
+{
+  "executedAt": "2026-12-09T15:09:57.314Z",
+  "mode": "smoke",
+  "modeClassification": "SHORT_CI_SMOKE",
+  "binaryMode": "dev-electron",
+  "targetDurationMs": 30000,
+  "actualDurationMs": 21017,
+  "elapsedMs": 21017,
+  "regressionThresholds": {
+    "maxAllowedStallMs": 2500,
+    "maxStallsOver5s": 0,
+    "maxStallsOver20s": 0,
+    "requireAudienceHeartbeatsIfOpen": true,
+    "requireZeroExceptions": true,
+    "requireZeroUserPathLeaks": true
+  },
+  "resourcePolicy": {
+    "tier": "low",
+    "source": "hardware",
+    "maxWorkers": 1,
+    "maxDecodedBytes": 134217728,
+    "maxRawBytes": 67108864,
+    "maxRawBytesPerDoc": 33554432,
+    "prefetchOffsets": [
+      1
+    ],
+    "maxEnsureConcurrency": 2,
+    "cpuCores": 8,
+    "totalMemoryGb": 8,
+    "freeMemoryGb": 0.12
+  },
+  "openedFixtures": [
+    "arabic_medical_deck.pptx",
+    "large_60page.pdf",
+    "test_video_clip.mp4",
+    "tcia_sts_mr_axial_48",
+    "tcia_sts_ct_large_267"
+  ],
+  "rounds": 3,
+  "audienceOpened": true,
+  "audienceToggleCount": 2,
+  "audienceHeartbeatsObserved": 6,
+  "annotationChecksCount": 3,
+  "videoControlChecksCount": 0,
+  "touchNavChecksCount": 3,
+  "slideNavLatencyMs": {
+    "count": 42,
+    "minMs": 19.7,
+    "p50Ms": 32.1,
+    "p95Ms": 32.5,
+    "maxMs": 34.4,
+    "meanMs": 31.41
+  },
+  "rafFrameTimeMs": {
+    "count": 1122,
+    "minMs": 14.5,
+    "p50Ms": 16.7,
+    "p95Ms": 18.5,
+    "maxMs": 100,
+    "meanMs": 17.04
+  },
+  "droppedFrames33ms": 7,
+  "droppedFrames50ms": 5,
+  "flightRecorder": {
+    "enabled": true,
+    "sampleCount": 10,
+    "incidentCount": 0,
+    "stallsOver2s": 0,
+    "stallsOver5s": 0,
+    "stallsOver20s": 0,
+    "maxMainLoopMs": 518,
+    "maxLongTasks1000": 0,
+    "slowIpcCount": 5,
+    "exportedBundleRedacted": true,
+    "rawBundleCheckHasUserLeak": false,
+    "audienceHeartbeatsObserved": 6
+  },
+  "exceptions": [],
+  "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
+  "limitationNote": "Automated CDP Electron run (SHORT_CI_SMOKE, 21017 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
+  "status": "PASS"
+}
