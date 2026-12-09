@@ -52,3 +52,9 @@
 13. **Workstream A Closure Audit (`fix/smartboard-freeze-and-performance`, `runId: QA-FINAL-20261209T151328Z`):**
    - Fixed recovery save/clear snapshot resurrection & autosave promise-retry gating (`recoveryManager.ts`, `App.tsx`), `AnnotationStore.getTemporaryCount()` updates across `cancelTransaction`/`eraseAlongSegment`/`updateItemsById`, `SlideCanvas` `abortActiveGesture()` on `pointercancel`/`lostpointercapture`/`blur`, multi-window Flight Recorder `'studio'`+`'audience'` independent tracking + duplicate suppression + ring-wrap sample preservation + atomic writes + 10-category disk redaction (`diagnostics.ts`, `flightRecorder.ts`, `ipcAuthorization.ts`, `AudienceView.tsx`), conditional `backgroundThrottling` + fast-path quit flush (`main/index.ts`), `qa_smartboard_soak.cjs` `--mode=smoke`/`stress`/`soak` separation, and `.github/workflows/build-installers.yml` PR triggers for `feat/**`/`fix/**`.
    - Verified `npm run typecheck` (`0` errors), `npm test` (`31/31` files, `245/245` tests, `6.21s`), `npm run build`, `smoke:electron` (`540 ms`, exit `0`), `qa_smartboard_soak --mode=smoke` (`SHORT_CI_SMOKE`, `21,017 ms`, `42` nav P50/P95 `32.1/32.5 ms`, `6` Aud HBs, `0` stalls), and `--mode=stress` (`CONTROLLED_STRESS`, `69,913 ms`, `168` nav P50/P95 `32.3/32.7 ms`, `27` Aud HBs, `0` stalls). Updated `SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md` with formal Workstream A dispositions.
+
+## Workstream B — Round 2 (branch feat/multipane-independence-and-medical-cine)
+- Wired multi-pane state, scoped annotations, Audience 1×2/2×2 mirror, cine settings; added CFR fixture generator and Electron E2E (5/5 PASS at 07e6022).
+- Fixed B-01/B-02 (reveal-pins scope, pane-aware export); added export-merge and fps-math tests.
+- Reports: MULTIPANE_*, MEDICAL_VIDEO_CINE_*, AUDIENCE_MULTIPANE_MIRROR_*, BUG_HUNT_AND_FIX_*, SLIDEFLOW_COMPLETE_*.
+- Next: push branch, open stacked PR #3 -> fix/smartboard-freeze-and-performance, check CI.
