@@ -766,6 +766,7 @@ export const App: React.FC = () => {
     next: 1,
   });
   const lastAutosavedRevRef = useRef<Map<string, string>>(new Map());
+  const inFlightAutosaveDocsRef = useRef<Set<string>>(new Set());
   const autosaveDeferTimerRef = useRef<number | null>(null);
 
   const getObjRev = useCallback((obj: object | null | undefined): number => {
@@ -800,7 +801,9 @@ export const App: React.FC = () => {
 
       const curSessions = sessionsRef.current;
       const changedSessions = curSessions.filter(
-        (s) => lastAutosavedRevRef.current.get(s.doc.id) !== computeSessionRev(s)
+        (s) =>
+          !inFlightAutosaveDocsRef.current.has(s.doc.id) &&
+          lastAutosavedRevRef.current.get(s.doc.id) !== computeSessionRev(s)
       );
       if (changedSessions.length === 0) {
         return;
@@ -811,15 +814,15 @@ export const App: React.FC = () => {
       const persistentKeys = Object.keys(persistentAll);
 
       for (const s of changedSessions) {
+        const docId = s.doc.id;
         const nextRev = computeSessionRev(s);
         let hasPersistentAnns = false;
         if (persistentKeys.length > 0) {
           const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
           hasPersistentAnns = persistentKeys.some(
-            (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && s.doc.id === activeDocRef.current.id)
+            (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && docId === activeDocRef.current.id)
           );
         }
-        lastAutosavedRevRef.current.set(s.doc.id, nextRev);
         if (s.doc.dirty || hasPersistentAnns) {
           // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
           const lightweight: SlideFlowDocument = {
@@ -827,14 +830,28 @@ export const App: React.FC = () => {
             originalPptxBase64: undefined,
             fileToken: undefined,
           };
-          void window.slideflow?.writeRecovery({
-            docId: s.doc.id,
-            title: s.doc.title,
-            filePath: s.doc.filePath,
-            savedAt: Date.now(),
-            documentJson: JSON.stringify(lightweight),
-            sessionJson: buildTeachingSessionSnapshot(s),
-          });
+          inFlightAutosaveDocsRef.current.add(docId);
+          void Promise.resolve(
+            window.slideflow?.writeRecovery({
+              docId,
+              title: s.doc.title,
+              filePath: s.doc.filePath,
+              savedAt: Date.now(),
+              documentJson: JSON.stringify(lightweight),
+              sessionJson: buildTeachingSessionSnapshot(s),
+            })
+          )
+            .then(() => {
+              lastAutosavedRevRef.current.set(docId, nextRev);
+            })
+            .catch(() => {
+              // Keep prior revision so the next autosave tick retries failed persistence.
+            })
+            .finally(() => {
+              inFlightAutosaveDocsRef.current.delete(docId);
+            });
+        } else {
+          lastAutosavedRevRef.current.set(docId, nextRev);
         }
       }
       diagnosticsControllerRef.current?.recordAutosaveDuration(performance.now() - started);

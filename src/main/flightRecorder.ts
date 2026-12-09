@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay, performance as nodePerf } from 'node:perf_hooks';
+import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import {
   classifyStallSeverity,
   DiagnosticRingBuffer,
@@ -36,6 +37,38 @@ const POST_RECOVERY_SAMPLE_COUNT = 32; // >= 64s at 2s sampling (>60s minimum)
 const MAX_SLOW_IPC_RECORDS = 80;
 const SLOW_IPC_THRESHOLD_MS = 100;
 
+interface RoleHeartbeatState {
+  lastHeartbeat: DiagnosticHeartbeatPayload;
+  lastReceivedAtMs: number;
+  activeStall: DiagnosticIncident | null;
+}
+
+function toSampleRenderer(
+  hb: DiagnosticHeartbeatPayload
+): NonNullable<DiagnosticRingSample['renderer']> {
+  return {
+    windowRole: hb.windowRole,
+    rafP95Ms: hb.rafP95Ms,
+    rafMaxMs: hb.rafMaxMs,
+    longTaskCount50Ms: hb.longTaskCount50Ms,
+    longTaskCount250Ms: hb.longTaskCount250Ms,
+    longTaskCount1000Ms: hb.longTaskCount1000Ms,
+    pointerEventCount: hb.pointerEventCount,
+    lastAutosaveMs: hb.lastAutosaveMs,
+    ...(hb.lastSlideNavLatencyMs !== undefined
+      ? { lastSlideNavLatencyMs: hb.lastSlideNavLatencyMs }
+      : {}),
+    ...(hb.activeFormat !== undefined ? { activeFormat: hb.activeFormat } : {}),
+    ...(hb.slideCount !== undefined ? { slideCount: hb.slideCount } : {}),
+    ...(hb.activeSlideIndex !== undefined ? { activeSlideIndex: hb.activeSlideIndex } : {}),
+    ...(hb.dicomStoreBytes !== undefined ? { dicomStoreBytes: hb.dicomStoreBytes } : {}),
+    ...(hb.dicomRawBytes !== undefined ? { dicomRawBytes: hb.dicomRawBytes } : {}),
+    ...(hb.workerQueued !== undefined ? { workerQueued: hb.workerQueued } : {}),
+    ...(hb.workerActive !== undefined ? { workerActive: hb.workerActive } : {}),
+    ...(hb.thumbnailQueueDepth !== undefined ? { thumbnailQueueDepth: hb.thumbnailQueueDepth } : {}),
+  };
+}
+
 export class FlightRecorder {
   public readonly enabled: boolean;
   public readonly sessionId: string;
@@ -53,16 +86,16 @@ export class FlightRecorder {
   private readonly slowIpcOps = new DiagnosticRingBuffer<DiagnosticSlowIpcRecord>(MAX_SLOW_IPC_RECORDS);
   private readonly incidents: DiagnosticIncident[] = [];
   private postCapturePending = new Map<string, number>();
+  private nextIncidentSeq = 1;
+  private pendingWrites = new Set<Promise<void>>();
 
   private loopMonitor: ReturnType<typeof monitorEventLoopDelay> | null = null;
   private lastElu: ReturnType<typeof nodePerf.eventLoopUtilization> | null = null;
   private sampleTimer: NodeJS.Timeout | null = null;
   private slowIpcSinceLastSample = 0;
 
-  private lastHeartbeat: DiagnosticHeartbeatPayload | null = null;
-  private lastHeartbeatReceivedAtMs: number | null = null;
-  private activeStallIncident: DiagnosticIncident | null = null;
-  private activeUnresponsiveIncidents = new Map<string, DiagnosticIncident>();
+  private roleStates = new Map<'studio' | 'audience', RoleHeartbeatState>();
+  private activeUnresponsiveIncidents = new Map<'studio' | 'audience', DiagnosticIncident>();
   private gpuStatusOverride: string | null = null;
 
   constructor(opts: FlightRecorderOptions) {
@@ -127,36 +160,79 @@ export class FlightRecorder {
     this.slowIpcSinceLastSample += 1;
   }
 
+  public unregisterWindowRole(role: 'studio' | 'audience', nowMs = Date.now()): void {
+    const state = this.roleStates.get(role);
+    if (state?.activeStall) {
+      const inc = state.activeStall;
+      const durationMs = Math.max(0, nowMs - inc.startedAtMs);
+      inc.recoveredAtMs = nowMs;
+      inc.durationMs = durationMs;
+      inc.severity = classifyStallSeverity(durationMs);
+      inc.summary = `Window "${role}" closed while stall was active (${durationMs} ms).`;
+      this.persistIncidentAsync(inc);
+    }
+    this.roleStates.delete(role);
+    const unresp = this.activeUnresponsiveIncidents.get(role);
+    if (unresp && unresp !== state?.activeStall) {
+      const durationMs = Math.max(0, nowMs - unresp.startedAtMs);
+      unresp.recoveredAtMs = nowMs;
+      unresp.durationMs = durationMs;
+      unresp.severity = classifyStallSeverity(durationMs);
+      unresp.summary = `Window "${role}" closed while unresponsive (${durationMs} ms).`;
+      this.persistIncidentAsync(unresp);
+    }
+    this.activeUnresponsiveIncidents.delete(role);
+  }
+
   public recordHeartbeat(payload: DiagnosticHeartbeatPayload, nowMs = Date.now()): void {
     if (!this.enabled) return;
     const sanitized = sanitizeDiagnosticValue(payload);
-    this.lastHeartbeat = sanitized;
-    const prevHeartbeatMs = this.lastHeartbeatReceivedAtMs;
-    this.lastHeartbeatReceivedAtMs = nowMs;
+    const role: 'studio' | 'audience' = sanitized.windowRole === 'audience' ? 'audience' : 'studio';
+    const existing = this.roleStates.get(role);
+    const prevHeartbeatMs = existing?.lastReceivedAtMs ?? null;
 
-    if (this.activeStallIncident) {
-      const incident = this.activeStallIncident;
-      this.activeStallIncident = null;
+    let activeStall = existing?.activeStall ?? null;
+    if (activeStall) {
+      const incident = activeStall;
+      activeStall = null;
+      this.activeUnresponsiveIncidents.delete(role);
       const durationMs = Math.max(0, nowMs - incident.startedAtMs);
       incident.recoveredAtMs = nowMs;
       incident.durationMs = durationMs;
       incident.severity = classifyStallSeverity(durationMs);
-      incident.summary = `Renderer heartbeat recovered after ${durationMs} ms stall.`;
+      incident.summary = `Renderer (${role}) heartbeat recovered after ${durationMs} ms stall.`;
       this.postCapturePending.set(incident.incidentId, POST_RECOVERY_SAMPLE_COUNT);
       this.persistIncidentAsync(incident);
+    } else if (this.activeUnresponsiveIncidents.has(role)) {
+      const unresp = this.activeUnresponsiveIncidents.get(role)!;
+      this.activeUnresponsiveIncidents.delete(role);
+      const durationMs = Math.max(0, nowMs - unresp.startedAtMs);
+      unresp.recoveredAtMs = nowMs;
+      unresp.durationMs = durationMs;
+      unresp.severity = classifyStallSeverity(durationMs);
+      unresp.summary = `BrowserWindow (${role}) resumed heartbeats after ${durationMs} ms unresponsive stall.`;
+      this.postCapturePending.set(unresp.incidentId, POST_RECOVERY_SAMPLE_COUNT);
+      this.persistIncidentAsync(unresp);
     } else if (prevHeartbeatMs !== null && nowMs - prevHeartbeatMs > this.heartbeatStallThresholdMs) {
       const durationMs = nowMs - prevHeartbeatMs;
       const inc = this.openIncident(
         'renderer-stall',
-        `Renderer heartbeat gap of ${durationMs} ms detected on resume.`,
+        `Renderer (${role}) heartbeat gap of ${durationMs} ms detected on resume.`,
         prevHeartbeatMs,
         nowMs,
         nowMs,
-        durationMs
+        durationMs,
+        role
       );
       this.postCapturePending.set(inc.incidentId, POST_RECOVERY_SAMPLE_COUNT);
       this.persistIncidentAsync(inc);
     }
+
+    this.roleStates.set(role, {
+      lastHeartbeat: sanitized,
+      lastReceivedAtMs: nowMs,
+      activeStall,
+    });
   }
 
   public attachWindowContents(
@@ -168,34 +244,49 @@ export class FlightRecorder {
     windowLabel: string
   ): void {
     if (!this.enabled) return;
-    const key = windowLabel;
+    const role: 'studio' | 'audience' = windowLabel === 'studio' ? 'studio' : 'audience';
 
     contents.on('unresponsive', () => {
       const nowMs = Date.now();
-      const existing = this.activeUnresponsiveIncidents.get(key);
-      if (existing) return;
+      const existingUnresp = this.activeUnresponsiveIncidents.get(role);
+      if (existingUnresp) return;
+      const roleState = this.roleStates.get(role);
+      if (roleState?.activeStall) {
+        if (!roleState.activeStall.summary.includes('webContents.unresponsive')) {
+          roleState.activeStall.summary = `${roleState.activeStall.summary} [webContents.unresponsive "${windowLabel}"]`;
+        }
+        this.activeUnresponsiveIncidents.set(role, roleState.activeStall);
+        this.persistIncidentAsync(roleState.activeStall);
+        return;
+      }
+      const startedAt = roleState ? roleState.lastReceivedAtMs : nowMs;
       const inc = this.openIncident(
         'renderer-unresponsive',
-        `BrowserWindow "${key}" fired webContents.unresponsive.`,
-        nowMs,
+        `BrowserWindow "${windowLabel}" (${role}) fired webContents.unresponsive.`,
+        startedAt,
         nowMs,
         null,
-        null
+        null,
+        role
       );
-      this.activeUnresponsiveIncidents.set(key, inc);
+      this.activeUnresponsiveIncidents.set(role, inc);
       this.persistIncidentAsync(inc);
     });
 
     contents.on('responsive', () => {
       const nowMs = Date.now();
-      const inc = this.activeUnresponsiveIncidents.get(key);
+      const inc = this.activeUnresponsiveIncidents.get(role);
       if (inc) {
-        this.activeUnresponsiveIncidents.delete(key);
+        this.activeUnresponsiveIncidents.delete(role);
+        const roleState = this.roleStates.get(role);
+        if (roleState && roleState.activeStall === inc) {
+          roleState.activeStall = null;
+        }
         const durationMs = Math.max(0, nowMs - inc.startedAtMs);
         inc.recoveredAtMs = nowMs;
         inc.durationMs = durationMs;
         inc.severity = classifyStallSeverity(durationMs);
-        inc.summary = `BrowserWindow "${key}" became responsive again after ${durationMs} ms.`;
+        inc.summary = `BrowserWindow "${windowLabel}" (${role}) became responsive again after ${durationMs} ms.`;
         this.postCapturePending.set(inc.incidentId, POST_RECOVERY_SAMPLE_COUNT);
         this.persistIncidentAsync(inc);
       }
@@ -205,11 +296,12 @@ export class FlightRecorder {
       const nowMs = Date.now();
       const inc = this.openIncident(
         'render-process-gone',
-        `Renderer process "${key}" exited unexpectedly (reason=${details?.reason ?? 'unknown'}, exitCode=${details?.exitCode ?? -1}).`,
+        `Renderer process "${windowLabel}" (${role}) exited unexpectedly (reason=${details?.reason ?? 'unknown'}, exitCode=${details?.exitCode ?? -1}).`,
         nowMs,
         nowMs,
         nowMs,
-        0
+        0,
+        role
       );
       inc.severity = 'p1';
       this.persistIncidentAsync(inc);
@@ -261,8 +353,19 @@ export class FlightRecorder {
     }
 
     const mem = process.memoryUsage();
+    const renderers: Partial<Record<'studio' | 'audience', NonNullable<DiagnosticRingSample['renderer']>>> = {};
+    const heartbeatAgesMs: Partial<Record<'studio' | 'audience', number>> = {};
+    for (const [role, state] of this.roleStates.entries()) {
+      renderers[role] = toSampleRenderer(state.lastHeartbeat);
+      heartbeatAgesMs[role] = Math.max(0, nowMs - state.lastReceivedAtMs);
+    }
+    const primaryRoleState = this.roleStates.get('studio') ?? this.roleStates.get('audience') ?? null;
     const hbAge =
-      this.lastHeartbeatReceivedAtMs !== null ? Math.max(0, nowMs - this.lastHeartbeatReceivedAtMs) : null;
+      heartbeatAgesMs.studio !== undefined
+        ? heartbeatAgesMs.studio
+        : heartbeatAgesMs.audience !== undefined
+        ? heartbeatAgesMs.audience
+        : null;
 
     const sample: DiagnosticRingSample = {
       timestampMs: nowMs,
@@ -274,44 +377,9 @@ export class FlightRecorder {
       browserWindowCount: this.getWindowCount(),
       slowIpcCount: this.slowIpcSinceLastSample,
       lastHeartbeatAgeMs: hbAge,
-      ...(this.lastHeartbeat
-        ? {
-            renderer: {
-              windowRole: this.lastHeartbeat.windowRole,
-              rafP95Ms: this.lastHeartbeat.rafP95Ms,
-              rafMaxMs: this.lastHeartbeat.rafMaxMs,
-              longTaskCount50Ms: this.lastHeartbeat.longTaskCount50Ms,
-              longTaskCount250Ms: this.lastHeartbeat.longTaskCount250Ms,
-              longTaskCount1000Ms: this.lastHeartbeat.longTaskCount1000Ms,
-              pointerEventCount: this.lastHeartbeat.pointerEventCount,
-              lastAutosaveMs: this.lastHeartbeat.lastAutosaveMs,
-              ...(this.lastHeartbeat.lastSlideNavLatencyMs !== undefined
-                ? { lastSlideNavLatencyMs: this.lastHeartbeat.lastSlideNavLatencyMs }
-                : {}),
-              ...(this.lastHeartbeat.activeFormat !== undefined
-                ? { activeFormat: this.lastHeartbeat.activeFormat }
-                : {}),
-              ...(this.lastHeartbeat.slideCount !== undefined
-                ? { slideCount: this.lastHeartbeat.slideCount }
-                : {}),
-              ...(this.lastHeartbeat.activeSlideIndex !== undefined
-                ? { activeSlideIndex: this.lastHeartbeat.activeSlideIndex }
-                : {}),
-              ...(this.lastHeartbeat.dicomStoreBytes !== undefined
-                ? { dicomStoreBytes: this.lastHeartbeat.dicomStoreBytes }
-                : {}),
-              ...(this.lastHeartbeat.dicomRawBytes !== undefined
-                ? { dicomRawBytes: this.lastHeartbeat.dicomRawBytes }
-                : {}),
-              ...(this.lastHeartbeat.workerQueued !== undefined
-                ? { workerQueued: this.lastHeartbeat.workerQueued }
-                : {}),
-              ...(this.lastHeartbeat.workerActive !== undefined
-                ? { workerActive: this.lastHeartbeat.workerActive }
-                : {}),
-            },
-          }
-        : {}),
+      ...(Object.keys(heartbeatAgesMs).length > 0 ? { heartbeatAgesMs } : {}),
+      ...(primaryRoleState ? { renderer: toSampleRenderer(primaryRoleState.lastHeartbeat) } : {}),
+      ...(Object.keys(renderers).length > 0 ? { renderers } : {}),
     };
     this.slowIpcSinceLastSample = 0;
     this.samples.push(sample);
@@ -332,27 +400,31 @@ export class FlightRecorder {
       }
     }
 
-    // Check missed renderer heartbeat threshold
-    if (
-      hbAge !== null &&
-      hbAge > this.heartbeatStallThresholdMs &&
-      !this.activeStallIncident &&
-      this.lastHeartbeatReceivedAtMs !== null
-    ) {
-      const inc = this.openIncident(
-        'renderer-stall',
-        `No renderer heartbeat for ${hbAge} ms (monitoring for auto-recovery).`,
-        this.lastHeartbeatReceivedAtMs,
-        nowMs,
-        null,
-        null
-      );
-      this.activeStallIncident = inc;
-      this.persistIncidentAsync(inc);
-    } else if (this.activeStallIncident) {
-      const ongoingMs = Math.max(0, nowMs - this.activeStallIncident.startedAtMs);
-      this.activeStallIncident.durationMs = ongoingMs;
-      this.activeStallIncident.severity = classifyStallSeverity(ongoingMs);
+    // Check missed renderer heartbeat threshold independently per role (no cross-window masking, no duplicates)
+    for (const [role, state] of this.roleStates.entries()) {
+      const age = Math.max(0, nowMs - state.lastReceivedAtMs);
+      const existingUnresp = this.activeUnresponsiveIncidents.get(role);
+      if (state.activeStall) {
+        const ongoingMs = Math.max(0, nowMs - state.activeStall.startedAtMs);
+        state.activeStall.durationMs = ongoingMs;
+        state.activeStall.severity = classifyStallSeverity(ongoingMs);
+      } else if (existingUnresp) {
+        const ongoingMs = Math.max(0, nowMs - existingUnresp.startedAtMs);
+        existingUnresp.durationMs = ongoingMs;
+        existingUnresp.severity = classifyStallSeverity(ongoingMs);
+      } else if (age > this.heartbeatStallThresholdMs) {
+        const inc = this.openIncident(
+          'renderer-stall',
+          `No ${role} renderer heartbeat for ${age} ms (monitoring for auto-recovery).`,
+          state.lastReceivedAtMs,
+          nowMs,
+          null,
+          null,
+          role
+        );
+        state.activeStall = inc;
+        this.persistIncidentAsync(inc);
+      }
     }
 
     // Check main-process event loop stall
@@ -373,6 +445,15 @@ export class FlightRecorder {
   }
 
   public getStatus(nowMs = Date.now()): DiagnosticStatusSnapshot {
+    const lastHeartbeatAgesByRole: Partial<Record<'studio' | 'audience', number>> = {};
+    for (const [role, state] of this.roleStates.entries()) {
+      lastHeartbeatAgesByRole[role] = Math.max(0, nowMs - state.lastReceivedAtMs);
+    }
+    const studioAge = lastHeartbeatAgesByRole.studio;
+    const anyMaxAge =
+      Object.keys(lastHeartbeatAgesByRole).length > 0
+        ? Math.max(...Object.values(lastHeartbeatAgesByRole))
+        : null;
     return sanitizeDiagnosticValue({
       enabled: this.enabled,
       sessionId: this.sessionId,
@@ -380,10 +461,8 @@ export class FlightRecorder {
       diagnosticsDir: this.diagnosticsDir,
       sampleCount: this.samples.length,
       incidentCount: this.incidents.length,
-      lastHeartbeatAgeMs:
-        this.enabled && this.lastHeartbeatReceivedAtMs !== null
-          ? Math.max(0, nowMs - this.lastHeartbeatReceivedAtMs)
-          : null,
+      lastHeartbeatAgeMs: this.enabled ? (studioAge ?? anyMaxAge) : null,
+      ...(this.enabled && Object.keys(lastHeartbeatAgesByRole).length > 0 ? { lastHeartbeatAgesByRole } : {}),
       gpuStatus: this.getGpuStatus(),
     });
   }
@@ -415,31 +494,49 @@ export class FlightRecorder {
         message: 'Diagnostics Flight Recorder is disabled (launch with SLIDEFLOW_DIAGNOSTICS=1).',
       };
     }
+    const writeTask = (async (): Promise<DiagnosticExportResult> => {
+      try {
+        await fs.promises.mkdir(this.diagnosticsDir, { recursive: true });
+        const bundle = this.buildBundle(nowMs);
+        const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
+        const outPath = path.join(this.diagnosticsDir, `slideflow-diagnostics-${stamp}.json`);
+        await safeWriteFileAtomic(outPath, JSON.stringify(bundle, null, 2));
+        const result = sanitizeDiagnosticValue({
+          ok: true,
+          incidentCount: bundle.incidents.length,
+          sampleCount: bundle.recentSamples.length,
+          redacted: true as const,
+        });
+        return {
+          ...result,
+          filePath: outPath,
+        };
+      } catch (err) {
+        return sanitizeDiagnosticValue({
+          ok: false,
+          incidentCount: this.incidents.length,
+          sampleCount: this.samples.length,
+          redacted: true as const,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })();
+    const tracked = writeTask.then(() => undefined, () => undefined);
+    this.pendingWrites.add(tracked);
     try {
-      await fs.promises.mkdir(this.diagnosticsDir, { recursive: true });
-      const bundle = this.buildBundle(nowMs);
-      const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
-      const outPath = path.join(this.diagnosticsDir, `slideflow-diagnostics-${stamp}.json`);
-      await fs.promises.writeFile(outPath, JSON.stringify(bundle, null, 2), 'utf8');
-      const result = sanitizeDiagnosticValue({
-        ok: true,
-        incidentCount: bundle.incidents.length,
-        sampleCount: bundle.recentSamples.length,
-        redacted: true as const,
-      });
-      return {
-        ...result,
-        filePath: outPath,
-      };
-    } catch (err) {
-      return sanitizeDiagnosticValue({
-        ok: false,
-        incidentCount: this.incidents.length,
-        sampleCount: this.samples.length,
-        redacted: true as const,
-        message: err instanceof Error ? err.message : String(err),
-      });
+      return await writeTask;
+    } finally {
+      this.pendingWrites.delete(tracked);
     }
+  }
+
+  public hasPendingWrites(): boolean {
+    return this.pendingWrites.size > 0;
+  }
+
+  public async flushPendingWrites(): Promise<void> {
+    if (this.pendingWrites.size === 0) return;
+    await Promise.allSettled([...this.pendingWrites]);
   }
 
   private openIncident(
@@ -448,12 +545,14 @@ export class FlightRecorder {
     startedAtMs: number,
     detectedAtMs: number,
     recoveredAtMs: number | null,
-    durationMs: number | null
+    durationMs: number | null,
+    windowRole?: 'studio' | 'audience'
   ): DiagnosticIncident {
     const incident: DiagnosticIncident = sanitizeDiagnosticValue({
-      incidentId: `inc-${this.incidents.length + 1}-${startedAtMs}`,
+      incidentId: `inc-${this.nextIncidentSeq++}-${startedAtMs}`,
       kind,
       severity: classifyStallSeverity(durationMs ?? 0),
+      ...(windowRole ? { windowRole } : {}),
       startedAtMs,
       detectedAtMs,
       recoveredAtMs,
@@ -475,11 +574,15 @@ export class FlightRecorder {
     if (!this.enabled) return;
     const targetPath = path.join(this.diagnosticsDir, `${incident.incidentId}.json`);
     const payload = JSON.stringify(sanitizeDiagnosticValue(incident), null, 2);
-    void fs.promises
+    const p = fs.promises
       .mkdir(this.diagnosticsDir, { recursive: true })
-      .then(() => fs.promises.writeFile(targetPath, payload, 'utf8'))
+      .then(() => safeWriteFileAtomic(targetPath, payload))
       .catch(() => {
         // never throw on background telemetry write
+      })
+      .finally(() => {
+        this.pendingWrites.delete(p);
       });
+    this.pendingWrites.add(p);
   }
 }

@@ -1,8 +1,19 @@
 {
-  "executedAt": "2026-12-09T14:00:19.908Z",
-  "mode": "smoke",
+  "executedAt": "2026-12-09T15:11:32.445Z",
+  "mode": "stress",
+  "modeClassification": "CONTROLLED_STRESS",
   "binaryMode": "dev-electron",
-  "elapsedMs": 21241,
+  "targetDurationMs": 60000,
+  "actualDurationMs": 69913,
+  "elapsedMs": 69913,
+  "regressionThresholds": {
+    "maxAllowedStallMs": 2500,
+    "maxStallsOver5s": 0,
+    "maxStallsOver20s": 0,
+    "requireAudienceHeartbeatsIfOpen": true,
+    "requireZeroExceptions": true,
+    "requireZeroUserPathLeaks": true
+  },
   "resourcePolicy": {
     "tier": "low",
     "source": "hardware",
@@ -16,52 +27,57 @@
     "maxEnsureConcurrency": 2,
     "cpuCores": 8,
     "totalMemoryGb": 8,
-    "freeMemoryGb": 0.09
+    "freeMemoryGb": 0.11
   },
   "openedFixtures": [
     "arabic_medical_deck.pptx",
     "large_60page.pdf",
     "test_video_clip.mp4",
     "tcia_sts_mr_axial_48",
-    "tcia_sts_ct_large_267"
+    "tcia_sts_ct_large_267",
+    "large_ct_540_eviction"
   ],
-  "rounds": 3,
+  "rounds": 12,
   "audienceOpened": true,
-  "audienceToggleCount": 2,
-  "touchNavChecksCount": 3,
+  "audienceToggleCount": 4,
+  "audienceHeartbeatsObserved": 27,
+  "annotationChecksCount": 12,
+  "videoControlChecksCount": 0,
+  "touchNavChecksCount": 12,
   "slideNavLatencyMs": {
-    "count": 42,
-    "minMs": 17.6,
-    "p50Ms": 31.4,
-    "p95Ms": 33.4,
-    "maxMs": 45.3,
-    "meanMs": 29.98
+    "count": 168,
+    "minMs": 18.4,
+    "p50Ms": 32.3,
+    "p95Ms": 32.7,
+    "maxMs": 34.6,
+    "meanMs": 31.16
   },
   "rafFrameTimeMs": {
-    "count": 1100,
-    "minMs": 15.5,
+    "count": 4045,
+    "minMs": 14.2,
     "p50Ms": 16.7,
-    "p95Ms": 17.7,
-    "maxMs": 166.9,
-    "meanMs": 17.52
+    "p95Ms": 18.1,
+    "maxMs": 150.1,
+    "meanMs": 16.82
   },
   "droppedFrames33ms": 10,
-  "droppedFrames50ms": 9,
+  "droppedFrames50ms": 6,
   "flightRecorder": {
     "enabled": true,
-    "sampleCount": 10,
+    "sampleCount": 34,
     "incidentCount": 0,
     "stallsOver2s": 0,
     "stallsOver5s": 0,
     "stallsOver20s": 0,
-    "maxMainLoopMs": 481.3,
+    "maxMainLoopMs": 887.62,
     "maxLongTasks1000": 0,
-    "slowIpcCount": 8,
+    "slowIpcCount": 4,
     "exportedBundleRedacted": true,
-    "rawBundleCheckHasUserLeak": false
+    "rawBundleCheckHasUserLeak": false,
+    "audienceHeartbeatsObserved": 27
   },
   "exceptions": [],
   "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
-  "limitationNote": "Automated CDP Electron soak simulation with synthetic/workspace fixtures; physical Windows PC + physical Smart Board HID controller hardware still requires on-site session capture.",
+  "limitationNote": "Automated CDP Electron run (CONTROLLED_STRESS, 69913 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
   "status": "PASS"
 }

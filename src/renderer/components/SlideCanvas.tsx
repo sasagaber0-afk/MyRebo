@@ -1210,6 +1210,51 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     return () => ro.disconnect();
   }, [doc.slideWidth, doc.slideHeight, mode, readOnly, scheduleFrame]);
 
+  const abortActiveGesture = useCallback(() => {
+    cancelPendingPointerUiFlush();
+    const d = dragRef.current;
+    dragRef.current = { kind: 'none' };
+    setIsPanningUi(false);
+    setWlHud(null);
+    setDicomWlHud(null);
+    setSliceScrubHud(false);
+    setEraserHoverPt(null);
+    setGuides([]);
+
+    if (d.kind === 'eraseDrag' || d.kind === 'annMove' || d.kind === 'annResize') {
+      annotationStore?.cancelTransaction();
+      onAnnotationsChanged?.();
+      return;
+    }
+    if (d.kind === 'quickInk') {
+      liveQuickStrokeRef.current = null;
+      drawOverlayOnly();
+      return;
+    }
+    if (d.kind === 'annotate') {
+      setLiveAnnotation(null);
+      return;
+    }
+    if (d.kind === 'annMarquee') {
+      marqueeRef.current = null;
+      setAnnMarqueeBox(null);
+      return;
+    }
+    if (d.kind === 'marquee') {
+      marqueeRef.current = null;
+      setMarqueeBox(null);
+      return;
+    }
+    if (d.kind === 'freeformDraw') {
+      setFreeformPts([]);
+      return;
+    }
+    if (d.kind === 'move' || d.kind === 'handle') {
+      setLivePreviewElements(null);
+      onPreviewElementsChange?.(d.initialElements);
+    }
+  }, [annotationStore, cancelPendingPointerUiFlush, drawOverlayOnly, onAnnotationsChanged, onPreviewElementsChange]);
+
   // Spacebar panning & focus-loss interaction reset (prevents stuck Smart Board drags after Alt+Tab/dialog blur)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1221,17 +1266,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (e.code === 'Space') setSpacePressed(false);
     };
     const onWindowBlur = () => {
-      cancelPendingPointerUiFlush();
       gestureRecognizerRef.current.resetAll();
       activeTouchesRef.current.clear();
       threeFingerPanRef.current = null;
       pinchStartRef.current = null;
-      dragRef.current = { kind: 'none' };
       setSpacePressed(false);
-      setIsPanningUi(false);
-      setWlHud(null);
-      setDicomWlHud(null);
-      setSliceScrubHud(false);
+      abortActiveGesture();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1241,7 +1281,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [cancelPendingPointerUiFlush]);
+  }, [abortActiveGesture]);
 
   // Reclaim temporary PDF offscreen snapshot buffer and invalidate pending async draws on unmount
   useEffect(() => {
@@ -2835,6 +2875,33 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     ]
   );
 
+  const handlePointerCancelOrLostCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      cancelPendingPointerUiFlush();
+      gestureRecognizerRef.current.onPointerUpOrCancel({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        timestampMs: e.timeStamp || Date.now(),
+      });
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size < 3) threeFingerPanRef.current = null;
+      if (activeTouchesRef.current.size < 2) pinchStartRef.current = null;
+
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (dragRef.current.kind !== 'none') {
+        abortActiveGesture();
+      }
+    },
+    [abortActiveGesture, cancelPendingPointerUiFlush]
+  );
+
   // Inline text box screen geometry for double-click editing
   const editingElement = useMemo(
     () => (editingTextId ? slide.elements.find((e) => e.id === editingTextId) : undefined),
@@ -2925,8 +2992,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onLostPointerCapture={handlePointerUp}
+      onPointerCancel={handlePointerCancelOrLostCapture}
+      onLostPointerCapture={handlePointerCancelOrLostCapture}
       onPointerLeave={() => {
         cancelPendingPointerUiFlush();
         setEraserHoverPt(null);

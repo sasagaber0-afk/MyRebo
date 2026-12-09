@@ -1,9 +1,9 @@
 # SlideFlow Studio — Complete Feature Inventory & Qualification Matrix
 
-- **Run ID:** `QA-FINAL-20261209T143838Z`
+- **Run ID:** `QA-FINAL-20261209T151328Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
-- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Generated At (UTC):** `2026-12-09T15:13:28.047Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `606356f`
 - **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
@@ -11,7 +11,7 @@
 
 ---
 
-Authoritative audit of all **32** inventoried user-facing features mapped to source entry points, automated tests, live UI E2E checks, and remaining platform/hardware gates for run `QA-FINAL-20261209T143838Z`.
+Authoritative audit of all **32** inventoried user-facing features mapped to source entry points, automated tests, live UI E2E checks, and remaining platform/hardware gates for run `QA-FINAL-20261209T151328Z`.
 
 ## Summary Classification Counts
 

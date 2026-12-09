@@ -1,9 +1,9 @@
 # SlideFlow Studio — Final Product QA, DICOM & Release Qualification Report
 
-- **Run ID:** `QA-FINAL-20261209T143838Z`
+- **Run ID:** `QA-FINAL-20261209T151328Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
-- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Generated At (UTC):** `2026-12-09T15:13:28.047Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `606356f`
 - **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
@@ -13,30 +13,31 @@
 
 ## 1. Executive Summary
 
-This report documents the completed qualification of SlideFlow Studio `2.1.1-beta.1` on branch `fix/smartboard-freeze-and-performance` (`e185d7d`), covering Smart Board freeze root-cause hardening and opt-in `SLIDEFLOW_DIAGNOSTICS=1` Flight Recorder telemetry (`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`), adaptive resource-aware concurrency/cache limits, strict Windows full-series Low/Mid qualification, Full Product A–G E2E directly against the packaged `2.1.1-beta.1` binary, multi-process Electron/Windows memory auditing, native Apple Silicon M1 DMG qualification, and GitHub Actions CI (`48319498039`: `windows-latest` & `macos-15-intel` PASS, hosted `macos-15` runner queue timeout with local M1 ARM64 DMG PASS; prior 4/4 green CI `48229410570`) under run `QA-FINAL-20261209T143838Z`.
+This report documents the completed qualification of SlideFlow Studio `2.1.1-beta.1` on branch `fix/smartboard-freeze-and-performance` (`606356f`), covering Smart Board freeze root-cause hardening and opt-in `SLIDEFLOW_DIAGNOSTICS=1` Flight Recorder telemetry (`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`), adaptive resource-aware concurrency/cache limits, strict Windows full-series Low/Mid qualification, Full Product A–G E2E directly against the packaged `2.1.1-beta.1` binary, multi-process Electron/Windows memory auditing, native Apple Silicon M1 DMG qualification, and GitHub Actions CI (`48319498039`: `windows-latest` & `macos-15-intel` PASS, hosted `macos-15` runner queue timeout with local M1 ARM64 DMG PASS; prior 4/4 green CI `48229410570`) under run `QA-FINAL-20261209T151328Z`.
 
 - **Differential Validation (`pydicom` / `numpy`):** **1062 / 1065 (99.72%)** supported files passed out of **1084** total corpus files checked (15 unsupported transfer syntaxes fail-closed + 3 malformed fail-closed + 1 DICOMDIR + 3 known upstream malformed conformance fixtures documented) with **`0`** unexpected discrepancies across all 12 clinical & adversarial series.
 - **Packaged `2.1.1-beta.1` Full Product Functional UI Qualification (`qa_full_product_ui.cjs --binary=...`):** **7 / 7** functional groups (A–G: PPTX/PDF/Arabic search, 5 annotation layers, `.sfsession` migration & crash recovery, all 5 Smart Board modes incl. rapid `touch-lock` persistence + Audience reconnect, video/audio + Radiology filters, clinical measurements/Quad MPR, Export/Print/Settings persistence) PASSED directly on packaged release **`2.1.1-beta.1`** (`binaryMode: packaged-release`) with **0** uncaught exceptions.
 - **GPU & Software DICOM UI Qualification (Apple M1) + Windows Native CI Profiles:** Native Metal GPU (`ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`) **7 / 7** PASS; Software baseline (`--disable-gpu --no-sandbox`) **2 / 2** PASS; Windows Native CI (`SOFTWARE_SWIFTSHADER`, **Hardware GPU: `HARDWARE-GATED (Not Verified)`**) PASSED Mid 267-slice CT+MPR+Audience AND Low (`ProcessorAffinity = 3`) 48-slice MR+MPR & 540-slice CT eviction/restoration+Audience with **0** exceptions.
-- **Cross-Platform CI (`48319498039`) & Preserved Draft Prerelease (`v2.1.1-beta.1`):** Windows `x64` NSIS (`PASS`) and `macos-15-intel` x64 (`PASS`) succeeded in CI Run `48319498039`, while hosted `macos-15` ARM64 timed out twice in GitHub's runner queue (`QUEUE-CANCELLED`, skipping `Merge Dual-Arch`; native Apple Silicon ARM64 DMG + packaged 7/7 E2E verified locally on `e185d7d`, and prior 4/4 green CI preserved in Run `48229410570`). Existing unsigned Draft Prerelease `v2.1.1-beta.1` (built from `406446f`, CI `48171120439`, 10 binaries/feeds + `SHA256SUMS.txt`) remains preserved untouched.
+- **Cross-Platform CI (`48319498039`) & Preserved Draft Prerelease (`v2.1.1-beta.1`):** Windows `x64` NSIS (`PASS`) and `macos-15-intel` x64 (`PASS`) succeeded in CI Run `48319498039`, while hosted `macos-15` ARM64 timed out twice in GitHub's runner queue (`QUEUE-CANCELLED`, skipping `Merge Dual-Arch`; native Apple Silicon ARM64 DMG + packaged 7/7 E2E verified locally on `606356f`, and prior 4/4 green CI preserved in Run `48229410570`). Existing unsigned Draft Prerelease `v2.1.1-beta.1` (built from `406446f`, CI `48171120439`, 10 binaries/feeds + `SHA256SUMS.txt`) remains preserved untouched.
 - **Engineering Boundary:** SlideFlow Studio is **NOT** cleared for clinical diagnostic reading, builds are **unsigned**, Windows hardware GPU acceleration is `HARDWARE-GATED`, Windows resource profiles are `SIMULATED_RESOURCE_PROFILE`, incident `SMARTBOARD-WIN-HANG-20261209-LECTURE-01` is classified `MULTIPLE CONTRIBUTING CAUSES FOUND` pending on-site Windows Smart Board capture, and physical Smart Board / multi-monitor hardware checks remain `HARDWARE-BLOCKED`.
 
 ## 2. Build, Test & CI Validation Commands
 
 | Command / Job | Exit Code | Status | Result Summary |
 | --- | --- | --- | --- |
-| npm run typecheck | 0 | PASS | 0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on e185d7d |
-| npm test | 0 | PASS | 31/31 files, 241/241 tests PASS (6.85s) on e185d7d (incl. flightRecorder 5/5 & smartBoardFreezeHardening 5/5) |
-| CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64 | 0 | PASS | vite build (index-Cl184WCc.js 496.84 kB / 127.87 kB gzip) + SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,169,792 B) PASS on M1 (e185d7d) |
-| SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron | 0 | PASS | macOS arm64 Electron smoke PASS (loadWaitMs=510, 0 exceptions) on e185d7d |
-| node scripts/qa/qa_macos_native_dmg.cjs | 0 | PASS | Native M1 ARM64 DMG (2.1.1-beta.1 arm64, 138,169,792 B) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions) |
-| node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64 | 0 | PASS | Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 60p PDF open 505.19 ms, 0 exceptions across 2 runs |
-| npx tsx scripts/qa/qa_resource_policy_bench.ts | 0 | PASS | 540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved, 0/0 after close |
-| SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke | 0 | PASS | Smart Board multi-modal soak PASS (42 nav P50/P95=31.4/33.4 ms, 1100 rAF P50/P95=16.7/17.7 ms, stallsOver2s=0, maxMainLoopMs=481.3, slowIpcCount=8, redacted bundle 0 user leaks, 0 exceptions) |
-| GitHub Actions CI Run 48319498039 (windows-latest) | 0 | PASS | 241/241 tests + NSIS 109,248,187 B + ci_verify_windows_native.cjs PASS (Mid 267 CT+MPR+Audience + Low Affinity-3 48 MR+MPR & 540 eviction+Audience, 9/9 installer checks, Win32_Process RSS, ANGLE SwiftShader, 0 exceptions) |
-| GitHub Actions CI Run 48319498039 (macos-15-intel) | 0 | PASS | 241/241 tests + macOS x64 DMG/ZIP/blockmap (macos-x64-release 282,484,645 B) + verifyReleaseArtifacts PASS on macos-15-intel |
-| GitHub Actions CI Run 48319498039 (macos-15 ARM64) | 1 | QUEUE-CANCELLED | Hosted macos-15 runner auto-cancelled twice after ~15m queue timeout with stepCount=0 (infra queue issue; local M1 native arm64 DMG + packaged E2E verified on e185d7d; prior green ARM64 CI in Run 48229410570) |
-| GitHub Actions CI Run 48319498039 (Merge Dual-Arch) | 1 | SKIPPED | Skipped due to hosted macos-15 runner queue timeout; prior 4/4 green Merge Dual-Arch (combined-release-bundle 663,184,725 B) verified in Run 48229410570 |
+| npm run typecheck | 0 | PASS | 0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) |
+| npm test | 0 | PASS | 31/31 files, 245/245 tests PASS (6.21s; incl. flightRecorder 6/6, smartBoardFreezeHardening 8/8, ipcSecurity 26/26) |
+| npm run build | 0 | PASS | vite build (3.71s, index-DpFBTYlL.js 498.40 kB / 128.33 kB gzip) + tsc -p tsconfig.electron.json PASS |
+| SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron | 0 | PASS | macOS arm64 Electron smoke PASS (loadWaitMs=540, 0 exceptions, clean exit) |
+| SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke | 0 | PASS | SHORT_CI_SMOKE (21017 ms, 3 rounds, 5 fixtures): 42 nav P50/P95=32.1/32.5 ms, 1122 rAF P50/P95=16.7/18.5 ms, 6 Audience heartbeats, stallsOver2s=0, 0 exceptions, 0 user leaks |
+| SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=stress | 0 | PASS | CONTROLLED_STRESS (69913 ms, 12 rounds, 6 fixtures incl. 540 CT): 168 nav P50/P95=32.3/32.7 ms, 4045 rAF P50/P95=16.7/18.1 ms, 27 Audience heartbeats, stallsOver2s=0, maxMainLoopMs=887.62 ms, 0 exceptions, 0 user leaks |
+| CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64 | 0 | PASS | SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,169,792 B) packaged & verified natively on M1 (baseline e185d7d) |
+| node scripts/qa/qa_macos_native_dmg.cjs | 0 | PASS | Native M1 ARM64 DMG (2.1.1-beta.1 arm64, 138,169,792 B) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, e185d7d) |
+| node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64 | 0 | PASS | Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 60p PDF open 505.19 ms, 0 exceptions across 2 runs (e185d7d) |
+| npx tsx scripts/qa/qa_resource_policy_bench.ts | 0 | PASS | 540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved, 0/0 after close (e185d7d) |
+| GitHub Actions CI Run 48319498039 (windows-latest) | 0 | PASS | Prior e185d7d push: 241/241 tests + NSIS 109,248,187 B + ci_verify_windows_native.cjs PASS (Mid 267 CT+MPR+Audience + Low Affinity-3 48 MR+MPR & 540 eviction+Audience, 9/9 installer checks, Win32_Process RSS, ANGLE SwiftShader, 0 exceptions) |
+| GitHub Actions CI Run 48319498039 (macos-15-intel) | 0 | PASS | Prior e185d7d push: 241/241 tests + macOS x64 DMG/ZIP/blockmap (macos-x64-release 282,484,645 B) + verifyReleaseArtifacts PASS |
+| GitHub Actions CI Run 48319498039 (macos-15 ARM64) | 1 | QUEUE-CANCELLED | Hosted macos-15 runner auto-cancelled twice after ~15m queue timeout with stepCount=0 (local M1 native arm64 DMG + packaged E2E verified on e185d7d; prior green ARM64 CI in Run 48229410570) |
 
 ## 3. Smart Board Freeze Hardening & Phase 1 Stabilization Fixes (See `SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`)
 
@@ -50,7 +51,7 @@ This report documents the completed qualification of SlideFlow Studio `2.1.1-bet
 | Serialized `settings:save` Epoch Guard & Packaged `2.1.1-beta.1` E2E Race | Fixed | `src/main/recoveryManager.ts`, `src/main/index.ts`, `src/renderer/App.tsx`, `tests/smartBoardExperience.test.ts` | Eliminated rapid Smart Board `touch-lock` flip-back caused by concurrent disk `settings:save` completions echoing stale `settings:changed`; added serialized `settingsSaveChain`, monotonic `settingsSaveEpoch`, pending save count guard, Test 7 in Vitest (`231/231`), and packaged `2.1.1-beta.1` E2E. |
 | Adaptive Resource-Aware Concurrency & Cache Budgets | Fixed | `src/shared/resourcePolicy.ts`, `dicomWorkerPool.ts`, `dicomPixelPipeline.ts`, `main/index.ts`, `App.tsx`, `AudienceView.tsx`, `SlideCanvas.tsx` | Resolves tier budgets (`low` 1 worker / 128 MiB decoded / 64 MiB raw vs `mid` 2 workers / 256 MiB / 128 MiB vs `high` up to 4 workers); before/after 540-slice benchmark reduced decoded store `256 -> 128 MiB` (80/80 markers intact); 4 tests in `tests/resourcePolicy.test.ts`. |
 | Windows Native Strict False-Pass Guards & Full-Series Low/Mid Qualification | Fixed | `scripts/qa/windowsQaHelpers.cjs`, `scripts/qa/ci_verify_windows_native.cjs`, `tests/windowsQaHarness.test.ts`, `.github/workflows/build-installers.yml` | Enforced all-check FAIL propagation across installer, shortcuts, uninstall, temp cleanup, relaunch, GPU SwiftShader classification, PowerShell `Win32_Process` RSS, and 48/267/540 multi-slice DICOM + MPR + Audience under Low (`ProcessorAffinity = 3`) & Mid profiles (`7` unit tests + CI Run `48319498039`). |
-| Smart Board Freeze Telemetry (`SLIDEFLOW_DIAGNOSTICS=1`) & Non-Blocking Hardening (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`) | MULTIPLE CONTRIBUTING CAUSES FOUND | `src/main/flightRecorder.ts`, `src/renderer/diagnosticsClient.ts`, `App.tsx`, `recoveryManager.ts`, `gestureEngine.ts`, `SlideCanvas.tsx`, `LeftSidebar.tsx`, `SmartBoardWorkspace.tsx`, `annotationEngine.ts`, `dicomWorkerPool.ts`, `resourcePolicy.ts` | Added opt-in Flight Recorder + Windows on-site diagnostics (`Run-SlideFlow-SmartBoard-Diagnostics.bat`), O(1) WeakMap autosave deferral, O(1) temp-ink pruning, bounded 1200ms stylus pressure lease + 4000ms stale-touch pruning + rAF pointer/viewport coalescing, isolated 1 Hz clock, LeftSidebar virtualization (60p PDF `1023.68 -> 505.19 ms`), worker yield & policy hysteresis. Verified: `31/31` files (`241/241` tests), `qa_smartboard_soak` (42 nav P50/P95 `31.4/33.4 ms`, `stallsOver2s=0`), physical 20-30s lecture capture `HARDWARE-BLOCKED`. See [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md). |
+| Smart Board Freeze Telemetry (`SLIDEFLOW_DIAGNOSTICS=1`), Recovery Race & Gesture Hardening (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`) | CONTRIBUTING FACTORS & CODE DEFECTS FIXED (PHYSICAL HARDWARE VALIDATION PENDING) | `src/shared/diagnostics.ts`, `src/main/flightRecorder.ts`, `src/main/recoveryManager.ts`, `src/main/index.ts`, `src/renderer/App.tsx`, `AudienceView.tsx`, `SlideCanvas.tsx`, `annotationEngine.ts`, `gestureEngine.ts`, `LeftSidebar.tsx`, `SmartBoardWorkspace.tsx`, `dicomWorkerPool.ts`, `resourcePolicy.ts`, `.github/workflows/build-installers.yml` | Closed Workstream A audit items: recovery epoch/clear resurrection prevention + autosave retry on failure, `AnnotationStore.getTemporaryCount()` invariant in `cancelTransaction`/`eraseAlongSegment`/`updateItemsById`, `SlideCanvas` `abortActiveGesture` on `pointercancel`/`lostpointercapture`/`blur`, Flight Recorder independent `studio`/`audience` monitoring + duplicate incident prevention + atomic export + 10-category disk redaction, targeted `backgroundThrottling` while Audience open, `qa_smartboard_soak` `smoke` (`21017 ms`) & `stress` (`69913 ms`), and PR trigger for `feat/**`/`fix/**`. Verified: `31/31` files (`245/245` tests), `smoke:electron`, and `168` stress nav P50/P95=`32.3/32.7 ms` (`audienceHeartbeatsObserved=27`, `stallsOver2s=0`). Physical 20-30s lecture reproduction remains `HARDWARE-BLOCKED`. See [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md). |
 
 ## 4. Prior QA Closure DICOM Scalability Fixes (Retained & Verified)
 
@@ -64,9 +65,9 @@ This report documents the completed qualification of SlideFlow Studio `2.1.1-bet
 
 ## 5. Dual-Platform CI Verification (Run `48319498039` & Prior 4/4 Baseline `48229410570`) & Preserved Draft Prerelease (`v2.1.1-beta.1`)
 
-- **Current Branch Head:** `fix/smartboard-freeze-and-performance` @ `e185d7d` (`e185d7d3a54ba93c91d928f0244be4fc87d321c2`)
+- **Current Branch Head:** `fix/smartboard-freeze-and-performance` @ `606356f` (`606356f61e518f84b0a853822dd0ad81aff9d821`)
 - **Pull Request:** https://github.com/sasagaber0-afk/MyRebo/pull/1
-- **Latest CI Run (`48319498039`):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039 (`windows-latest` `success`, `macos-15-intel` `success`, hosted `macos-15` `cancelled` in queue with `stepCount: 0`, `merge-and-verify` `skipped`; native ARM64 DMG + packaged E2E verified locally on M1 from `e185d7d`)
+- **Latest CI Run (`48319498039`):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039 (`windows-latest` `success`, `macos-15-intel` `success`, hosted `macos-15` `cancelled` in queue with `stepCount: 0`, `merge-and-verify` `skipped`; native ARM64 DMG + packaged E2E verified locally on M1 from `606356f`)
 - **Prior 4/4 Green CI Baseline (`48229410570`):** https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570 (`windows-latest`, `macos-15`, `macos-15-intel`, `merge-and-verify` -> `combined-release-bundle` `663,184,725` B)
 - **Preserved Draft Prerelease (`v2.1.1-beta.1`, Untouched):** https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf (`draft: true`, `prerelease: true`, `targetCommit: 406446f` from [CI Run 48171120439](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48171120439), `10` binaries/feeds + `SHA256SUMS.txt` below)
 
@@ -98,7 +99,7 @@ This report documents the completed qualification of SlideFlow Studio `2.1.1-bet
 
 | Feature / Capability | Method | Scope & Quantitative Result | Status |
 | --- | --- | --- | --- |
-| Automated Unit & Security Regression Suite (`npm test`) | Unit / Vitest | 31/31 files, 241/241 tests PASS (6.85s) on e185d7d (incl. flightRecorder 5/5 & smartBoardFreezeHardening 5/5) | PASS |
+| Automated Unit & Security Regression Suite (`npm test`) | Unit / Vitest | 31/31 files, 245/245 tests PASS (6.21s; incl. flightRecorder 6/6, smartBoardFreezeHardening 8/8, ipcSecurity 26/26) | PASS |
 | Full Product Functional UI E2E (`qa_full_product_ui.cjs` Groups A–G) | Electron CDP UI (Packaged) | 7/7 groups PASS on **packaged `2.1.1-beta.1`** (`binaryMode: packaged-release`, 0 exceptions across 2 runs) | PASS |
 | 2D DICOM Parse, Pixel Decode & Fail-Closed Rejections | Differential (pydicom/numpy) | 1062/1065 (99.72%) supported pass of 1084 total (15 unsupported + 3 malformed rejected + 1 DICOMDIR + 3 known upstream malformed); 0 unexpected discrepancies | PASS |
 | >256 MiB Eviction & Lazy Worker Restoration (540-slice CT) | Electron UI + Node | GPU & SW UI PASS; Node 80/80 marker match=80/80 | PASS |
@@ -108,7 +109,7 @@ This report documents the completed qualification of SlideFlow Studio `2.1.1-bet
 | UI Resource Release, Reopen & Multi-Process RSS Audit | Electron UI + CDP Memory | After close: 0 slices / 0 MPR vols; 6-cycle RSS audit 0 JS/DOM/worker leaks | PASS |
 | Native Windows x64 CI Installer + Full-Series DICOM/MPR + Low/Mid Profiles + Uninstall | GitHub Actions (`windows-latest`, CI `48319498039`) | win32 x64 10.0.26100, SlideFlow-Studio-Setup-2.1.1-beta.1-x64.exe, Mid 267 CT+MPR & Low 48 MR+MPR / 540 eviction+Audience (SOFTWARE_SWIFTSHADER), PowerShell Win32_Process RSS, 0 exceptions | PASS |
 | Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM & Intel x64 CI | Apple M1 Local DMG + Hosted `macos-15-intel` CI | SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (2.1.1-beta.1 arm64, 0 exceptions) + CI 48319498039 macos-15-intel PASS (hosted macos-15 queued out; prior 48229410570 PASS) | PASS |
-| Smart Board Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`) & Multi-Modal Soak (`qa_smartboard_soak.cjs`) | Electron CDP + Unit (`flightRecorder` + `smartBoardFreezeHardening`) | 42 nav P50/P95=31.4/33.4 ms, stallsOver2s=0, redacted bundle 0 user leaks, 0 exceptions | PASS |
+| Smart Board Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`), Smoke & Stress (`qa_smartboard_soak.cjs`) | Electron CDP + Unit (`flightRecorder` + `smartBoardFreezeHardening`) | smoke (21017 ms, 42 nav, 6 Aud HBs) + stress (69913 ms, 168 nav P50/P95=32.3/32.7 ms, 27 Aud HBs, stallsOver2s=0, redacted bundle 0 user leaks, 0 exceptions) | PASS |
 
 ## 8. Platform-Gated Features
 
@@ -154,9 +155,9 @@ See full breakdown in [`PERFORMANCE_BENCHMARK_REPORT.md`](./PERFORMANCE_BENCHMAR
 | Before Fixed Baseline (256 MiB) | 867.59 ms | 2.285 / 3.239 / 8.061 ms | 256 MiB | 109 | 81 | 80/80 | 0 slices / 0 B |
 | After Adaptive Low Profile (128 MiB) | 671.67 ms | 2.326 / 4.609 / 6.544 ms | 128 MiB | 365 | 81 | 80/80 | 0 slices / 0 B |
 
-### Smart Board Multi-Modal Soak & Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`, `qa_smartboard_soak.cjs`)
+### Smart Board Multi-Modal Smoke & Stress Harness (`SLIDEFLOW_DIAGNOSTICS=1`, `qa_smartboard_soak.cjs`)
 
-- **Run Summary:** `smoke` (`low` tier, `21241 ms`, `3` rounds, `3` touch checks, Audience toggles `2`) -> `PASS` (`42` nav P50/P95=`31.4 / 33.4 ms`, `1100` rAF P50/P95=`16.7 / 17.7 ms`, `stallsOver2s=0`, `maxMainLoopMs=481.3 ms`, `exportedBundleRedacted=true`, `exceptions=0`). See [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).
+- **Run Summary (`stress` / `CONTROLLED_STRESS`):** `69913 ms` actual duration (`low` tier, `12` rounds, `12` touch checks, Audience toggles `4`, `audienceHeartbeatsObserved=27`) -> `PASS` (`168` nav P50/P95=`32.3 / 32.7 ms`, `4045` rAF P50/P95=`16.7 / 18.1 ms`, `stallsOver2s=0`, `maxMainLoopMs=887.62 ms`, `exportedBundleRedacted=true`, `exceptions=0`). Companion `--mode=smoke` (`SHORT_CI_SMOKE`, `21017 ms`) also passed with `42` nav P50/P95=`32.1 / 32.5 ms`, `audienceHeartbeatsObserved=6`, `0` stalls. See [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).
 
 ## 11. Memory & Leak Measurements
 

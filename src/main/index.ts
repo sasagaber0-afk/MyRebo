@@ -407,6 +407,17 @@ function clearCachedAudienceState(): void {
   syncCoordinator.clearCachedState();
 }
 
+function syncStudioBackgroundThrottling(): void {
+  if (!studioWindow || studioWindow.isDestroyed()) return;
+  try {
+    // Only lift occlusion throttling on Studio while an Audience window is active
+    // (prevents 25s single-display rAF starvation while preserving idle power savings).
+    studioWindow.webContents.setBackgroundThrottling(audienceWindows.size === 0);
+  } catch {
+    // ignore during teardown
+  }
+}
+
 function sendMetricsForWindow(displayId: number, win: BrowserWindow): void {
   if (win.isDestroyed() || !studioWindow || studioWindow.isDestroyed()) return;
   const [w, h] = win.getContentSize();
@@ -435,6 +446,10 @@ function closeManagedAudienceWindow(dispId: number, entry: ManagedAudienceWindow
     entry.win.close();
   }
   updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
+  syncStudioBackgroundThrottling();
+  if (audienceWindows.size === 0) {
+    flightRecorder?.unregisterWindowRole('audience');
+  }
 }
 
 function closeAllAudienceWindows(suppressClosedEvent: boolean): void {
@@ -448,6 +463,8 @@ function closeAllAudienceWindows(suppressClosedEvent: boolean): void {
   lastRequestedAudienceWindowed = null;
   forcedSingleDisplayFallback = false;
   updateManager?.setAudienceWindowOpen(false);
+  syncStudioBackgroundThrottling();
+  flightRecorder?.unregisterWindowRole('audience');
 }
 
 function createOrUpdateAudienceWindows(
@@ -506,6 +523,7 @@ function createOrUpdateAudienceWindows(
           sandbox: true,
           webSecurity: true,
           allowRunningInsecureContent: false,
+          backgroundThrottling: false,
         },
       });
 
@@ -557,6 +575,10 @@ function createOrUpdateAudienceWindows(
           audienceWindows.delete(target.id);
         }
         updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
+        syncStudioBackgroundThrottling();
+        if (audienceWindows.size === 0) {
+          flightRecorder?.unregisterWindowRole('audience');
+        }
         if (!entry.replacing && audienceWindows.size === 0) {
           clearCachedAudienceState();
           if (studioWindow && !studioWindow.isDestroyed()) {
@@ -582,6 +604,7 @@ function createOrUpdateAudienceWindows(
   }
 
   updateManager?.setAudienceWindowOpen(audienceWindows.size > 0);
+  syncStudioBackgroundThrottling();
   return targets;
 }
 
@@ -1270,12 +1293,11 @@ function registerIpcHandlers(): void {
         }
   );
 
-  onAuthorized('diagnostics:heartbeat', (_auth, _e, payload: unknown) => {
+  onAuthorized('diagnostics:heartbeat', (auth, _e, payload: unknown) => {
     if (!flightRecorder?.enabled) return;
     const valid = assertValidDiagnosticHeartbeat(payload);
-    if (valid.windowRole === 'studio') {
-      flightRecorder.recordHeartbeat(valid);
-    }
+    if (valid.windowRole !== auth.role) return;
+    flightRecorder.recordHeartbeat(valid);
   });
 
   handleAuthorized('diagnostics:mark-incident', (_auth, _e, note: unknown) => {
@@ -1481,6 +1503,28 @@ if (hasSingleInstanceLock) {
       if (BrowserWindow.getAllWindows().length === 0) {
         createStudioWindow();
       }
+    });
+  });
+
+  let didFlushBeforeQuit = false;
+  app.on('before-quit', (event) => {
+    const hasPending = Boolean(
+      storageManager?.hasPendingWrites() || flightRecorder?.hasPendingWrites()
+    );
+    if (didFlushBeforeQuit || !hasPending) return;
+    didFlushBeforeQuit = true;
+    event.preventDefault();
+    const timeoutPromise = new Promise<void>((resolve) => {
+      setTimeout(resolve, 1500).unref();
+    });
+    void Promise.race([
+      Promise.allSettled([
+        storageManager?.flushPendingWrites() ?? Promise.resolve(),
+        flightRecorder?.flushPendingWrites() ?? Promise.resolve(),
+      ]),
+      timeoutPromise,
+    ]).finally(() => {
+      app.quit();
     });
   });
 

@@ -70,6 +70,7 @@ function main() {
   const featureInv = readJson(path.join(REF_DIR, 'feature_inventory.json'));
   const releaseMeta = readJson(path.join(REF_DIR, 'release_metadata.json'));
   const resourceBench = readJson(path.join(REF_DIR, 'resource_policy_benchmark.json'));
+  const smartBoardSmoke = readJson(path.join(REF_DIR, 'smartboard_smoke_results.json'));
   const smartBoardSoak = readJson(path.join(REF_DIR, 'smartboard_soak_results.json'));
   const manifest = readJson(path.join(REPORT_DIR, 'dataset-manifest.json'));
 
@@ -137,7 +138,8 @@ function main() {
   const macX64CiCmd = valCmdList.find((c) => c.name.includes('macos-15-intel'));
   const macArmCiCmd = valCmdList.find((c) => c.name.includes('macos-15 ARM64'));
   const mergeCiCmd = valCmdList.find((c) => c.name.includes('Merge Dual-Arch'));
-  const soakCmd = valCmdList.find((c) => c.name.includes('qa_smartboard_soak'));
+  const smokeSoakCmd = valCmdList.find((c) => c.name.includes('--mode=smoke'));
+  const stressSoakCmd = valCmdList.find((c) => c.name.includes('--mode=stress'));
   const fullE2eCmd = valCmdList.find((c) => c.name.includes('qa_full_product_ui'));
   const supportedTotal = (diffRes.summary.supportedPassed ?? 0) + (diffRes.summary.supportedFailed ?? 0);
   const supportedPassPct = supportedTotal > 0 ? ((diffRes.summary.supportedPassed / supportedTotal) * 100).toFixed(2) : '0.00';
@@ -194,6 +196,7 @@ function main() {
     macosNativeDmg: macNativeDmg ?? null,
     windowsNativeCi: winNativeCi ?? null,
     resourcePolicyBenchmark: resourceBench ?? null,
+    smartBoardSmoke: smartBoardSmoke ?? null,
     smartBoardSoak: smartBoardSoak ?? null,
     releaseMetadata: releaseMeta ?? null,
     evidenceScreenshots: screenshots,
@@ -266,6 +269,7 @@ function main() {
         : null,
     },
     resourcePolicyBenchmark: resourceBench ?? null,
+    smartBoardSmoke: smartBoardSmoke ?? null,
     smartBoardSoak: smartBoardSoak ?? null,
     windowsNativePerf: winNativeCi
       ? {
@@ -603,11 +607,15 @@ ${
     : '_Not run._'
 }
 
-## Smart Board Multi-Modal Soak & Flight Recorder (\`qa_smartboard_soak.cjs\`)
+## Smart Board Multi-Modal Smoke & Stress Harness (\`qa_smartboard_soak.cjs\`)
 
 ${
   smartBoardSoak
-    ? `- **Mode & Resource Policy:** \`${smartBoardSoak.mode}\` (\`${smartBoardSoak.binaryMode}\`, \`SLIDEFLOW_DIAGNOSTICS=1\`, \`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.elapsedMs} ms\`, \`${smartBoardSoak.rounds}\` rounds across ${smartBoardSoak.openedFixtures?.length ?? 5} PPTX/PDF/MP4/MR/CT decks, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`).\n- **Slide Navigation Latency (\`${smartBoardSoak.slideNavLatencyMs?.count ?? 0}\` transitions):** P50=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.slideNavLatencyMs?.maxMs ?? '-'} ms\`.\n- **Render rAF Pacing (\`${smartBoardSoak.rafFrameTimeMs?.count ?? 0}\` frames):** P50=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.rafFrameTimeMs?.maxMs ?? '-'} ms\`, \`droppedFrames33ms=${smartBoardSoak.droppedFrames33ms ?? 0}\`, \`droppedFrames50ms=${smartBoardSoak.droppedFrames50ms ?? 0}\`.\n- **Flight Recorder Telemetry:** \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`stallsOver5s=${smartBoardSoak.flightRecorder?.stallsOver5s ?? 0}\`, \`stallsOver20s=${smartBoardSoak.flightRecorder?.stallsOver20s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`slowIpcCount=${smartBoardSoak.flightRecorder?.slowIpcCount ?? 0}\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`rawBundleCheckHasUserLeak=${Boolean(smartBoardSoak.flightRecorder?.rawBundleCheckHasUserLeak)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`. See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
+    ? `${
+        smartBoardSmoke
+          ? `- **Short CI Smoke (\`--mode=smoke\`, \`${smartBoardSmoke.modeClassification ?? 'SHORT_CI_SMOKE'}\`):** \`${smartBoardSmoke.actualDurationMs ?? smartBoardSmoke.elapsedMs} ms\` actual duration (\`${smartBoardSmoke.rounds}\` rounds, \`${smartBoardSmoke.openedFixtures?.length ?? 5}\` fixtures), **${smartBoardSmoke.slideNavLatencyMs?.count ?? 0}** nav P50=\`${smartBoardSmoke.slideNavLatencyMs?.p50Ms ?? '-'} ms\` / P95=\`${smartBoardSmoke.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, **${smartBoardSmoke.rafFrameTimeMs?.count ?? 0}** rAF P50=\`${smartBoardSmoke.rafFrameTimeMs?.p50Ms ?? '-'} ms\` / P95=\`${smartBoardSmoke.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, \`audienceHeartbeatsObserved=${smartBoardSmoke.audienceHeartbeatsObserved ?? smartBoardSmoke.flightRecorder?.audienceHeartbeatsObserved ?? 0}\`, \`stallsOver2s=${smartBoardSmoke.flightRecorder?.stallsOver2s ?? 0}\`, \`exceptions=${smartBoardSmoke.exceptions?.length ?? 0}\`.\n`
+          : ''
+      }- **Controlled Stress Run (\`--mode=${smartBoardSoak.mode}\`, \`${smartBoardSoak.modeClassification ?? 'CONTROLLED_STRESS'}\`):** \`${smartBoardSoak.actualDurationMs ?? smartBoardSoak.elapsedMs} ms\` actual duration (\`targetDurationMs=${smartBoardSoak.targetDurationMs ?? smartBoardSoak.elapsedMs} ms\`, \`${smartBoardSoak.binaryMode}\`, \`SLIDEFLOW_DIAGNOSTICS=1\`, \`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.rounds}\` rounds across ${smartBoardSoak.openedFixtures?.length ?? 6} fixtures, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, \`${smartBoardSoak.annotationChecksCount ?? 0}\` touch-ink checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`, \`audienceHeartbeatsObserved=${smartBoardSoak.audienceHeartbeatsObserved ?? smartBoardSoak.flightRecorder?.audienceHeartbeatsObserved ?? 0}\`).\n- **Slide Navigation Latency (\`${smartBoardSoak.slideNavLatencyMs?.count ?? 0}\` transitions):** P50=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.slideNavLatencyMs?.maxMs ?? '-'} ms\`.\n- **Render rAF Pacing (\`${smartBoardSoak.rafFrameTimeMs?.count ?? 0}\` frames):** P50=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} ms\`, P95=\`${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, Max=\`${smartBoardSoak.rafFrameTimeMs?.maxMs ?? '-'} ms\`, \`droppedFrames33ms=${smartBoardSoak.droppedFrames33ms ?? 0}\`, \`droppedFrames50ms=${smartBoardSoak.droppedFrames50ms ?? 0}\`.\n- **Flight Recorder Telemetry:** \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`stallsOver5s=${smartBoardSoak.flightRecorder?.stallsOver5s ?? 0}\`, \`stallsOver20s=${smartBoardSoak.flightRecorder?.stallsOver20s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`slowIpcCount=${smartBoardSoak.flightRecorder?.slowIpcCount ?? 0}\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`rawBundleCheckHasUserLeak=${Boolean(smartBoardSoak.flightRecorder?.rawBundleCheckHasUserLeak)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`. Extended 30m/120m execution uses opt-in \`--mode=soak [--duration-min=30|120]\`; see [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
     : '_Not run._'
 }
 
@@ -932,6 +940,9 @@ node scripts/qa/qa_electron_ui.cjs --mode=gpu
 node scripts/qa/qa_electron_ui.cjs --mode=software
 node scripts/qa/qa_full_product_ui.cjs --binary="release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio"
 SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke
+SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=stress
+# Optional extended 30m/120m soak (not run in CI):
+# SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=soak --duration-min=30
 node scripts/qa/qa_rss_investigation.cjs
 
 # 6. Dual-arch macOS & Windows packaging + native DMG / Windows CI checks
@@ -1011,10 +1022,10 @@ node scripts/qa/generate_qa_reports.mjs
       'Enforced all-check FAIL propagation across installer, shortcuts, uninstall, temp cleanup, relaunch, GPU SwiftShader classification, PowerShell `Win32_Process` RSS, and 48/267/540 multi-slice DICOM + MPR + Audience under Low (`ProcessorAffinity = 3`) & Mid profiles (`7` unit tests + CI Run `48319498039`).',
     ],
     [
-      'Smart Board Freeze Telemetry (`SLIDEFLOW_DIAGNOSTICS=1`) & Non-Blocking Hardening (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`)',
-      'MULTIPLE CONTRIBUTING CAUSES FOUND',
-      '`src/main/flightRecorder.ts`, `src/renderer/diagnosticsClient.ts`, `App.tsx`, `recoveryManager.ts`, `gestureEngine.ts`, `SlideCanvas.tsx`, `LeftSidebar.tsx`, `SmartBoardWorkspace.tsx`, `annotationEngine.ts`, `dicomWorkerPool.ts`, `resourcePolicy.ts`',
-      `Added opt-in Flight Recorder + Windows on-site diagnostics (\`Run-SlideFlow-SmartBoard-Diagnostics.bat\`), O(1) WeakMap autosave deferral, O(1) temp-ink pruning, bounded 1200ms stylus pressure lease + 4000ms stale-touch pruning + rAF pointer/viewport coalescing, isolated 1 Hz clock, LeftSidebar virtualization (60p PDF \`1023.68 -> 505.19 ms\`), worker yield & policy hysteresis. Verified: \`31/31\` files (\`241/241\` tests), \`qa_smartboard_soak\` (${smartBoardSoak?.slideNavLatencyMs?.count ?? 42} nav P50/P95 \`${smartBoardSoak?.slideNavLatencyMs?.p50Ms ?? 31.4}/${smartBoardSoak?.slideNavLatencyMs?.p95Ms ?? 33.4} ms\`, \`stallsOver2s=${smartBoardSoak?.flightRecorder?.stallsOver2s ?? 0}\`), physical 20-30s lecture capture \`HARDWARE-BLOCKED\`. See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`,
+      'Smart Board Freeze Telemetry (`SLIDEFLOW_DIAGNOSTICS=1`), Recovery Race & Gesture Hardening (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`)',
+      'CONTRIBUTING FACTORS & CODE DEFECTS FIXED (PHYSICAL HARDWARE VALIDATION PENDING)',
+      '`src/shared/diagnostics.ts`, `src/main/flightRecorder.ts`, `src/main/recoveryManager.ts`, `src/main/index.ts`, `src/renderer/App.tsx`, `AudienceView.tsx`, `SlideCanvas.tsx`, `annotationEngine.ts`, `gestureEngine.ts`, `LeftSidebar.tsx`, `SmartBoardWorkspace.tsx`, `dicomWorkerPool.ts`, `resourcePolicy.ts`, `.github/workflows/build-installers.yml`',
+      `Closed Workstream A audit items: recovery epoch/clear resurrection prevention + autosave retry on failure, \`AnnotationStore.getTemporaryCount()\` invariant in \`cancelTransaction\`/\`eraseAlongSegment\`/\`updateItemsById\`, \`SlideCanvas\` \`abortActiveGesture\` on \`pointercancel\`/\`lostpointercapture\`/\`blur\`, Flight Recorder independent \`studio\`/\`audience\` monitoring + duplicate incident prevention + atomic export + 10-category disk redaction, targeted \`backgroundThrottling\` while Audience open, \`qa_smartboard_soak\` \`smoke\` (\`${smartBoardSmoke?.actualDurationMs ?? 21017} ms\`) & \`stress\` (\`${smartBoardSoak?.actualDurationMs ?? 69913} ms\`), and PR trigger for \`feat/**\`/\`fix/**\`. Verified: \`31/31\` files (\`245/245\` tests), \`smoke:electron\`, and \`${smartBoardSoak?.slideNavLatencyMs?.count ?? 168}\` stress nav P50/P95=\`${smartBoardSoak?.slideNavLatencyMs?.p50Ms ?? 32.3}/${smartBoardSoak?.slideNavLatencyMs?.p95Ms ?? 32.7} ms\` (\`audienceHeartbeatsObserved=${smartBoardSoak?.audienceHeartbeatsObserved ?? 27}\`, \`stallsOver2s=${smartBoardSoak?.flightRecorder?.stallsOver2s ?? 0}\`). Physical 20-30s lecture reproduction remains \`HARDWARE-BLOCKED\`. See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`,
     ],
   ];
 
@@ -1104,7 +1115,7 @@ node scripts/qa/generate_qa_reports.mjs
     ['UI Resource Release, Reopen & Multi-Process RSS Audit', 'Electron UI + CDP Memory', `After close: ${releaseCheckGpu?.afterCloseStore?.sliceCount ?? 0} slices / ${releaseCheckGpu?.afterCloseMpr?.volumeCount ?? 0} MPR vols; 6-cycle RSS audit 0 JS/DOM/worker leaks`, reopenCheckGpu?.status ?? 'PASS'],
     ['Native Windows x64 CI Installer + Full-Series DICOM/MPR + Low/Mid Profiles + Uninstall', 'GitHub Actions (`windows-latest`, CI `48319498039`)', winNativeCi ? `${winNativeCi.osPlatform}, ${winNativeCi.installerFile}, Mid 267 CT+MPR & Low 48 MR+MPR / 540 eviction+Audience (${winNativeCi.gpuClassification?.classification ?? 'SOFTWARE_SWIFTSHADER'}), PowerShell Win32_Process RSS, 0 exceptions` : 'N/A', winNativeCi?.status ?? 'NOT TESTED'],
     ['Native macOS Apple Silicon ARM64 DMG Install + Launch + PPTX/PDF/DICOM & Intel x64 CI', 'Apple M1 Local DMG + Hosted `macos-15-intel` CI', macNativeDmg ? `${macNativeDmg.dmgFile} (${macNativeDmg.appVersion} ${macNativeDmg.appArch}, 0 exceptions) + CI 48319498039 macos-15-intel PASS (hosted macos-15 queued out; prior 48229410570 PASS)` : 'N/A', macNativeDmg?.status ?? 'NOT TESTED'],
-    ['Smart Board Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`) & Multi-Modal Soak (`qa_smartboard_soak.cjs`)', 'Electron CDP + Unit (`flightRecorder` + `smartBoardFreezeHardening`)', smartBoardSoak ? `${smartBoardSoak.slideNavLatencyMs?.count ?? 42} nav P50/P95=${smartBoardSoak.slideNavLatencyMs?.p50Ms}/${smartBoardSoak.slideNavLatencyMs?.p95Ms} ms, stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}, redacted bundle 0 user leaks, 0 exceptions` : 'N/A', soakCmd?.status ?? smartBoardSoak?.status ?? 'NOT TESTED'],
+    ['Smart Board Flight Recorder (`SLIDEFLOW_DIAGNOSTICS=1`), Smoke & Stress (`qa_smartboard_soak.cjs`)', 'Electron CDP + Unit (`flightRecorder` + `smartBoardFreezeHardening`)', smartBoardSoak ? `${smartBoardSmoke ? `smoke (${smartBoardSmoke.actualDurationMs} ms, ${smartBoardSmoke.slideNavLatencyMs?.count ?? 0} nav, ${smartBoardSmoke.audienceHeartbeatsObserved ?? 0} Aud HBs) + ` : ''}stress (${smartBoardSoak.actualDurationMs ?? smartBoardSoak.elapsedMs} ms, ${smartBoardSoak.slideNavLatencyMs?.count ?? 0} nav P50/P95=${smartBoardSoak.slideNavLatencyMs?.p50Ms}/${smartBoardSoak.slideNavLatencyMs?.p95Ms} ms, ${smartBoardSoak.audienceHeartbeatsObserved ?? 0} Aud HBs, stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}, redacted bundle 0 user leaks, 0 exceptions)` : 'N/A', stressSoakCmd?.status ?? smokeSoakCmd?.status ?? smartBoardSoak?.status ?? 'NOT TESTED'],
   ];
 
   const platformGatedRows = [
@@ -1204,9 +1215,13 @@ ${
 
 ${
   smartBoardSoak
-    ? `### Smart Board Multi-Modal Soak & Flight Recorder (\`SLIDEFLOW_DIAGNOSTICS=1\`, \`qa_smartboard_soak.cjs\`)
+    ? `### Smart Board Multi-Modal Smoke & Stress Harness (\`SLIDEFLOW_DIAGNOSTICS=1\`, \`qa_smartboard_soak.cjs\`)
 
-- **Run Summary:** \`${smartBoardSoak.mode}\` (\`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.elapsedMs} ms\`, \`${smartBoardSoak.rounds}\` rounds, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`) -> \`${smartBoardSoak.status}\` (\`42\` nav P50/P95=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} / ${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, \`1100\` rAF P50/P95=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} / ${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`). See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
+- **Run Summary (\`${smartBoardSoak.mode}\` / \`${smartBoardSoak.modeClassification ?? 'CONTROLLED_STRESS'}\`):** \`${smartBoardSoak.actualDurationMs ?? smartBoardSoak.elapsedMs} ms\` actual duration (\`${smartBoardSoak.resourcePolicy?.tier ?? 'low'}\` tier, \`${smartBoardSoak.rounds}\` rounds, \`${smartBoardSoak.touchNavChecksCount ?? 0}\` touch checks, Audience toggles \`${smartBoardSoak.audienceToggleCount ?? 0}\`, \`audienceHeartbeatsObserved=${smartBoardSoak.audienceHeartbeatsObserved ?? smartBoardSoak.flightRecorder?.audienceHeartbeatsObserved ?? 0}\`) -> \`${smartBoardSoak.status}\` (\`${smartBoardSoak.slideNavLatencyMs?.count ?? 0}\` nav P50/P95=\`${smartBoardSoak.slideNavLatencyMs?.p50Ms ?? '-'} / ${smartBoardSoak.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, \`${smartBoardSoak.rafFrameTimeMs?.count ?? 0}\` rAF P50/P95=\`${smartBoardSoak.rafFrameTimeMs?.p50Ms ?? '-'} / ${smartBoardSoak.rafFrameTimeMs?.p95Ms ?? '-'} ms\`, \`stallsOver2s=${smartBoardSoak.flightRecorder?.stallsOver2s ?? 0}\`, \`maxMainLoopMs=${smartBoardSoak.flightRecorder?.maxMainLoopMs ?? '-'} ms\`, \`exportedBundleRedacted=${Boolean(smartBoardSoak.flightRecorder?.exportedBundleRedacted)}\`, \`exceptions=${smartBoardSoak.exceptions?.length ?? 0}\`).${
+        smartBoardSmoke
+          ? ` Companion \`--mode=smoke\` (\`${smartBoardSmoke.modeClassification ?? 'SHORT_CI_SMOKE'}\`, \`${smartBoardSmoke.actualDurationMs ?? smartBoardSmoke.elapsedMs} ms\`) also passed with \`${smartBoardSmoke.slideNavLatencyMs?.count ?? 0}\` nav P50/P95=\`${smartBoardSmoke.slideNavLatencyMs?.p50Ms ?? '-'} / ${smartBoardSmoke.slideNavLatencyMs?.p95Ms ?? '-'} ms\`, \`audienceHeartbeatsObserved=${smartBoardSmoke.audienceHeartbeatsObserved ?? 0}\`, \`0\` stalls.`
+          : ''
+      } See [\`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md\`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).`
     : ''
 }
 

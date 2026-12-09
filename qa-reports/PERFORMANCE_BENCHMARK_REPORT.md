@@ -1,9 +1,9 @@
 # Performance Benchmark Report
 
-- **Run ID:** `QA-FINAL-20261209T143838Z`
+- **Run ID:** `QA-FINAL-20261209T151328Z`
 - **Version:** `2.1.1-beta.1`
-- **Generated At (UTC):** `2026-12-09T14:38:38.191Z`
-- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `e185d7d`
+- **Generated At (UTC):** `2026-12-09T15:13:28.047Z`
+- **Git Branch / Commit:** `fix/smartboard-freeze-and-performance` @ `606356f`
 - **Pull Request / Latest CI / Draft Prerelease:** [PR #1](https://github.com/sasagaber0-afk/MyRebo/pull/1) · [CI Run 48319498039 (Windows x64 & macOS Intel PASS; ARM64 Queue-Cancelled; Local M1 ARM64 PASS)](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48319498039) · [Prior 4/4 CI 48229410570](https://github.com/sasagaber0-afk/MyRebo/actions/runs/48229410570) · [Draft Prerelease v2.1.1-beta.1 (406446f)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf)
 - **Host Environment:** `darwin/arm64` (Apple M1, 8 cores, 8 GiB RAM, Node `v22.23.4`)
 - **Electron GPU Mode Renderer:** `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)`
@@ -11,7 +11,7 @@
 
 ---
 
-Generated directly from `performance-results.json` (`runId: QA-FINAL-20261209T143838Z`).
+Generated directly from `performance-results.json` (`runId: QA-FINAL-20261209T151328Z`).
 
 - **GPU Cold Startup (P50 / P95 / Max):** 691 / 691 / 1177 ms
 - **GPU Warm Startup (P50 / P95 / Max):** 655 / 655 / 695 ms
@@ -46,12 +46,13 @@ Generated directly from `performance-results.json` (`runId: QA-FINAL-20261209T14
 | Low Profile (Affinity Mask 3, 128 MiB / 1 worker) | 48-slice MR+MPR (256x256) | 531.53 ms | 28.06 / 36.64 / 38.55 ms | 15.6 / 15.7 ms | 0 | MPR build=345.59 ms (51 canvases) | 951.7 ms (48/48) |
 | Low Profile (Affinity Mask 3, 128 MiB / 1 worker) | 540-slice CT Eviction (512x512) | 3064.63 ms | 89.46 / 135.98 / 148.66 ms | 15.7 / 31.4 ms | 5 (>50ms: 1) | Restore=353.14 ms (evict=298, redecode=14) | 1266.98 ms (540/540) |
 
-## Smart Board Multi-Modal Soak & Flight Recorder (`qa_smartboard_soak.cjs`)
+## Smart Board Multi-Modal Smoke & Stress Harness (`qa_smartboard_soak.cjs`)
 
-- **Mode & Resource Policy:** `smoke` (`dev-electron`, `SLIDEFLOW_DIAGNOSTICS=1`, `low` tier, `21241 ms`, `3` rounds across 5 PPTX/PDF/MP4/MR/CT decks, `3` touch checks, Audience toggles `2`).
-- **Slide Navigation Latency (`42` transitions):** P50=`31.4 ms`, P95=`33.4 ms`, Max=`45.3 ms`.
-- **Render rAF Pacing (`1100` frames):** P50=`16.7 ms`, P95=`17.7 ms`, Max=`166.9 ms`, `droppedFrames33ms=10`, `droppedFrames50ms=9`.
-- **Flight Recorder Telemetry:** `stallsOver2s=0`, `stallsOver5s=0`, `stallsOver20s=0`, `maxMainLoopMs=481.3 ms`, `slowIpcCount=8`, `exportedBundleRedacted=true`, `rawBundleCheckHasUserLeak=false`, `exceptions=0`. See [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).
+- **Short CI Smoke (`--mode=smoke`, `SHORT_CI_SMOKE`):** `21017 ms` actual duration (`3` rounds, `5` fixtures), **42** nav P50=`32.1 ms` / P95=`32.5 ms`, **1122** rAF P50=`16.7 ms` / P95=`18.5 ms`, `audienceHeartbeatsObserved=6`, `stallsOver2s=0`, `exceptions=0`.
+- **Controlled Stress Run (`--mode=stress`, `CONTROLLED_STRESS`):** `69913 ms` actual duration (`targetDurationMs=60000 ms`, `dev-electron`, `SLIDEFLOW_DIAGNOSTICS=1`, `low` tier, `12` rounds across 6 fixtures, `12` touch checks, `12` touch-ink checks, Audience toggles `4`, `audienceHeartbeatsObserved=27`).
+- **Slide Navigation Latency (`168` transitions):** P50=`32.3 ms`, P95=`32.7 ms`, Max=`34.6 ms`.
+- **Render rAF Pacing (`4045` frames):** P50=`16.7 ms`, P95=`18.1 ms`, Max=`150.1 ms`, `droppedFrames33ms=10`, `droppedFrames50ms=6`.
+- **Flight Recorder Telemetry:** `stallsOver2s=0`, `stallsOver5s=0`, `stallsOver20s=0`, `maxMainLoopMs=887.62 ms`, `slowIpcCount=4`, `exportedBundleRedacted=true`, `rawBundleCheckHasUserLeak=false`, `exceptions=0`. Extended 30m/120m execution uses opt-in `--mode=soak [--duration-min=30|120]`; see [`SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md`](./SMARTBOARD_FREEZE_ROOT_CAUSE_REPORT.md).
 
 ## Electron UI Performance: GPU (Apple M1 Metal) vs Software Fallback
 

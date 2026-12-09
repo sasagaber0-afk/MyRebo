@@ -95,6 +95,10 @@ export class AnnotationStore {
     this.temporaryCount = count;
   }
 
+  public getTemporaryCount(): number {
+    return this.temporaryCount;
+  }
+
   public getLayers(): AnnotationLayerState[] {
     return this.layers.map((l) => ({ ...l }));
   }
@@ -347,6 +351,7 @@ export class AnnotationStore {
     this.transactionDirty = false;
     if (tx) {
       this.bySlide = { ...this.bySlide, [tx.slideId]: tx.items };
+      this.recalculateTemporaryCount();
     }
   }
 
@@ -379,6 +384,7 @@ export class AnnotationStore {
       this.pushUndo(slideId, owner);
     }
     this.bySlide = { ...this.bySlide, [slideId]: next };
+    this.recalculateTemporaryCount();
     return true;
   }
 
@@ -429,6 +435,7 @@ export class AnnotationStore {
       }
     }
     this.bySlide = { ...this.bySlide, [slideId]: next };
+    this.recalculateTemporaryCount();
     return true;
   }
 

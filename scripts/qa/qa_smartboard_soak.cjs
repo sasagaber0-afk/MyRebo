@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * SlideFlow Studio — Smart Board Long-Session Soak & Flight Recorder Verification Harness
- * Modes: --mode=smoke (default, ~45-70s), --mode=30m, --mode=60m, --mode=120m (explicitly enabled).
+ * Modes: --mode=smoke (~30s SHORT_CI_SMOKE), --mode=stress (~60s CONTROLLED_STRESS),
+ *        --mode=soak [--duration-min=30|120] (EXTENDED_SOAK), plus --mode=30m|60m|120m aliases.
  * Always launches with SLIDEFLOW_DIAGNOSTICS=1 to validate low-overhead telemetry & stall detection.
  */
 const fs = require('node:fs');
@@ -26,22 +27,36 @@ fs.mkdirSync(LOG_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(REF_OUT), { recursive: true });
 
 const MODE_DURATIONS_MS = {
-  smoke: 45_000,
+  smoke: 30_000,
+  stress: 60_000,
+  soak: 30 * 60_000,
   '30m': 30 * 60_000,
   '60m': 60 * 60_000,
   '120m': 120 * 60_000,
 };
+
+function resolveModeClassification(mode) {
+  if (mode === 'smoke') return 'SHORT_CI_SMOKE';
+  if (mode === 'stress') return 'CONTROLLED_STRESS';
+  return 'EXTENDED_SOAK';
+}
 
 function parseCliArgs() {
   const modeArg = process.argv.find((a) => a.startsWith('--mode='))?.split('=')[1] || 'smoke';
   if (!(modeArg in MODE_DURATIONS_MS)) {
     throw new Error(`Invalid --mode=${modeArg}. Expected one of: ${Object.keys(MODE_DURATIONS_MS).join(', ')}`);
   }
+  const durationMinRaw = process.argv.find((a) => a.startsWith('--duration-min='))?.split('=')[1];
+  const durationMin = durationMinRaw ? Number(durationMinRaw) : null;
+  if (durationMinRaw && (!Number.isFinite(durationMin) || durationMin <= 0)) {
+    throw new Error(`Invalid --duration-min=${durationMinRaw}. Must be positive number of minutes.`);
+  }
   const binaryArg = process.argv.find((a) => a.startsWith('--binary='))?.slice('--binary='.length) || '';
   const profileArg = process.argv.find((a) => a.startsWith('--profile='))?.split('=')[1] || '';
   return {
     mode: modeArg,
-    targetDurationMs: MODE_DURATIONS_MS[modeArg],
+    modeClassification: resolveModeClassification(modeArg),
+    targetDurationMs: durationMin ? Math.round(durationMin * 60_000) : MODE_DURATIONS_MS[modeArg],
     binaryPath: binaryArg ? path.resolve(binaryArg) : null,
     resourceProfile: profileArg || process.env.SLIDEFLOW_RESOURCE_PROFILE || '',
   };
@@ -327,9 +342,14 @@ async function main() {
 
     const navLatenciesMs = [];
     const touchNavChecks = [];
+    let annotationChecksCount = 0;
+    let videoControlChecksCount = 0;
     let rounds = 0;
     let audienceToggleCount = 0;
     const soakStartMs = Date.now();
+
+    // Let Audience emit at least two 1 Hz heartbeats before any toggle closes/reopens it.
+    await sleep(1600);
 
     while (Date.now() - soakStartMs < opts.targetDurationMs || rounds === 0) {
       rounds += 1;
@@ -346,7 +366,7 @@ async function main() {
       }
       console.error(`[soak] round ${rounds} ArrowLeft done`);
 
-      // Draw touch ink + temporary ink + erase interaction in Smart Board mode
+      // Draw touch ink + Slice Scrub swipe in Smart Board mode
       const rect = await cdp.evalJs(`(() => {
         const el = document.querySelector('.sf-canvas-surface');
         if (!el) return null;
@@ -361,6 +381,7 @@ async function main() {
         await cdp.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 30, y: cy, id: 1 }] });
         await cdp.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx + 25, y: cy + 20, id: 1 }] });
         await cdp.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        annotationChecksCount += 1;
 
         // Test Slice Scrub swipe right after Ink
         await cdp.evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Scrub')?.click()`);
@@ -369,6 +390,28 @@ async function main() {
         await cdp.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: cy + 60, id: 2 }] });
         await cdp.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         touchNavChecks.push(true);
+      }
+
+      // Exercise video transport controls if a video tab is open
+      const videoChecked = await cdp.evalJs(`(() => {
+        const tabs = [...document.querySelectorAll('[role="tab"]')];
+        const vidTab = tabs.find(t => /mp4|video/i.test(t.textContent || ''));
+        if (!vidTab) return false;
+        vidTab.click();
+        return true;
+      })()`);
+      if (videoChecked) {
+        await sleep(180);
+        const steppedVideo = await cdp.evalJs(`(() => {
+          const btns = [...document.querySelectorAll('button')];
+          const playBtn = btns.find(b => /play|pause/i.test(b.getAttribute('aria-label') || b.title || ''));
+          const stepBtn = btns.find(b => /next frame|step forward|\\+1f/i.test(b.getAttribute('aria-label') || b.title || b.textContent || ''));
+          playBtn?.click();
+          stepBtn?.click();
+          return Boolean(playBtn || stepBtn);
+        })()`);
+        if (steppedVideo) videoControlChecksCount += 1;
+        await sleep(120);
       }
 
       // Switch open document tabs to exercise recovery/LRU/DICOM/PDF lifecycles
@@ -387,7 +430,7 @@ async function main() {
         await sleep(200);
         await cdp.evalJs(`window.slideflow?.openAudienceWindow?.(true)`);
         audienceToggleCount += 1;
-        await sleep(250);
+        await sleep(1300);
       }
 
       // Brief idle period followed by immediate interaction (simulates lecturer talking then swiping)
@@ -418,34 +461,54 @@ async function main() {
     const stallsOver20s = allIncidents.filter((i) => (i.durationMs || 0) >= 20000).length;
     const maxLongTasks1000 = Math.max(0, ...(rendererHbs || []).map((h) => h.longTaskCount1000Ms || 0));
     const maxMainLoopMs = Math.max(0, ...(bundleData?.recentSamples || []).map((s) => s.mainLoopMaxMs || 0));
+    const audienceHeartbeatsObserved = (bundleData?.recentSamples || []).filter(
+      (s) => Boolean(s.renderers?.audience) || s.renderer?.windowRole === 'audience'
+    ).length;
 
     const rafStats = distStats(rawRaf);
     const navStats = distStats(navLatenciesMs);
     const droppedFrames33ms = rawRaf.filter((d) => d > 33.4).length;
     const droppedFrames50ms = rawRaf.filter((d) => d > 50).length;
+    const rawBundleCheckHasUserLeak = bundleData
+      ? /\/Users\/(?![<])|[A-Za-z]:\\Users\\(?![<])/.test(JSON.stringify(bundleData))
+      : false;
+    const regressionThresholds = {
+      maxAllowedStallMs: 2500,
+      maxStallsOver5s: 0,
+      maxStallsOver20s: 0,
+      requireAudienceHeartbeatsIfOpen: audienceOpened,
+      requireZeroExceptions: true,
+      requireZeroUserPathLeaks: true,
+    };
 
     const passed =
       cdp.exceptions.length === 0 &&
       diagFinal?.enabled === true &&
       exportRes?.ok === true &&
+      !rawBundleCheckHasUserLeak &&
       navStats.count > 0 &&
-      stallsOver5000(stallsOver5s) &&
-      stallsOver20s === 0;
+      (!audienceOpened || audienceHeartbeatsObserved > 0) &&
+      stallsOver5s === regressionThresholds.maxStallsOver5s &&
+      stallsOver20s === regressionThresholds.maxStallsOver20s;
 
-    function stallsOver5000(count) {
-      return count === 0;
-    }
-
+    const actualDurationMs = Math.round(performance.now() - tStart);
     const report = redactUserPaths({
       executedAt: new Date().toISOString(),
       mode: opts.mode,
+      modeClassification: opts.modeClassification,
       binaryMode: opts.binaryPath ? 'packaged-release' : 'dev-electron',
-      elapsedMs: Math.round(performance.now() - tStart),
+      targetDurationMs: opts.targetDurationMs,
+      actualDurationMs,
+      elapsedMs: actualDurationMs,
+      regressionThresholds,
       resourcePolicy: appTel?.resourcePolicy ?? null,
       openedFixtures,
       rounds,
       audienceOpened,
       audienceToggleCount,
+      audienceHeartbeatsObserved,
+      annotationChecksCount,
+      videoControlChecksCount,
       touchNavChecksCount: touchNavChecks.length,
       slideNavLatencyMs: navStats,
       rafFrameTimeMs: rafStats,
@@ -462,12 +525,17 @@ async function main() {
         maxLongTasks1000,
         slowIpcCount: bundleData?.slowIpcOps?.length ?? 0,
         exportedBundleRedacted: Boolean(exportRes?.redacted),
-        rawBundleCheckHasUserLeak: bundleData ? /\/Users\/(?![<])|[A-Za-z]:\\Users\\(?![<])/.test(JSON.stringify(bundleData)) : false,
+        rawBundleCheckHasUserLeak,
+        audienceHeartbeatsObserved,
       },
       exceptions: cdp.exceptions,
       screenshot: 'qa-reports/evidence/screenshots/smartboard_soak_final.png',
       limitationNote:
-        'Automated CDP Electron soak simulation with synthetic/workspace fixtures; physical Windows PC + physical Smart Board HID controller hardware still requires on-site session capture.',
+        'Automated CDP Electron run (' +
+        opts.modeClassification +
+        ', ' +
+        actualDurationMs +
+        ' ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.',
       status: passed ? 'PASS' : 'FAIL',
     });
 

@@ -762,29 +762,54 @@ export function assertValidDiagnosticHeartbeat(
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid diagnostic heartbeat payload.');
   }
   const raw = payload as Record<string, unknown>;
-  const safeNum = (v: unknown, max = 1e12): number =>
-    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(max, v) : 0;
+  if (raw.windowRole !== 'studio' && raw.windowRole !== 'audience') {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid diagnostic heartbeat windowRole.');
+  }
+  const reqNum = (name: string, v: unknown, max = 1e12): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', `Invalid diagnostic heartbeat field "${name}".`);
+    }
+    return Math.min(max, v);
+  };
+  const optNum = (name: string, v: unknown, max = 1e12): number | undefined => {
+    if (v === undefined) return undefined;
+    return reqNum(name, v, max);
+  };
+  const lastSlideNavLatencyMs = optNum('lastSlideNavLatencyMs', raw.lastSlideNavLatencyMs, 600000);
+  const slideCount = optNum('slideCount', raw.slideCount, 100000);
+  const activeSlideIndex = optNum('activeSlideIndex', raw.activeSlideIndex, 100000);
+  const dicomStoreBytes = optNum('dicomStoreBytes', raw.dicomStoreBytes);
+  const dicomRawBytes = optNum('dicomRawBytes', raw.dicomRawBytes);
+  const workerQueued = optNum('workerQueued', raw.workerQueued, 100000);
+  const workerActive = optNum('workerActive', raw.workerActive, 1000);
+  const thumbnailQueueDepth = optNum('thumbnailQueueDepth', raw.thumbnailQueueDepth, 100000);
+  if (
+    raw.activeFormat !== undefined &&
+    raw.activeFormat !== null &&
+    typeof raw.activeFormat !== 'string'
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid diagnostic heartbeat activeFormat.');
+  }
   return {
-    windowRole: raw.windowRole === 'audience' ? 'audience' : 'studio',
-    sentAtMs: safeNum(raw.sentAtMs, Number.MAX_SAFE_INTEGER),
-    rafP95Ms: safeNum(raw.rafP95Ms, 600000),
-    rafMaxMs: safeNum(raw.rafMaxMs, 600000),
-    longTaskCount50Ms: safeNum(raw.longTaskCount50Ms, 100000),
-    longTaskCount250Ms: safeNum(raw.longTaskCount250Ms, 100000),
-    longTaskCount1000Ms: safeNum(raw.longTaskCount1000Ms, 100000),
-    pointerEventCount: safeNum(raw.pointerEventCount, 1000000),
-    lastAutosaveMs: safeNum(raw.lastAutosaveMs, 600000),
-    ...(typeof raw.lastSlideNavLatencyMs === 'number' && Number.isFinite(raw.lastSlideNavLatencyMs)
-      ? { lastSlideNavLatencyMs: safeNum(raw.lastSlideNavLatencyMs, 600000) }
+    windowRole: raw.windowRole,
+    sentAtMs: reqNum('sentAtMs', raw.sentAtMs, Number.MAX_SAFE_INTEGER),
+    rafP95Ms: reqNum('rafP95Ms', raw.rafP95Ms, 600000),
+    rafMaxMs: reqNum('rafMaxMs', raw.rafMaxMs, 600000),
+    longTaskCount50Ms: reqNum('longTaskCount50Ms', raw.longTaskCount50Ms, 100000),
+    longTaskCount250Ms: reqNum('longTaskCount250Ms', raw.longTaskCount250Ms, 100000),
+    longTaskCount1000Ms: reqNum('longTaskCount1000Ms', raw.longTaskCount1000Ms, 100000),
+    pointerEventCount: reqNum('pointerEventCount', raw.pointerEventCount, 1000000),
+    lastAutosaveMs: reqNum('lastAutosaveMs', raw.lastAutosaveMs, 600000),
+    ...(lastSlideNavLatencyMs !== undefined ? { lastSlideNavLatencyMs } : {}),
+    ...(raw.activeFormat !== undefined
+      ? { activeFormat: typeof raw.activeFormat === 'string' ? raw.activeFormat.slice(0, 32) : null }
       : {}),
-    ...(typeof raw.activeFormat === 'string' || raw.activeFormat === null
-      ? { activeFormat: raw.activeFormat ? raw.activeFormat.slice(0, 32) : null }
-      : {}),
-    ...(typeof raw.slideCount === 'number' ? { slideCount: safeNum(raw.slideCount, 100000) } : {}),
-    ...(typeof raw.activeSlideIndex === 'number' ? { activeSlideIndex: safeNum(raw.activeSlideIndex, 100000) } : {}),
-    ...(typeof raw.dicomStoreBytes === 'number' ? { dicomStoreBytes: safeNum(raw.dicomStoreBytes) } : {}),
-    ...(typeof raw.dicomRawBytes === 'number' ? { dicomRawBytes: safeNum(raw.dicomRawBytes) } : {}),
-    ...(typeof raw.workerQueued === 'number' ? { workerQueued: safeNum(raw.workerQueued, 100000) } : {}),
-    ...(typeof raw.workerActive === 'number' ? { workerActive: safeNum(raw.workerActive, 1000) } : {}),
+    ...(slideCount !== undefined ? { slideCount } : {}),
+    ...(activeSlideIndex !== undefined ? { activeSlideIndex } : {}),
+    ...(dicomStoreBytes !== undefined ? { dicomStoreBytes } : {}),
+    ...(dicomRawBytes !== undefined ? { dicomRawBytes } : {}),
+    ...(workerQueued !== undefined ? { workerQueued } : {}),
+    ...(workerActive !== undefined ? { workerActive } : {}),
+    ...(thumbnailQueueDepth !== undefined ? { thumbnailQueueDepth } : {}),
   };
 }

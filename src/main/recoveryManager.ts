@@ -16,7 +16,10 @@ export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
   private readonly recoveryDir: string;
   private settingsSaveChain: Promise<void> = Promise.resolve();
+  private pendingSettingsWrites = 0;
   private recoveryWriteChains = new Map<string, Promise<void>>();
+  private recoveryEpochs = new Map<string, number>();
+  private globalClearEpoch = 0;
 
   constructor(userDataDir: string) {
     this.settingsFile = path.join(userDataDir, 'slideflow-settings.json');
@@ -50,7 +53,8 @@ export class StorageAndRecoveryManager {
 
   public async saveSettings(settings: AppSettings): Promise<void> {
     const snapshot = structuredClone(settings);
-    this.settingsSaveChain = this.settingsSaveChain
+    this.pendingSettingsWrites += 1;
+    const next = this.settingsSaveChain
       .catch(() => {})
       .then(async () => {
         try {
@@ -58,27 +62,43 @@ export class StorageAndRecoveryManager {
         } catch (err) {
           console.warn('Failed to persist settings:', err instanceof Error ? err.message : err);
         }
+      })
+      .finally(() => {
+        this.pendingSettingsWrites = Math.max(0, this.pendingSettingsWrites - 1);
       });
-    return this.settingsSaveChain;
+    this.settingsSaveChain = next;
+    return next;
   }
 
   public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {
     const targetPath = this.resolveSafeRecoveryPath(entry.docId);
     const snapshot = { ...entry };
+    const docEpochAtEnqueue = this.recoveryEpochs.get(targetPath) ?? 0;
+    const globalEpochAtEnqueue = this.globalClearEpoch;
     const prev = this.recoveryWriteChains.get(targetPath) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
       .then(async () => {
+        if (
+          (this.recoveryEpochs.get(targetPath) ?? 0) !== docEpochAtEnqueue ||
+          this.globalClearEpoch !== globalEpochAtEnqueue
+        ) {
+          return;
+        }
         try {
           await safeWriteFileAtomic(targetPath, JSON.stringify(snapshot));
         } catch (err) {
           console.warn('Failed to write recovery snapshot:', err instanceof Error ? err.message : err);
+          throw err;
         }
       });
     this.recoveryWriteChains.set(targetPath, next);
-    await next;
-    if (this.recoveryWriteChains.get(targetPath) === next) {
-      this.recoveryWriteChains.delete(targetPath);
+    try {
+      await next;
+    } finally {
+      if (this.recoveryWriteChains.get(targetPath) === next) {
+        this.recoveryWriteChains.delete(targetPath);
+      }
     }
   }
 
@@ -89,11 +109,40 @@ export class StorageAndRecoveryManager {
     return [...removedRoot, ...removedRecovery];
   }
 
-  public clearRecoverySnapshot(docId: string): void {
+  public clearRecoverySnapshot(docId: string): Promise<void> {
+    // Keep validation & initial unlink synchronous while chaining async unlink behind any in-flight write.
     const targetPath = this.resolveSafeRecoveryPath(docId);
-    if (fs.existsSync(targetPath)) {
-      fs.unlinkSync(targetPath);
+    this.recoveryEpochs.set(targetPath, (this.recoveryEpochs.get(targetPath) ?? 0) + 1);
+    try {
+      if (fs.existsSync(targetPath) && !fs.lstatSync(targetPath).isSymbolicLink()) {
+        fs.unlinkSync(targetPath);
+      }
+    } catch {
+      // Ignore concurrent ENOENT; queued cleanup below settles after in-flight writes.
     }
+    const prev = this.recoveryWriteChains.get(targetPath) ?? Promise.resolve();
+    const cleanup = prev
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const stat = await fs.promises.lstat(targetPath);
+          if (!stat.isSymbolicLink()) {
+            await fs.promises.unlink(targetPath);
+          }
+        } catch (err) {
+          const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+          if (code !== 'ENOENT') {
+            console.warn('Failed clearing recovery snapshot:', err instanceof Error ? err.message : err);
+          }
+        }
+      })
+      .finally(() => {
+        if (this.recoveryWriteChains.get(targetPath) === cleanup) {
+          this.recoveryWriteChains.delete(targetPath);
+        }
+      });
+    this.recoveryWriteChains.set(targetPath, cleanup);
+    return cleanup;
   }
 
   public listRecoverySnapshots(): RecoveryEntry[] {
@@ -119,7 +168,7 @@ export class StorageAndRecoveryManager {
     return entries.sort((a, b) => b.savedAt - a.savedAt);
   }
 
-  public clearAllRecoverySnapshots(): void {
+  private unlinkSafeRecoveryFilesSync(): void {
     if (!fs.existsSync(this.recoveryDir)) return;
     const realRecoveryDir = fs.realpathSync(this.recoveryDir);
     for (const file of fs.readdirSync(this.recoveryDir)) {
@@ -134,6 +183,29 @@ export class StorageAndRecoveryManager {
       } catch {
         // Ignore individual deletion failure
       }
+    }
+  }
+
+  public clearAllRecoverySnapshots(): Promise<void> {
+    this.globalClearEpoch += 1;
+    this.unlinkSafeRecoveryFilesSync();
+    const pending = [...this.recoveryWriteChains.values()];
+    if (pending.length === 0) {
+      return Promise.resolve();
+    }
+    return Promise.allSettled(pending).then(() => {
+      this.unlinkSafeRecoveryFilesSync();
+    });
+  }
+
+  public hasPendingWrites(): boolean {
+    return this.pendingSettingsWrites > 0 || this.recoveryWriteChains.size > 0;
+  }
+
+  public async flushPendingWrites(): Promise<void> {
+    const pending = [this.settingsSaveChain, ...this.recoveryWriteChains.values()];
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
     }
   }
 }

@@ -1,6 +1,6 @@
 {
-  "runId": "QA-FINAL-20261209T143838Z",
-  "generatedAt": "2026-12-09T14:38:38.191Z",
+  "runId": "QA-FINAL-20261209T151328Z",
+  "generatedAt": "2026-12-09T15:13:28.047Z",
   "gitCommit": "c6f6eb2",
   "gitBranch": "fix/dicom-scalability-and-audience-sync",
   "toolVersions": {

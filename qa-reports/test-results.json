@@ -1,8 +1,8 @@
 {
-  "runId": "QA-FINAL-20261209T143838Z",
-  "generatedAt": "2026-12-09T14:38:38.191Z",
+  "runId": "QA-FINAL-20261209T151328Z",
+  "generatedAt": "2026-12-09T15:13:28.047Z",
   "gitBranch": "fix/smartboard-freeze-and-performance",
-  "gitCommit": "e185d7d",
+  "gitCommit": "606356f",
   "gitWorkingTreeDirty": true,
   "independentOracle": {
     "pydicomVersion": "3.0.2",
@@ -16,84 +16,91 @@
       "cmd": "npm run typecheck",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit) on e185d7d"
+      "summary": "0 errors (tsc --noEmit && tsc -p tsconfig.electron.json --noEmit)"
     },
     {
       "name": "npm test",
       "cmd": "npm test",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "31/31 files, 241/241 tests PASS (6.85s) on e185d7d (incl. flightRecorder 5/5 & smartBoardFreezeHardening 5/5)"
+      "summary": "31/31 files, 245/245 tests PASS (6.21s; incl. flightRecorder 6/6, smartBoardFreezeHardening 8/8, ipcSecurity 26/26)"
     },
     {
-      "name": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
-      "cmd": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
+      "name": "npm run build",
+      "cmd": "npm run build",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "vite build (index-Cl184WCc.js 496.84 kB / 127.87 kB gzip) + SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,169,792 B) PASS on M1 (e185d7d)"
+      "summary": "vite build (3.71s, index-DpFBTYlL.js 498.40 kB / 128.33 kB gzip) + tsc -p tsconfig.electron.json PASS"
     },
     {
       "name": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "cmd": "SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=510, 0 exceptions) on e185d7d"
-    },
-    {
-      "name": "node scripts/qa/qa_macos_native_dmg.cjs",
-      "cmd": "node scripts/qa/qa_macos_native_dmg.cjs",
-      "exitCode": 0,
-      "status": "PASS",
-      "summary": "Native M1 ARM64 DMG (2.1.1-beta.1 arm64, 138,169,792 B) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, 0 exceptions)"
-    },
-    {
-      "name": "node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64",
-      "cmd": "node scripts/qa/qa_full_product_ui.cjs --binary=\"release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio\"",
-      "exitCode": 0,
-      "status": "PASS",
-      "summary": "Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 60p PDF open 505.19 ms, 0 exceptions across 2 runs"
-    },
-    {
-      "name": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
-      "cmd": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
-      "exitCode": 0,
-      "status": "PASS",
-      "summary": "540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved, 0/0 after close"
+      "summary": "macOS arm64 Electron smoke PASS (loadWaitMs=540, 0 exceptions, clean exit)"
     },
     {
       "name": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke",
       "cmd": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=smoke",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "Smart Board multi-modal soak PASS (42 nav P50/P95=31.4/33.4 ms, 1100 rAF P50/P95=16.7/17.7 ms, stallsOver2s=0, maxMainLoopMs=481.3, slowIpcCount=8, redacted bundle 0 user leaks, 0 exceptions)"
+      "summary": "SHORT_CI_SMOKE (21017 ms, 3 rounds, 5 fixtures): 42 nav P50/P95=32.1/32.5 ms, 1122 rAF P50/P95=16.7/18.5 ms, 6 Audience heartbeats, stallsOver2s=0, 0 exceptions, 0 user leaks"
+    },
+    {
+      "name": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=stress",
+      "cmd": "SLIDEFLOW_DIAGNOSTICS=1 node scripts/qa/qa_smartboard_soak.cjs --mode=stress",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "CONTROLLED_STRESS (69913 ms, 12 rounds, 6 fixtures incl. 540 CT): 168 nav P50/P95=32.3/32.7 ms, 4045 rAF P50/P95=16.7/18.1 ms, 27 Audience heartbeats, stallsOver2s=0, maxMainLoopMs=887.62 ms, 0 exceptions, 0 user leaks"
+    },
+    {
+      "name": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
+      "cmd": "CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:mac:arm64",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "SlideFlow-Studio-2.1.1-beta.1-arm64.dmg (138,169,792 B) packaged & verified natively on M1 (baseline e185d7d)"
+    },
+    {
+      "name": "node scripts/qa/qa_macos_native_dmg.cjs",
+      "cmd": "node scripts/qa/qa_macos_native_dmg.cjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "Native M1 ARM64 DMG (2.1.1-beta.1 arm64, 138,169,792 B) install/launch/PPTX+PDF+DICOM+Settings+Updater PASS (unsigned ad-hoc, e185d7d)"
+    },
+    {
+      "name": "node scripts/qa/qa_full_product_ui.cjs --binary=release/mac-arm64",
+      "cmd": "node scripts/qa/qa_full_product_ui.cjs --binary=\"release/mac-arm64/SlideFlow Studio.app/Contents/MacOS/SlideFlow Studio\"",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "Packaged 2.1.1-beta.1 (binaryMode=packaged-release) Groups A-G 7/7 PASS, 60p PDF open 505.19 ms, 0 exceptions across 2 runs (e185d7d)"
+    },
+    {
+      "name": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
+      "cmd": "npx tsx scripts/qa/qa_resource_policy_bench.ts",
+      "exitCode": 0,
+      "status": "PASS",
+      "summary": "540-slice 512x512 CT before/after adaptive policy: 256 -> 128 MiB decoded LRU cap, 80/80 pixel markers preserved, 0/0 after close (e185d7d)"
     },
     {
       "name": "GitHub Actions CI Run 48319498039 (windows-latest)",
       "cmd": "gh run view 48319498039 (Build & Verify Windows x64)",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "241/241 tests + NSIS 109,248,187 B + ci_verify_windows_native.cjs PASS (Mid 267 CT+MPR+Audience + Low Affinity-3 48 MR+MPR & 540 eviction+Audience, 9/9 installer checks, Win32_Process RSS, ANGLE SwiftShader, 0 exceptions)"
+      "summary": "Prior e185d7d push: 241/241 tests + NSIS 109,248,187 B + ci_verify_windows_native.cjs PASS (Mid 267 CT+MPR+Audience + Low Affinity-3 48 MR+MPR & 540 eviction+Audience, 9/9 installer checks, Win32_Process RSS, ANGLE SwiftShader, 0 exceptions)"
     },
     {
       "name": "GitHub Actions CI Run 48319498039 (macos-15-intel)",
       "cmd": "gh run view 48319498039 (Build & Verify macOS Intel x64)",
       "exitCode": 0,
       "status": "PASS",
-      "summary": "241/241 tests + macOS x64 DMG/ZIP/blockmap (macos-x64-release 282,484,645 B) + verifyReleaseArtifacts PASS on macos-15-intel"
+      "summary": "Prior e185d7d push: 241/241 tests + macOS x64 DMG/ZIP/blockmap (macos-x64-release 282,484,645 B) + verifyReleaseArtifacts PASS"
     },
     {
       "name": "GitHub Actions CI Run 48319498039 (macos-15 ARM64)",
       "cmd": "gh run view 48319498039 (Build & Verify macOS ARM64)",
       "exitCode": 1,
       "status": "QUEUE-CANCELLED",
-      "summary": "Hosted macos-15 runner auto-cancelled twice after ~15m queue timeout with stepCount=0 (infra queue issue; local M1 native arm64 DMG + packaged E2E verified on e185d7d; prior green ARM64 CI in Run 48229410570)"
-    },
-    {
-      "name": "GitHub Actions CI Run 48319498039 (Merge Dual-Arch)",
-      "cmd": "gh run view 48319498039 (Merge Dual-Arch macOS YML & Verify All Artifacts)",
-      "exitCode": 1,
-      "status": "SKIPPED",
-      "summary": "Skipped due to hosted macos-15 runner queue timeout; prior 4/4 green Merge Dual-Arch (combined-release-bundle 663,184,725 B) verified in Run 48229410570"
+      "summary": "Hosted macos-15 runner auto-cancelled twice after ~15m queue timeout with stepCount=0 (local M1 native arm64 DMG + packaged E2E verified on e185d7d; prior green ARM64 CI in Run 48229410570)"
     }
   ],
   "differentialValidation": {
@@ -7940,11 +7947,22 @@
     "decodedCacheReductionMb": 128,
     "pixelMarkerIntegrityPreserved": true
   },
-  "smartBoardSoak": {
-    "executedAt": "2026-12-09T14:00:19.908Z",
+  "smartBoardSmoke": {
+    "executedAt": "2026-12-09T15:09:57.314Z",
     "mode": "smoke",
+    "modeClassification": "SHORT_CI_SMOKE",
     "binaryMode": "dev-electron",
-    "elapsedMs": 21241,
+    "targetDurationMs": 30000,
+    "actualDurationMs": 21017,
+    "elapsedMs": 21017,
+    "regressionThresholds": {
+      "maxAllowedStallMs": 2500,
+      "maxStallsOver5s": 0,
+      "maxStallsOver20s": 0,
+      "requireAudienceHeartbeatsIfOpen": true,
+      "requireZeroExceptions": true,
+      "requireZeroUserPathLeaks": true
+    },
     "resourcePolicy": {
       "tier": "low",
       "source": "hardware",
@@ -7958,7 +7976,7 @@
       "maxEnsureConcurrency": 2,
       "cpuCores": 8,
       "totalMemoryGb": 8,
-      "freeMemoryGb": 0.09
+      "freeMemoryGb": 0.12
     },
     "openedFixtures": [
       "arabic_medical_deck.pptx",
@@ -7970,25 +7988,28 @@
     "rounds": 3,
     "audienceOpened": true,
     "audienceToggleCount": 2,
+    "audienceHeartbeatsObserved": 6,
+    "annotationChecksCount": 3,
+    "videoControlChecksCount": 0,
     "touchNavChecksCount": 3,
     "slideNavLatencyMs": {
       "count": 42,
-      "minMs": 17.6,
-      "p50Ms": 31.4,
-      "p95Ms": 33.4,
-      "maxMs": 45.3,
-      "meanMs": 29.98
+      "minMs": 19.7,
+      "p50Ms": 32.1,
+      "p95Ms": 32.5,
+      "maxMs": 34.4,
+      "meanMs": 31.41
     },
     "rafFrameTimeMs": {
-      "count": 1100,
-      "minMs": 15.5,
+      "count": 1122,
+      "minMs": 14.5,
       "p50Ms": 16.7,
-      "p95Ms": 17.7,
-      "maxMs": 166.9,
-      "meanMs": 17.52
+      "p95Ms": 18.5,
+      "maxMs": 100,
+      "meanMs": 17.04
     },
-    "droppedFrames33ms": 10,
-    "droppedFrames50ms": 9,
+    "droppedFrames33ms": 7,
+    "droppedFrames50ms": 5,
     "flightRecorder": {
       "enabled": true,
       "sampleCount": 10,
@@ -7996,15 +8017,99 @@
       "stallsOver2s": 0,
       "stallsOver5s": 0,
       "stallsOver20s": 0,
-      "maxMainLoopMs": 481.3,
+      "maxMainLoopMs": 518,
       "maxLongTasks1000": 0,
-      "slowIpcCount": 8,
+      "slowIpcCount": 5,
       "exportedBundleRedacted": true,
-      "rawBundleCheckHasUserLeak": false
+      "rawBundleCheckHasUserLeak": false,
+      "audienceHeartbeatsObserved": 6
     },
     "exceptions": [],
     "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
-    "limitationNote": "Automated CDP Electron soak simulation with synthetic/workspace fixtures; physical Windows PC + physical Smart Board HID controller hardware still requires on-site session capture.",
+    "limitationNote": "Automated CDP Electron run (SHORT_CI_SMOKE, 21017 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
+    "status": "PASS"
+  },
+  "smartBoardSoak": {
+    "executedAt": "2026-12-09T15:11:32.445Z",
+    "mode": "stress",
+    "modeClassification": "CONTROLLED_STRESS",
+    "binaryMode": "dev-electron",
+    "targetDurationMs": 60000,
+    "actualDurationMs": 69913,
+    "elapsedMs": 69913,
+    "regressionThresholds": {
+      "maxAllowedStallMs": 2500,
+      "maxStallsOver5s": 0,
+      "maxStallsOver20s": 0,
+      "requireAudienceHeartbeatsIfOpen": true,
+      "requireZeroExceptions": true,
+      "requireZeroUserPathLeaks": true
+    },
+    "resourcePolicy": {
+      "tier": "low",
+      "source": "hardware",
+      "maxWorkers": 1,
+      "maxDecodedBytes": 134217728,
+      "maxRawBytes": 67108864,
+      "maxRawBytesPerDoc": 33554432,
+      "prefetchOffsets": [
+        1
+      ],
+      "maxEnsureConcurrency": 2,
+      "cpuCores": 8,
+      "totalMemoryGb": 8,
+      "freeMemoryGb": 0.11
+    },
+    "openedFixtures": [
+      "arabic_medical_deck.pptx",
+      "large_60page.pdf",
+      "test_video_clip.mp4",
+      "tcia_sts_mr_axial_48",
+      "tcia_sts_ct_large_267",
+      "large_ct_540_eviction"
+    ],
+    "rounds": 12,
+    "audienceOpened": true,
+    "audienceToggleCount": 4,
+    "audienceHeartbeatsObserved": 27,
+    "annotationChecksCount": 12,
+    "videoControlChecksCount": 0,
+    "touchNavChecksCount": 12,
+    "slideNavLatencyMs": {
+      "count": 168,
+      "minMs": 18.4,
+      "p50Ms": 32.3,
+      "p95Ms": 32.7,
+      "maxMs": 34.6,
+      "meanMs": 31.16
+    },
+    "rafFrameTimeMs": {
+      "count": 4045,
+      "minMs": 14.2,
+      "p50Ms": 16.7,
+      "p95Ms": 18.1,
+      "maxMs": 150.1,
+      "meanMs": 16.82
+    },
+    "droppedFrames33ms": 10,
+    "droppedFrames50ms": 6,
+    "flightRecorder": {
+      "enabled": true,
+      "sampleCount": 34,
+      "incidentCount": 0,
+      "stallsOver2s": 0,
+      "stallsOver5s": 0,
+      "stallsOver20s": 0,
+      "maxMainLoopMs": 887.62,
+      "maxLongTasks1000": 0,
+      "slowIpcCount": 4,
+      "exportedBundleRedacted": true,
+      "rawBundleCheckHasUserLeak": false,
+      "audienceHeartbeatsObserved": 27
+    },
+    "exceptions": [],
+    "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
+    "limitationNote": "Automated CDP Electron run (CONTROLLED_STRESS, 69913 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
     "status": "PASS"
   },
   "releaseMetadata": {

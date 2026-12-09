@@ -13,6 +13,7 @@ import { FlightRecorder } from '../src/main/flightRecorder';
 import {
   assertValidDiagnosticHeartbeat,
   CHANNEL_ROLE_POLICIES,
+  IpcAuthorizationError,
 } from '../src/main/security/ipcAuthorization';
 
 const tempDirs: string[] = [];
@@ -39,25 +40,63 @@ describe('Smart Board Flight Recorder & Redaction', () => {
     expect(rb.sliceLast(2)).toEqual([11, 12]);
   });
 
-  it('redacts macOS/Windows user paths and strips content/patient fields', () => {
+  it('redacts macOS, Windows drive, UNC paths, usernames, raw filenames, and strips sensitive keys across disk bundle export', async () => {
     expect(
-      redactSensitiveText('Error reading /Users/dr_ahmed/Lectures/case.pptx and C:\\Users\\dr_ahmed\\Desktop\\scan.dcm')
-    ).toBe('Error reading /Users/<user>/Lectures/case.pptx and C:\\Users\\<user>\\Desktop\\scan.dcm');
+      redactSensitiveText(
+        'Error reading /Users/dr_ahmed/Lectures/case.pptx, D:\\Hospital\\Smith_John_01.dcm, and \\\\filesrv01\\radiology\\John_Doe_Brain.sfsession'
+      )
+    ).toBe(
+      'Error reading /Users/<user>/Lectures/<redacted-file>, D:\\<redacted-path>, and \\\\<redacted-unc>'
+    );
 
     const cleaned = sanitizeDiagnosticValue({
-      note: 'User /Users/alice opened C:\\Users\\bob\\deck.pptx',
-      patientName: 'SHOULD_NOT_APPEAR',
+      note: 'User /Users/alice opened C:\\Users\\bob\\deck.pptx and //nas01/clinical/ultrasound_clip.mp4',
+      PatientName: 'SHOULD_NOT_APPEAR',
       patientId: '123456',
+      mrn: 'MRN-999',
+      accessionNumber: 'ACC-777',
+      studyDescription: 'CT Chest PE',
+      canonicalPath: 'D:\\Secret\\folder\\scan.dcm',
+      fileName: 'private_case.pdf',
       documentJson: '{"secret":true}',
+      sessionJson: '{"secret":true}',
       base64: 'AAA',
       filePath: 'C:\\Users\\bob\\private\\lecture.pptx',
+      exceptionMessage: 'ENOENT open /Users/dr_sara/Desktop/Case_Study.pdf',
+      safeUrl: 'https://github.com/sasagaber0-afk/MyRebo',
       safeMetric: 42,
     });
     expect(cleaned).toEqual({
-      note: 'User /Users/<user> opened C:\\Users\\<user>\\deck.pptx',
+      note: 'User /Users/<user> opened C:\\Users\\<user>\\<redacted-file> and \\\\<redacted-unc>',
       filePath: '<redacted-path>',
+      exceptionMessage: 'ENOENT open /Users/<user>/Desktop/<redacted-file>',
+      safeUrl: 'https://github.com/sasagaber0-afk/MyRebo',
       safeMetric: 42,
     });
+
+    const dir = makeTempDiagDir();
+    const rec = new FlightRecorder({
+      enabled: true,
+      appVersion: '2.1.1-beta.1',
+      diagnosticsDir: dir,
+    });
+    rec.recordSlowIpc('recovery:write', 210, 1000);
+    rec.markIncident(
+      'Freeze opening \\\\nas-med\\cases\\Patient_Alpha_scan.dcm from D:\\Lectures\\Cardio.pptx by /Users/dr_karim',
+      1100
+    );
+    const exp = await rec.exportBundle(1200);
+    await rec.flushPendingWrites();
+    expect(exp.ok).toBe(true);
+    const rawOnDisk = fs.readFileSync(exp.filePath!, 'utf8');
+    expect(rawOnDisk).not.toContain('dr_karim');
+    expect(rawOnDisk).not.toContain('Patient_Alpha_scan.dcm');
+    expect(rawOnDisk).not.toContain('Cardio.pptx');
+    expect(rawOnDisk).not.toContain('nas-med');
+    expect(rawOnDisk).not.toContain('D:\\Lectures');
+    expect(rawOnDisk).toContain('<redacted-unc>');
+    expect(rawOnDisk).toContain('<redacted-path>');
+    expect(rawOnDisk).toContain('/Users/<user>');
   });
 
   it('has near-zero no-op behavior when disabled', async () => {
@@ -209,5 +248,121 @@ describe('Smart Board Flight Recorder & Redaction', () => {
       lastAutosaveMs: 4.5,
     });
     expect(validHb.windowRole).toBe('studio');
+
+    expect(() =>
+      assertValidDiagnosticHeartbeat({
+        windowRole: 'evil-role',
+        sentAtMs: 100,
+        rafP95Ms: 16,
+        rafMaxMs: 16,
+        longTaskCount50Ms: 0,
+        longTaskCount250Ms: 0,
+        longTaskCount1000Ms: 0,
+        pointerEventCount: 0,
+        lastAutosaveMs: 0,
+      })
+    ).toThrow(IpcAuthorizationError);
+
+    expect(() =>
+      assertValidDiagnosticHeartbeat({
+        windowRole: 'audience',
+        sentAtMs: Number.NaN,
+        rafP95Ms: -1,
+        rafMaxMs: 16,
+        longTaskCount50Ms: 0,
+        longTaskCount250Ms: 0,
+        longTaskCount1000Ms: 0,
+        pointerEventCount: 0,
+        lastAutosaveMs: 0,
+      })
+    ).toThrow(IpcAuthorizationError);
+  });
+
+  it('tracks studio and audience roles independently, avoids duplicate stall incidents, and preserves incident samples across ring-buffer wraps', async () => {
+    const dir = makeTempDiagDir();
+    const rec = new FlightRecorder({
+      enabled: true,
+      appVersion: '2.1.1-beta.1',
+      diagnosticsDir: dir,
+      heartbeatStallThresholdMs: 2000,
+      maxSamples: 8,
+    });
+    const studioEe = new EventEmitter();
+    rec.attachWindowContents(
+      {
+        on: (ev: string, fn: (...args: never[]) => void) => {
+          studioEe.on(ev, fn as (...args: unknown[]) => void);
+        },
+      },
+      'studio'
+    );
+
+    const makeHb = (windowRole: 'studio' | 'audience', sentAtMs: number) => ({
+      windowRole,
+      sentAtMs,
+      rafP95Ms: 16.4,
+      rafMaxMs: 18,
+      longTaskCount50Ms: 0,
+      longTaskCount250Ms: 0,
+      longTaskCount1000Ms: 0,
+      pointerEventCount: 4,
+      lastAutosaveMs: 1.5,
+    });
+
+    // Establish 5 healthy samples for both Studio and Audience
+    let t = 5_000_000;
+    for (let i = 0; i < 5; i++) {
+      rec.recordHeartbeat(makeHb('studio', t), t);
+      rec.recordHeartbeat(makeHb('audience', t), t);
+      const sample = rec.sampleOnce(t)!;
+      expect(sample.renderers?.studio?.windowRole).toBe('studio');
+      expect(sample.renderers?.audience?.windowRole).toBe('audience');
+      t += 1000;
+    }
+
+    // Now Audience continues healthy heartbeats while Studio freezes for 25 seconds + fires webContents.unresponsive!
+    const lastStudioHealthyMs = t - 1000;
+    for (let i = 0; i < 12; i++) {
+      const tickMs = t + i * 2000;
+      rec.recordHeartbeat(makeHb('audience', tickMs), tickMs);
+      if (i === 3) {
+        studioEe.emit('unresponsive');
+      }
+      rec.sampleOnce(tickMs);
+    }
+
+    // Must still be ONLY 1 incident for Studio (healthy Audience must not mask it, repeated ticks/unresponsive must not duplicate it)
+    expect(rec.getStatus(t + 22_000).incidentCount).toBe(1);
+    expect(rec.getStatus(t + 22_000).lastHeartbeatAgesByRole?.audience).toBe(0);
+    expect(rec.getStatus(t + 22_000).lastHeartbeatAgesByRole?.studio).toBeGreaterThanOrEqual(22_000);
+
+    // Recover Studio at +24s from loop start (25s since lastStudioHealthyMs)
+    const recoverMs = t + 24_000;
+    rec.recordHeartbeat(makeHb('studio', recoverMs), recoverMs);
+    studioEe.emit('responsive');
+
+    // Wrap the 8-entry ring buffer with 20 post-recovery ticks while closing Audience cleanly
+    rec.unregisterWindowRole('audience', recoverMs + 500);
+    for (let j = 1; j <= 20; j++) {
+      const postTs = recoverMs + j * 1000;
+      rec.recordHeartbeat(makeHb('studio', postTs), postTs);
+      rec.sampleOnce(postTs);
+    }
+
+    const exp = await rec.exportBundle(recoverMs + 21_000);
+    await rec.flushPendingWrites();
+    expect(exp.ok).toBe(true);
+    const bundle = JSON.parse(fs.readFileSync(exp.filePath!, 'utf8'));
+    expect(bundle.recentSamples).toHaveLength(8);
+    expect(bundle.incidents).toHaveLength(1);
+    expect(bundle.incidents[0].windowRole).toBe('studio');
+    expect(bundle.incidents[0].startedAtMs).toBe(lastStudioHealthyMs);
+    expect(bundle.incidents[0].durationMs).toBe(recoverMs - lastStudioHealthyMs);
+    expect(bundle.incidents[0].severity).toBe('p1');
+    expect(bundle.incidents[0].preIncidentSamples.length).toBeGreaterThanOrEqual(5);
+    expect(bundle.incidents[0].postRecoverySamples.length).toBeGreaterThanOrEqual(15);
+    // Zero leftover atomic temp files inside diagnosticsDir
+    const filesInDir = fs.readdirSync(dir);
+    expect(filesInDir.some((f) => f.endsWith('.slideflow.tmp'))).toBe(false);
   });
 });

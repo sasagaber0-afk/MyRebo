@@ -46,6 +46,7 @@ export interface DiagnosticRingSample {
   browserWindowCount: number;
   slowIpcCount: number;
   lastHeartbeatAgeMs: number | null;
+  heartbeatAgesMs?: Partial<Record<'studio' | 'audience', number>>;
   renderer?: {
     windowRole: 'studio' | 'audience';
     rafP95Ms: number;
@@ -65,12 +66,14 @@ export interface DiagnosticRingSample {
     workerActive?: number;
     thumbnailQueueDepth?: number;
   };
+  renderers?: Partial<Record<'studio' | 'audience', NonNullable<DiagnosticRingSample['renderer']>>>;
 }
 
 export interface DiagnosticIncident {
   incidentId: string;
   kind: DiagnosticIncidentKind;
   severity: DiagnosticSeverity;
+  windowRole?: 'studio' | 'audience';
   startedAtMs: number;
   detectedAtMs: number;
   recoveredAtMs: number | null;
@@ -90,6 +93,7 @@ export interface DiagnosticStatusSnapshot {
   sampleCount: number;
   incidentCount: number;
   lastHeartbeatAgeMs: number | null;
+  lastHeartbeatAgesByRole?: Partial<Record<'studio' | 'audience', number>>;
   gpuStatus: string;
 }
 
@@ -158,23 +162,46 @@ export function classifyStallSeverity(durationMs: number): DiagnosticSeverity {
 
 export function redactSensitiveText(input: string): string {
   return String(input ?? '')
-    .replace(/\/Users\/[^/\\\s"')]+/g, '/Users/<user>')
-    .replace(/\/home\/[^/\\\s"')]+/g, '/home/<user>')
-    .replace(/([A-Za-z]:)?\\Users\\[^\\/\s"')]+/g, '$1\\Users\\<user>')
-    .replace(/([A-Za-z]:)?\/Users\/[^/\\\s"')]+/g, '$1/Users/<user>');
+    .replace(/\\\\[^\\/\s"']+\\[^\\/\s"']+(?:\\[^\s"'),;\]]*)?/g, '\\\\<redacted-unc>')
+    .replace(/(?<![A-Za-z]:)\/\/[^/\\\s"']+\/[^/\\\s"']+(?:\/[^\s"'),;\]]*)?/g, '\\\\<redacted-unc>')
+    .replace(/\/Users\/[^/\\\s"'),;]+/g, '/Users/<user>')
+    .replace(/\/home\/[^/\\\s"'),;]+/g, '/home/<user>')
+    .replace(/\/Volumes\/[^/\\\s"'),;]+/g, '/Volumes/<redacted-vol>')
+    .replace(/([A-Za-z]:)?\\Users\\[^\\/\s"'),;]+/g, '$1\\Users\\<user>')
+    .replace(/([A-Za-z]:)?\/Users\/[^/\\\s"'),;]+/g, '$1/Users/<user>')
+    .replace(/\b([A-Za-z]):\\(?!Users\\)[^\s"'),;\]]+/g, '$1:\\<redacted-path>')
+    .replace(/\b([A-Za-z]):\/(?!Users\/)[^\s"'),;\]]+/g, '$1:/<redacted-path>')
+    .replace(
+      /[^\s"'/\\]+\.(?:pptx|ppsx|pptm|ppt|pdf|dcm|dicom|ima|sfsession|mp4|mov|webm|m4v|wav|mp3)(?=$|[\s"'`,;):\]])/gi,
+      '<redacted-file>'
+    );
 }
 
-const FORBIDDEN_TELEMETRY_KEYS = new Set([
+const FORBIDDEN_TELEMETRY_KEYS_LOWER = new Set([
   'base64',
-  'documentJson',
-  'sessionJson',
-  'patientName',
-  'patientId',
-  'patientBirthDate',
+  'documentjson',
+  'sessionjson',
+  'patientname',
+  'patientid',
+  'patientbirthdate',
+  'patientsex',
+  'patientage',
+  'mrn',
+  'accessionnumber',
+  'studydescription',
+  'seriesdescription',
+  'institutionname',
+  'referringphysician',
+  'dicomtags',
   'bytes',
-  'filePath',
-  'canonicalPath',
-  'rawText',
+  'filepath',
+  'canonicalpath',
+  'filename',
+  'rawtext',
+  'slidetext',
+  'title',
+  'doctitle',
+  'slidetitle',
 ]);
 
 export function sanitizeDiagnosticValue<T>(val: T): T {
@@ -188,8 +215,9 @@ export function sanitizeDiagnosticValue<T>(val: T): T {
   if (typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      if (FORBIDDEN_TELEMETRY_KEYS.has(k)) {
-        if (k === 'filePath' && typeof v === 'string') {
+      const lowerKey = k.toLowerCase();
+      if (FORBIDDEN_TELEMETRY_KEYS_LOWER.has(lowerKey)) {
+        if (lowerKey === 'filepath' && typeof v === 'string') {
           out[k] = '<redacted-path>';
         }
         continue;

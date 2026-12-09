@@ -17,6 +17,7 @@ import type {
 import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
 import { applyAnnotationDeltaToMap } from '@shared/ipc';
 import { resolveAdaptiveResourcePolicy, type AdaptiveResourcePolicy } from '@shared/resourcePolicy';
+import { startRendererDiagnostics } from '../diagnosticsClient';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import {
   computeReachDockPlacement,
@@ -191,6 +192,8 @@ export const AudienceView: React.FC = () => {
   useEffect(() => {
     const api = window.slideflow;
     if (!api) return;
+    let stopDiag: (() => void) | null = null;
+    let disposed = false;
     void api.getAppInfo?.().then((info) => {
       const policy = resolveAdaptiveResourcePolicy({
         cpuCores: info.cpuCores,
@@ -208,6 +211,28 @@ export const AudienceView: React.FC = () => {
         prefetchOffsets: policy.prefetchOffsets,
         maxEnsureConcurrency: policy.maxEnsureConcurrency,
       });
+      if (!disposed && info.diagnosticsEnabled) {
+        const ctrl = startRendererDiagnostics({
+          windowRole: 'audience',
+          getContextStats: () => {
+            const storeStats = dicomRuntimeStore.getStats();
+            const workerStats = dicomWorkerPool.getWorkerStats();
+            return {
+              activeFormat: docRef.current?.sourceFormat ?? null,
+              slideCount: docRef.current?.slides.length ?? 0,
+              activeSlideIndex: pStateRef.current?.currentSlideIndex ?? 0,
+              dicomStoreBytes: storeStats.totalBytes,
+              dicomRawBytes: storeStats.rawBytesTotal,
+              workerQueued: workerStats.queuedJobs,
+              workerActive: workerStats.activeJobs,
+            };
+          },
+          onHeartbeat: (hb) => {
+            api.sendDiagnosticHeartbeat?.(hb);
+          },
+        });
+        stopDiag = () => ctrl.stop();
+      }
     });
     void api.loadSettings().then((s) => {
       if (!s) return;
@@ -240,6 +265,8 @@ export const AudienceView: React.FC = () => {
       }
     });
     return () => {
+      disposed = true;
+      stopDiag?.();
       unsubSettings?.();
     };
   }, []);
