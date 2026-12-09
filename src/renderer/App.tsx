@@ -3,12 +3,16 @@ import {
   ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Eraser,
   FolderOpen,
+  Grid2x2,
   Link2,
+  Link2Off,
   Presentation,
   RotateCcw,
   ScanSearch,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -51,6 +55,7 @@ import {
   type AppInfoSnapshot,
   type CameraBookmark,
   type ControlAuthorityMode,
+  type DicomAudienceSyncDescriptor,
   type DicomAudienceSyncStatus,
   type DicomFolderOpenResult,
   type DisplayDescriptor,
@@ -65,8 +70,37 @@ import {
   type WhiteboardState,
 } from '@shared/ipc';
 import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
+import type { DicomWindowLevel } from '@shared/dicomModel';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
-import { inferMediaMimeType } from '@shared/mediaPlayback';
+import { buildMediaStateKey, inferMediaMimeType, type LinkedMediaTargetSpec, type MediaControlCommand } from '@shared/mediaPlayback';
+import {
+  closePane,
+  createInitialMultiPaneState,
+  deriveLegacySplitCompare,
+  extractPaneScopedAnnotations,
+  findPrimaryVideoElement,
+  mergePaneAnnotationsForExport,
+  parsePaneAnnotationScopeKey,
+  pruneClosedDocumentFromPanes,
+  refreshPaneAnnotationScopes,
+  resetPaneViewport,
+  setActivePane,
+  setLinkZoomPan,
+  setMultiPaneLayout,
+  setPaneDocument,
+  setPaneRadiologyState,
+  setPaneSlide,
+  setPaneZoomOverviewBookmark,
+  swapPanes,
+  updatePaneSyncOptions,
+  updatePaneViewport,
+  type MultiPaneLayoutMode,
+  type MultiPaneWorkspaceState,
+  type PaneDocumentDescriptor,
+  type PaneState,
+  type PaneSyncOptions,
+  type SlideDimensions,
+} from '@shared/multiPane';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
 import {
   evaluateResourcePolicyWithHysteresis,
@@ -167,6 +201,16 @@ import {
   releaseDocRuntimeResources,
   useDicomClinicalState,
 } from './hooks/useDicomClinicalState';
+import { getActiveMediaBlobUrlCount } from './components/MediaOverlayPlayer';
+
+function toPaneDocDescriptor(doc: SlideFlowDocument): PaneDocumentDescriptor {
+  return {
+    id: doc.id,
+    slideWidth: doc.slideWidth,
+    slideHeight: doc.slideHeight,
+    slides: doc.slides,
+  };
+}
 
 const MprViewer = React.lazy(() =>
   import('./components/MprViewer').then((m) => ({ default: m.MprViewer }))
@@ -245,9 +289,6 @@ export const App: React.FC = () => {
   const [displays, setDisplays] = useState<DisplayDescriptor[]>([]);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(DEFAULT_APP_SETTINGS.displays);
 
-  const [viewport, setViewport] = useState<ViewportState>(() =>
-    fitSlide(920, 620, 960, 540, 36)
-  );
   const [diagnostics, setDiagnostics] = useState<RenderDiagnostics | null>(null);
   const [editTool, setEditTool] = useState<EditCanvasTool>('select');
 
@@ -299,13 +340,31 @@ export const App: React.FC = () => {
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
   const [favoritesOnlyNav, setFavoritesOnlyNav] = useState(false);
   const [whiteboard, setWhiteboard] = useState<WhiteboardState>({ active: false, theme: 'dark', showGrid: true });
-  const [splitCompare, setSplitCompare] = useState<SplitCompareState>(() => ({
-    active: controlsModes.layout.splitViewActive,
-    compareSlideIndex: 0,
-    linkZoomPan: controlsModes.layout.splitSyncZoomPan,
-  }));
-  const [compareViewport, setCompareViewport] = useState<ViewportState>(() => fitSlide(640, 540, 960, 540, 32));
-  const [activeSplitPane, setActiveSplitPane] = useState<'primary' | 'compare'>('primary');
+  const [multiPane, setMultiPane] = useState<MultiPaneWorkspaceState>(() => {
+    const initSess = sessions[0];
+    let base = createInitialMultiPaneState(toPaneDocDescriptor(initSess.doc), initSess.activeSlideIndex, false);
+    if (controlsModes.layout.splitViewActive) {
+      base = setMultiPaneLayout(
+        base,
+        '1x2',
+        (id) => (id === initSess.doc.id ? toPaneDocDescriptor(initSess.doc) : undefined),
+        toPaneDocDescriptor(initSess.doc),
+        false
+      );
+    }
+    if (base.sync.linkZoomPan !== controlsModes.layout.splitSyncZoomPan) {
+      base = setLinkZoomPan(base, controlsModes.layout.splitSyncZoomPan);
+    }
+    if (Math.abs(base.splitRatio - controlsModes.layout.splitRatio) > 0.001) {
+      base = { ...base, splitRatio: controlsModes.layout.splitRatio };
+    }
+    return base;
+  });
+  const multiPaneRef = useRef(multiPane);
+  multiPaneRef.current = multiPane;
+  const paneBoxesRef = useRef<Record<string, { viewportWidth: number; viewportHeight: number }>>({});
+  const [paneBoxesTick, setPaneBoxesTick] = useState(0);
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
   const [quickInkBySlide, setQuickInkBySlide] = useState<Record<string, QuickInkStroke[]>>({});
   const [cinePlaying, setCinePlaying] = useState(false);
   const [cineFps, setCineFps] = useState(4);
@@ -318,20 +377,20 @@ export const App: React.FC = () => {
   const spaceUsedForPanRef = useRef(false);
   const cameraAnimRef = useRef<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeSplitPaneRef = useRef<'primary' | 'compare'>('primary');
-  const savedZoomByPaneRef = useRef<{ primary: SavedZoomBookmark | null; compare: SavedZoomBookmark | null }>({
-    primary: null,
-    compare: null,
-  });
   const cameraBookmarksBySlideRef = useRef(cameraBookmarksBySlide);
   cameraBookmarksBySlideRef.current = cameraBookmarksBySlide;
   const controlsModesRef = useRef(controlsModes);
   controlsModesRef.current = controlsModes;
 
-  const updateActiveSplitPane = useCallback((pane: 'primary' | 'compare') => {
-    activeSplitPaneRef.current = pane;
-    setActiveSplitPane((prev) => (prev === pane ? prev : pane));
-  }, []);
+  const applyMultiPaneUpdate = useCallback(
+    (updater: (prev: MultiPaneWorkspaceState) => MultiPaneWorkspaceState): MultiPaneWorkspaceState => {
+      const next = updater(multiPaneRef.current);
+      multiPaneRef.current = next;
+      setMultiPane(next);
+      return next;
+    },
+    []
+  );
 
   useEffect(() => {
     saveControlsModesToStorage(controlsModes);
@@ -366,12 +425,51 @@ export const App: React.FC = () => {
     hasPendingEdits: false,
   });
 
+  const sessionsMap = useMemo(() => {
+    const map = new Map<string, OpenDocSession>();
+    for (const s of sessions) {
+      map.set(s.doc.id, s);
+    }
+    return map;
+  }, [sessions]);
+
   const activeSession = useMemo(
-    () => sessions.find((s) => s.doc.id === activeDocId) ?? sessions[0],
-    [sessions, activeDocId]
+    () => sessionsMap.get(activeDocId) ?? sessions[0],
+    [sessionsMap, sessions, activeDocId]
   );
   const activeDoc = activeSession.doc;
   const activeSlide = activeDoc.slides[activeSession.activeSlideIndex] ?? activeDoc.slides[0];
+  const paneViewports = useMemo(() => {
+    const map: Record<string, ViewportState> = {};
+    for (const pane of multiPane.panes) {
+      const paneDoc = sessionsMap.get(pane.documentId)?.doc ?? activeDoc;
+      const box = paneBoxesRef.current[pane.paneId] ?? { viewportWidth: 920, viewportHeight: 620 };
+      map[pane.paneId] = fromNormalizedViewport(
+        pane.normalizedViewport,
+        box.viewportWidth,
+        box.viewportHeight,
+        paneDoc.slideWidth,
+        paneDoc.slideHeight,
+        32
+      );
+    }
+    return map;
+  }, [multiPane, sessionsMap, activeDoc, paneBoxesTick]);
+  const primaryPane = multiPane.panes[0];
+  const secondaryPane = multiPane.panes[1] ?? primaryPane;
+  const activePane = useMemo(
+    () => multiPane.panes.find((p) => p.paneId === multiPane.activePaneId) ?? primaryPane,
+    [multiPane, primaryPane]
+  );
+  const activeAnnotationScopeKey = activePane.annotationScopeKey;
+  const viewport = paneViewports[primaryPane.paneId] ?? fitSlide(920, 620, activeDoc.slideWidth, activeDoc.slideHeight, 32);
+  const compareViewport = paneViewports[secondaryPane.paneId] ?? viewport;
+  const splitCompare = useMemo(
+    () => deriveLegacySplitCompare(multiPane, activeDoc.id),
+    [multiPane, activeDoc.id]
+  );
+  const activeSplitPane: 'primary' | 'compare' =
+    multiPane.panes.length > 1 && activePane.paneId !== primaryPane.paneId ? 'compare' : 'primary';
   const selectedElements = useMemo(
     () => activeSlide.elements.filter((e) => activeSession.selectedElementIds.includes(e.id)),
     [activeSlide, activeSession.selectedElementIds]
@@ -411,6 +509,7 @@ export const App: React.FC = () => {
     mediaStatesRef,
     handleMediaCommand,
     applyBoardMediaCommand,
+    pruneDocumentMediaStates,
   } = useMediaPlayback();
 
   const {
@@ -698,12 +797,19 @@ export const App: React.FC = () => {
       mpr: getMprVolumeCacheStats(),
       resourcePolicy: resourcePolicyRef.current,
     });
+    (window as unknown as Record<string, unknown>).__slideflowReadMultiPaneState = () => ({
+      multiPane: multiPaneRef.current,
+      activeMediaBlobUrlCount: getActiveMediaBlobUrlCount(),
+      mediaStates: mediaStatesRef.current,
+      annotationsByScope: annotationStore.getVisibleAll(),
+    });
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       delete (window as unknown as Record<string, unknown>).__slideflowReadTelemetry;
+      delete (window as unknown as Record<string, unknown>).__slideflowReadMultiPaneState;
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, []);
+  }, [annotationStore, mediaStatesRef]);
 
   // Keep PDF runtime resources alive while liveAudienceDoc is actively presenting even if its tab closes.
   // Depend on stable document ID rather than object reference so clones/updates never drop the live lease.
@@ -726,10 +832,16 @@ export const App: React.FC = () => {
       const slideIds = new Set(sess.doc.slides.map((s) => s.id));
       const docAnnotations: Record<string, AnnotationItem[]> = {};
       for (const [sid, list] of Object.entries(persistentAll)) {
-        if (slideIds.has(sid) || (sid === '__whiteboard__' && sess.doc.id === activeDocRef.current.id)) {
+        const parsedScope = parsePaneAnnotationScopeKey(sid);
+        const rawSid = parsedScope.isPaneScoped ? parsedScope.slideId : sid;
+        const belongsToDoc = parsedScope.isPaneScoped
+          ? parsedScope.documentId === sess.doc.id || slideIds.has(rawSid)
+          : slideIds.has(sid) || (sid === '__whiteboard__' && sess.doc.id === activeDocRef.current.id);
+        if (belongsToDoc) {
           docAnnotations[sid] = list;
         }
       }
+      const paneScoped = extractPaneScopedAnnotations(docAnnotations);
       const docCamBookmarks: Record<string, CameraBookmark[]> = {};
       for (const [sid, list] of Object.entries(cameraBookmarksBySlideRef.current)) {
         if (slideIds.has(sid)) {
@@ -750,12 +862,14 @@ export const App: React.FC = () => {
         teachingCase: teachingCaseRef.current,
         mmPerPt: annotationSettingsRef.current.mmPerPt,
         radiologyFilter: radiologyFilterRef.current,
-        splitCompare: splitCompareRef.current,
+        splitCompare: deriveLegacySplitCompare(multiPaneRef.current, sess.doc.id),
+        multiPane: multiPaneRef.current,
         whiteboard: whiteboardRef.current,
         annotationsVisible: annotationsVisibleRef.current,
         activeLayerId: annotationSettingsRef.current.activeLayerId,
         layers: annotationStore.getLayers(),
         annotationsBySlide: docAnnotations,
+        paneAnnotationsByScope: Object.keys(paneScoped).length > 0 ? paneScoped : undefined,
       });
     },
     [annotationStore]
@@ -786,7 +900,7 @@ export const App: React.FC = () => {
     const intervalMs = Math.max(10, settings.autosaveIntervalSec) * 1000;
 
     const computeSessionRev = (s: OpenDocSession): string =>
-      `${getObjRev(s.doc)}:${s.doc.dirty ? 1 : 0}:${s.doc.slides.length}:${s.activeSlideIndex}:${annotationsVersionRef.current}:${getObjRev(cameraBookmarksBySlideRef.current)}:${getObjRev(calibrationsBySlideRef.current)}:${getObjRev(radiologyFilterRef.current)}:${getObjRev(whiteboardRef.current)}:${getObjRev(splitCompareRef.current)}:${annotationsVisibleRef.current ? 1 : 0}:${annotationSettingsRef.current.mmPerPt ?? ''}`;
+      `${getObjRev(s.doc)}:${s.doc.dirty ? 1 : 0}:${s.doc.slides.length}:${s.activeSlideIndex}:${annotationsVersionRef.current}:${getObjRev(cameraBookmarksBySlideRef.current)}:${getObjRev(calibrationsBySlideRef.current)}:${getObjRev(radiologyFilterRef.current)}:${getObjRev(whiteboardRef.current)}:${getObjRev(multiPaneRef.current)}:${annotationsVisibleRef.current ? 1 : 0}:${annotationSettingsRef.current.mmPerPt ?? ''}`;
 
     const flushAutosave = (): void => {
       if (Date.now() - lastUserInteractionAtRef.current < 1500) {
@@ -819,9 +933,13 @@ export const App: React.FC = () => {
         let hasPersistentAnns = false;
         if (persistentKeys.length > 0) {
           const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
-          hasPersistentAnns = persistentKeys.some(
-            (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && docId === activeDocRef.current.id)
-          );
+          hasPersistentAnns = persistentKeys.some((sid) => {
+            const parsedScope = parsePaneAnnotationScopeKey(sid);
+            if (parsedScope.isPaneScoped) {
+              return parsedScope.documentId === docId || slideIdSet.has(parsedScope.slideId);
+            }
+            return slideIdSet.has(sid) || (sid === '__whiteboard__' && docId === activeDocRef.current.id);
+          });
         }
         if (s.doc.dirty || hasPersistentAnns) {
           // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
@@ -885,10 +1003,54 @@ export const App: React.FC = () => {
   const wasAudienceConnectedRef = useRef(false);
   const dicomSyncGenRef = useRef(0);
   const lastSyncedDicomKeyRef = useRef<string | null>(null);
+  const lastSentAdditionalDocKeyRef = useRef<string>('');
+  const lastSyncedAdditionalDicomKeyRef = useRef<string>('');
   const dicomRelayRegisteringRef = useRef<Set<string>>(new Set());
   const [dicomRelayTick, setDicomRelayTick] = useState(0);
   const [audienceDicomSyncStatus, setAudienceDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
   const openDicomFolderResultRef = useRef<((folder: DicomFolderOpenResult) => Promise<void>) | null>(null);
+
+  const ensureDicomRelayRegistered = useCallback(
+    (docId: string, docSource: ReturnType<typeof dicomRuntimeStore.getDocumentSource>) => {
+      if (
+        !docSource ||
+        docSource.studyToken ||
+        docSource.fileManifest.length === 0 ||
+        !window.slideflow?.registerDicomRelayStudy ||
+        dicomRelayRegisteringRef.current.has(docId)
+      ) {
+        return;
+      }
+      dicomRelayRegisteringRef.current.add(docId);
+      void window.slideflow
+        .registerDicomRelayStudy({
+          docId,
+          fileManifest: docSource.fileManifest.map((m) => ({
+            fileName: m.fileName,
+            sizeBytes: m.sizeBytes,
+          })),
+        })
+        .then((token) => {
+          dicomRelayRegisteringRef.current.delete(docId);
+          const liveSource = dicomRuntimeStore.getDocumentSource(docId);
+          if (!liveSource) {
+            void window.slideflow?.releaseDicomStudy?.(token);
+            return;
+          }
+          const prevRelease = liveSource.onRelease;
+          liveSource.studyToken = token;
+          liveSource.onRelease = () => {
+            prevRelease?.();
+            void window.slideflow?.releaseDicomStudy?.(token);
+          };
+          setDicomRelayTick((t) => t + 1);
+        })
+        .catch(() => {
+          dicomRelayRegisteringRef.current.delete(docId);
+        });
+    },
+    []
+  );
 
   const queueAnnotationDelta = useCallback((delta: AnnotationDeltaOp) => {
     if (pendingDeltaRef.current === null) {
@@ -904,6 +1066,10 @@ export const App: React.FC = () => {
   presenterStateRef.current = presenterState;
   const displayPrefsRef = useRef(displayPrefs);
   displayPrefsRef.current = displayPrefs;
+  const activePaneRef = useRef(activePane);
+  activePaneRef.current = activePane;
+  const activeAnnotationScopeKeyRef = useRef(activeAnnotationScopeKey);
+  activeAnnotationScopeKeyRef.current = activeAnnotationScopeKey;
   const radiologyFilterRef = useRef(radiologyFilter);
   radiologyFilterRef.current = radiologyFilter;
   const annotationsVisibleRef = useRef(annotationsVisible);
@@ -918,8 +1084,37 @@ export const App: React.FC = () => {
   compareViewportRef.current = compareViewport;
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 480, y: 270 });
   const liveViewportLatestRef = useRef(viewport);
+  liveViewportLatestRef.current = viewport;
   const pendingAudienceVpRef = useRef<ViewportState | null>(null);
   const audienceVpRafRef = useRef<number | null>(null);
+
+  const getSlideDimsByDocId = useCallback((): Record<string, SlideDimensions> => {
+    const map: Record<string, SlideDimensions> = {};
+    for (const s of sessionsRef.current) {
+      map[s.doc.id] = { width: s.doc.slideWidth, height: s.doc.slideHeight };
+    }
+    return map;
+  }, []);
+
+  const resolveDocFromRef = useCallback((docId: string): SlideFlowDocument => {
+    return sessionsRef.current.find((s) => s.doc.id === docId)?.doc ?? activeDocRef.current;
+  }, []);
+
+  const getViewportForPane = useCallback(
+    (pane: PaneState): ViewportState => {
+      const paneDoc = resolveDocFromRef(pane.documentId);
+      const box = paneBoxesRef.current[pane.paneId] ?? { viewportWidth: 920, viewportHeight: 620 };
+      return fromNormalizedViewport(
+        pane.normalizedViewport,
+        box.viewportWidth,
+        box.viewportHeight,
+        paneDoc.slideWidth,
+        paneDoc.slideHeight,
+        32
+      );
+    },
+    [resolveDocFromRef]
+  );
 
   useEffect(() => {
     return () => {
@@ -944,9 +1139,12 @@ export const App: React.FC = () => {
       if (!latestVp || !window.slideflow || !presenterStateRef.current.audienceConnected || !displayPrefsRef.current.mirrorMode) {
         return;
       }
+      const mp = multiPaneRef.current;
       const doc = activeDocRef.current;
-      const norm = toNormalizedViewport(latestVp, doc.slideWidth, doc.slideHeight, 32);
-      const cmpNorm = toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
+      const pane0 = mp.panes[0];
+      const pane1 = mp.panes[1] ?? pane0;
+      const norm = pane0 ? pane0.normalizedViewport : toNormalizedViewport(latestVp, doc.slideWidth, doc.slideHeight, 32);
+      const cmpNorm = pane1 ? pane1.normalizedViewport : toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
       window.slideflow.syncAudienceState({
         presenterState: {
           ...presenterStateRef.current,
@@ -955,7 +1153,8 @@ export const App: React.FC = () => {
           interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
           annotationsVisible: annotationsVisibleRef.current,
           whiteboard: whiteboardRef.current,
-          splitCompare: splitCompareRef.current,
+          splitCompare: deriveLegacySplitCompare(mp, doc.id),
+          multiPane: mp,
           mmPerPt: mmPerPtRef.current,
           normalizedViewport: norm,
           compareNormalizedViewport: cmpNorm,
@@ -969,16 +1168,84 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handlePaneViewportChange = useCallback(
+    (paneId: string, nextVp: ViewportState) => {
+      const prevBox = paneBoxesRef.current[paneId];
+      const boxChanged =
+        !prevBox ||
+        prevBox.viewportWidth !== nextVp.viewportWidth ||
+        prevBox.viewportHeight !== nextVp.viewportHeight;
+      if (boxChanged) {
+        paneBoxesRef.current[paneId] = {
+          viewportWidth: nextVp.viewportWidth,
+          viewportHeight: nextVp.viewportHeight,
+        };
+        setPaneBoxesTick((t) => t + 1);
+      }
+
+      const curMp = multiPaneRef.current;
+      const targetPane = curMp.panes.find((p) => p.paneId === paneId);
+      if (!targetPane) return;
+      const paneDoc = resolveDocFromRef(targetPane.documentId);
+      const norm = toNormalizedViewport(nextVp, paneDoc.slideWidth, paneDoc.slideHeight, 32);
+      const prevNorm = targetPane.normalizedViewport;
+      const normChanged =
+        Math.abs(norm.relativeZoom - prevNorm.relativeZoom) > 1e-4 ||
+        Math.abs(norm.centerSlideX - prevNorm.centerSlideX) > 0.25 ||
+        Math.abs(norm.centerSlideY - prevNorm.centerSlideY) > 0.25;
+      if (!normChanged) return;
+
+      const updated = applyMultiPaneUpdate((prev) =>
+        updatePaneViewport(prev, paneId, norm, getSlideDimsByDocId())
+      );
+      const primary = updated.panes[0];
+      if (primary) {
+        const primaryVp = getViewportForPane(primary);
+        liveViewportLatestRef.current = primaryVp;
+        if (
+          presenterStateRef.current.audienceConnected &&
+          displayPrefsRef.current.mirrorMode &&
+          (updated.sync.linkZoomPan || paneId === primary.paneId || updated.panes.length > 1)
+        ) {
+          sendLiveViewportToAudience(primaryVp);
+        }
+      }
+    },
+    [applyMultiPaneUpdate, getSlideDimsByDocId, getViewportForPane, resolveDocFromRef, sendLiveViewportToAudience]
+  );
+
+  const handlePaneLiveViewportChange = useCallback(
+    (paneId: string, nextVp: ViewportState) => {
+      const curMp = multiPaneRef.current;
+      const targetPane = curMp.panes.find((p) => p.paneId === paneId);
+      if (!targetPane) {
+        sendLiveViewportToAudience(nextVp);
+        return;
+      }
+      const paneDoc = resolveDocFromRef(targetPane.documentId);
+      const norm = toNormalizedViewport(nextVp, paneDoc.slideWidth, paneDoc.slideHeight, 32);
+      const updated = updatePaneViewport(curMp, paneId, norm, getSlideDimsByDocId());
+      multiPaneRef.current = updated;
+      const primary = updated.panes[0];
+      const primaryVp = primary ? getViewportForPane(primary) : nextVp;
+      sendLiveViewportToAudience(primaryVp);
+    },
+    [getSlideDimsByDocId, getViewportForPane, resolveDocFromRef, sendLiveViewportToAudience]
+  );
+
   const applyViewportAndMirror = useCallback(
     (updater: ViewportState | ((prev: ViewportState) => ViewportState)) => {
-      setViewport((prev) => {
-        const next = typeof updater === 'function' ? updater(prev) : updater;
+      const targetPane = activePaneRef.current ?? multiPaneRef.current.panes[0];
+      const curVp = targetPane ? getViewportForPane(targetPane) : liveViewportLatestRef.current;
+      const next = typeof updater === 'function' ? updater(curVp) : updater;
+      if (targetPane) {
+        handlePaneViewportChange(targetPane.paneId, next);
+      } else {
         liveViewportLatestRef.current = next;
         sendLiveViewportToAudience(next);
-        return next;
-      });
+      }
     },
-    [sendLiveViewportToAudience]
+    [getViewportForPane, handlePaneViewportChange, sendLiveViewportToAudience]
   );
 
   const panelsHidden = mode === 'presenter' ? !presenterLeftOpen && !presenterRightOpen : !leftPanelOpen && !rightPanelOpen;
@@ -1156,25 +1423,39 @@ export const App: React.FC = () => {
     showToast(next.mirrorMode ? 'Mirror Zoom to Audience: ON' : 'Mirror Zoom to Audience: OFF');
   }, [showToast]);
 
-  const syncSessionSwitch = useCallback((nextDoc: SlideFlowDocument, nextIdx = 0) => {
-    setCinePlaying(false);
-    setSplitCompare((sc) => ({
-      ...sc,
-      compareSlideIndex: Math.max(0, Math.min(Math.max(0, nextDoc.slides.length - 1), sc.compareSlideIndex)),
-    }));
-    if (presenterStateRef.current.isPresenting) {
-      const { originalPptxBase64: _omit, ...restDoc } = nextDoc;
-      setLiveAudienceDoc(structuredClone(restDoc) as SlideFlowDocument);
-      const clampedIdx = Math.max(0, Math.min(Math.max(0, nextDoc.slides.length - 1), nextIdx));
-      setPresenterState((prev) => ({
-        ...prev,
-        documentId: nextDoc.id,
-        currentSlideIndex: clampedIdx,
-        totalSlides: nextDoc.slides.length,
-        hasPendingEdits: false,
-      }));
-    }
-  }, []);
+  const syncSessionSwitch = useCallback(
+    (nextDoc: SlideFlowDocument, nextIdx = 0) => {
+      setCinePlaying(false);
+      const nextDesc = toPaneDocDescriptor(nextDoc);
+      applyMultiPaneUpdate((prev) => {
+        const targetPaneId = prev.panes[0]?.paneId ?? 'pane-1';
+        let updated = setPaneDocument(prev, targetPaneId, nextDesc, nextIdx, whiteboardRef.current.active);
+        updated = resetPaneViewport(
+          updated,
+          targetPaneId,
+          (docId) => {
+            const d = docId === nextDoc.id ? nextDoc : resolveDocFromRef(docId);
+            return { width: d.slideWidth, height: d.slideHeight };
+          },
+          false
+        );
+        return updated;
+      });
+      if (presenterStateRef.current.isPresenting) {
+        const { originalPptxBase64: _omit, ...restDoc } = nextDoc;
+        setLiveAudienceDoc(structuredClone(restDoc) as SlideFlowDocument);
+        const clampedIdx = Math.max(0, Math.min(Math.max(0, nextDoc.slides.length - 1), nextIdx));
+        setPresenterState((prev) => ({
+          ...prev,
+          documentId: nextDoc.id,
+          currentSlideIndex: clampedIdx,
+          totalSlides: nextDoc.slides.length,
+          hasPendingEdits: false,
+        }));
+      }
+    },
+    [applyMultiPaneUpdate, resolveDocFromRef]
+  );
 
   const handleNewBlankDoc = useCallback(() => {
     const fresh = createBlankDocument(`Presentation ${sessions.length + 1}`);
@@ -1190,25 +1471,41 @@ export const App: React.FC = () => {
     ]);
     setActiveDocId(fresh.id);
     syncSessionSwitch(fresh, 0);
-    setViewport((vp) => {
-      const next = fitSlide(vp.viewportWidth, vp.viewportHeight, fresh.slideWidth, fresh.slideHeight, 32);
-      liveViewportLatestRef.current = next;
-      return next;
-    });
     setMode('edit');
   }, [sessions.length, syncSessionSwitch]);
 
-  // Sync audience display cleanly: include document/annotations/PDF only when connected or changed
+  // Sync audience display cleanly: include document/secondary documents/annotations/PDF only when connected or changed
   useEffect(() => {
     if (!window.slideflow || !presenterState.audienceConnected) {
       wasAudienceConnectedRef.current = false;
       lastSyncedDicomKeyRef.current = null;
+      lastSentAdditionalDocKeyRef.current = '';
+      lastSyncedAdditionalDicomKeyRef.current = '';
       return;
     }
     const justConnected = !wasAudienceConnectedRef.current;
     wasAudienceConnectedRef.current = true;
     const docChanged = lightweightAudienceDoc !== lastSentDocRef.current;
     const annChanged = annotationsVersion !== lastSentAnnVersionRef.current;
+
+    const secondaryDocs: SlideFlowDocument[] = [];
+    const seenSecondaryIds = new Set<string>();
+    for (const pane of multiPane.panes) {
+      if (pane.documentId === lightweightAudienceDoc.id || seenSecondaryIds.has(pane.documentId)) {
+        continue;
+      }
+      const sess = sessionsMap.get(pane.documentId);
+      if (!sess) continue;
+      seenSecondaryIds.add(pane.documentId);
+      const { originalPptxBase64: _omitSec, ...restSec } = sess.doc;
+      secondaryDocs.push(restSec as SlideFlowDocument);
+    }
+    const additionalDocKey = secondaryDocs
+      .map((d) => `${d.id}:${d.dirty ? 1 : 0}:${d.slides.length}`)
+      .join('|');
+
+    const pane0 = multiPane.panes[0];
+    const pane1 = multiPane.panes[1] ?? pane0;
 
     const payload: import('@shared/ipc').AudienceSyncPayload = {
       presenterState: {
@@ -1219,19 +1516,14 @@ export const App: React.FC = () => {
         annotationsVisible,
         whiteboard,
         splitCompare,
+        multiPane,
         mmPerPt: annotationSettings.mmPerPt,
-        normalizedViewport: toNormalizedViewport(
-          liveViewportLatestRef.current,
-          activeDoc.slideWidth,
-          activeDoc.slideHeight,
-          32
-        ),
-        compareNormalizedViewport: toNormalizedViewport(
-          compareViewportRef.current,
-          activeDoc.slideWidth,
-          activeDoc.slideHeight,
-          32
-        ),
+        normalizedViewport: pane0
+          ? pane0.normalizedViewport
+          : toNormalizedViewport(liveViewportLatestRef.current, activeDoc.slideWidth, activeDoc.slideHeight, 32),
+        compareNormalizedViewport: pane1
+          ? pane1.normalizedViewport
+          : toNormalizedViewport(compareViewportRef.current, activeDoc.slideWidth, activeDoc.slideHeight, 32),
         radiologyFilter,
         dicomWindowLevel,
         dicomPrivacyMask,
@@ -1252,6 +1544,23 @@ export const App: React.FC = () => {
       lastSentDocRef.current = lightweightAudienceDoc;
     }
 
+    if (justConnected || docChanged || additionalDocKey !== lastSentAdditionalDocKeyRef.current) {
+      const secDocMap: Record<string, SlideFlowDocument> = {};
+      const pdfMap: Record<string, string> = {};
+      for (const sd of secondaryDocs) {
+        secDocMap[sd.id] = sd;
+        if (sd.sourceFormat === 'pdf') {
+          const b64 = getPdfBase64(sd.id);
+          if (b64) {
+            pdfMap[sd.id] = b64;
+          }
+        }
+      }
+      payload.additionalDocuments = secDocMap;
+      payload.additionalPdfBytesBase64 = pdfMap;
+      lastSentAdditionalDocKeyRef.current = additionalDocKey;
+    }
+
     if (lightweightAudienceDoc.sourceFormat === 'dicom') {
       const docSource = dicomRuntimeStore.getDocumentSource(lightweightAudienceDoc.id);
       if (docSource?.studyToken) {
@@ -1266,43 +1575,39 @@ export const App: React.FC = () => {
             sourceKind: docSource.sourceKind === 'disk-backed' ? 'disk-backed' : 'studio-relay',
           });
         }
-      } else if (
-        docSource &&
-        docSource.fileManifest.length > 0 &&
-        window.slideflow.registerDicomRelayStudy &&
-        !dicomRelayRegisteringRef.current.has(lightweightAudienceDoc.id)
-      ) {
-        const targetDocId = lightweightAudienceDoc.id;
-        dicomRelayRegisteringRef.current.add(targetDocId);
-        void window.slideflow
-          .registerDicomRelayStudy({
-            docId: targetDocId,
-            fileManifest: docSource.fileManifest.map((m) => ({
-              fileName: m.fileName,
-              sizeBytes: m.sizeBytes,
-            })),
-          })
-          .then((token) => {
-            dicomRelayRegisteringRef.current.delete(targetDocId);
-            const liveSource = dicomRuntimeStore.getDocumentSource(targetDocId);
-            if (!liveSource) {
-              void window.slideflow?.releaseDicomStudy?.(token);
-              return;
-            }
-            const prevRelease = liveSource.onRelease;
-            liveSource.studyToken = token;
-            liveSource.onRelease = () => {
-              prevRelease?.();
-              void window.slideflow?.releaseDicomStudy?.(token);
-            };
-            setDicomRelayTick((t) => t + 1);
-          })
-          .catch(() => {
-            dicomRelayRegisteringRef.current.delete(targetDocId);
-          });
-      } else if ((justConnected || docChanged) && !docSource) {
+      } else if (docSource) {
+        ensureDicomRelayRegistered(lightweightAudienceDoc.id, docSource);
+      } else if (justConnected || docChanged) {
         payload.dicomSync = null;
       }
+    }
+
+    const secDicomEntries = secondaryDocs
+      .filter((sd) => sd.sourceFormat === 'dicom')
+      .map((sd) => ({ sd, docSource: dicomRuntimeStore.getDocumentSource(sd.id) }));
+    for (const entry of secDicomEntries) {
+      if (entry.docSource && !entry.docSource.studyToken) {
+        ensureDicomRelayRegistered(entry.sd.id, entry.docSource);
+      }
+    }
+    const secDicomKey = secDicomEntries
+      .map((entry) => `${entry.sd.id}::${entry.docSource?.studyToken ?? ''}`)
+      .join('|');
+    if (justConnected || docChanged || secDicomKey !== lastSyncedAdditionalDicomKeyRef.current) {
+      lastSyncedAdditionalDicomKeyRef.current = secDicomKey;
+      const secSyncs: Record<string, DicomAudienceSyncDescriptor> = {};
+      for (const entry of secDicomEntries) {
+        if (entry.docSource?.studyToken) {
+          dicomSyncGenRef.current += 1;
+          secSyncs[entry.sd.id] = buildAudienceDicomSyncDescriptor({
+            doc: entry.sd,
+            syncGeneration: dicomSyncGenRef.current,
+            studyToken: entry.docSource.studyToken,
+            sourceKind: entry.docSource.sourceKind === 'disk-backed' ? 'disk-backed' : 'studio-relay',
+          });
+        }
+      }
+      payload.additionalDicomSyncs = secSyncs;
     }
 
     if (justConnected || annChanged) {
@@ -1331,7 +1636,8 @@ export const App: React.FC = () => {
     annotationsVisible,
     whiteboard,
     splitCompare,
-    compareViewport,
+    multiPane,
+    sessionsMap,
     annotationSettings.mmPerPt,
     annotationLayers,
     dicomWindowLevel,
@@ -1339,29 +1645,63 @@ export const App: React.FC = () => {
     mediaStates,
     dicomRelayTick,
     audienceSyncNonce,
+    ensureDicomRelayRegistered,
   ]);
 
   const compareDoc = useMemo(
     () =>
       (splitCompare.compareDocId
-        ? sessions.find((s) => s.doc.id === splitCompare.compareDocId)?.doc
+        ? sessionsMap.get(splitCompare.compareDocId)?.doc
         : undefined) ?? activeDoc,
-    [splitCompare.compareDocId, sessions, activeDoc]
+    [splitCompare.compareDocId, sessionsMap, activeDoc]
   );
 
+  // Z-Lock: synchronize non-active DICOM panes to nearest anatomical Z location relative to active pane
   useEffect(() => {
-    if (!splitCompare.active || !splitCompare.patientSpaceLock || !activeSlide.dicomMeta) return;
-    const matched = findNearestSlideByPatientZ(activeSlide, compareDoc.slides);
-    if (matched >= 0 && matched !== splitCompare.compareSlideIndex) {
-      updateSplitCompareRef.current({ compareSlideIndex: matched });
+    if (multiPane.panes.length <= 1 || !multiPane.sync.patientSpaceLock) return;
+    const leader = activePane;
+    const leaderDoc = sessionsMap.get(leader.documentId)?.doc ?? activeDoc;
+    const leaderSlide = leaderDoc.slides[leader.slideIndex];
+    if (!leaderSlide?.dicomMeta) return;
+    let changed = false;
+    let nextState = multiPane;
+    for (const pane of multiPane.panes) {
+      if (pane.paneId === leader.paneId) continue;
+      const paneDoc = sessionsMap.get(pane.documentId)?.doc;
+      if (!paneDoc) continue;
+      const matched = findNearestSlideByPatientZ(leaderSlide, paneDoc.slides);
+      if (matched >= 0 && matched !== pane.slideIndex && paneDoc.slides[matched]) {
+        nextState = setPaneSlide(
+          nextState,
+          pane.paneId,
+          matched,
+          paneDoc.slides[matched].id,
+          whiteboard.active
+        );
+        changed = true;
+      }
     }
-  }, [
-    splitCompare.active,
-    splitCompare.patientSpaceLock,
-    splitCompare.compareSlideIndex,
-    activeSlide,
-    compareDoc.slides,
-  ]);
+    if (changed) {
+      multiPaneRef.current = nextState;
+      setMultiPane(nextState);
+    }
+  }, [multiPane, activePane, sessionsMap, activeDoc, whiteboard.active]);
+
+  // Keep whiteboard annotation scope & 1x1 primary pane synchronized with active session
+  useEffect(() => {
+    applyMultiPaneUpdate((prev) => {
+      let next = refreshPaneAnnotationScopes(prev, whiteboard.active);
+      if (next.layout === '1x1' && next.panes[0]) {
+        const p0 = next.panes[0];
+        if (p0.documentId !== activeDoc.id) {
+          next = setPaneDocument(next, p0.paneId, toPaneDocDescriptor(activeDoc), activeSession.activeSlideIndex, whiteboard.active);
+        } else if (p0.slideIndex !== activeSession.activeSlideIndex || p0.slideId !== activeSlide.id) {
+          next = setPaneSlide(next, p0.paneId, activeSession.activeSlideIndex, activeSlide.id, whiteboard.active);
+        }
+      }
+      return next;
+    });
+  }, [activeDoc, activeSession.activeSlideIndex, activeSlide.id, applyMultiPaneUpdate, whiteboard.active]);
 
   const updateActiveSession = useCallback(
     (updater: (sess: OpenDocSession) => OpenDocSession) => {
@@ -1428,11 +1768,6 @@ export const App: React.FC = () => {
       ]);
       setActiveDocId(parsed.id);
       syncSessionSwitch(parsed, 0);
-      setViewport((vp) => {
-        const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
-        liveViewportLatestRef.current = next;
-        return next;
-      });
       if (parsed.warnings.length > 0) {
         showToast(`Loaded "${parsed.title}" (${parsed.warnings.length} compatibility notice(s))`);
       } else {
@@ -1491,11 +1826,6 @@ export const App: React.FC = () => {
       ]);
       setActiveDocId(parsed.id);
       syncSessionSwitch(parsed, 0);
-      setViewport((vp) => {
-        const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
-        liveViewportLatestRef.current = next;
-        return next;
-      });
       const truncNotice = folder.truncated ? ' (series reached configured file cap)' : '';
       const rejectNotice = folder.rejectedCount > 0 ? ` · ${folder.rejectedCount} unsafe symlink(s) skipped` : '';
       showToast(`Loaded DICOM ${parsed.slides.length} slice(s)${truncNotice}${rejectNotice}`);
@@ -1600,6 +1930,11 @@ export const App: React.FC = () => {
       for (const [sid, list] of Object.entries(remapped.annotationsBySlide)) {
         mergedBySlide[sid] = list;
       }
+      if (remapped.paneAnnotationsByScope) {
+        for (const [scopeKey, list] of Object.entries(remapped.paneAnnotationsByScope)) {
+          mergedBySlide[scopeKey] = list;
+        }
+      }
 
       annotationStore.loadPersistentState(mergedBySlide, parsedSession.layers);
       setAnnotationLayers(annotationStore.getLayers());
@@ -1609,7 +1944,63 @@ export const App: React.FC = () => {
         mmPerPt: parsedSession.mmPerPt,
       }));
       setRadiologyFilter(parsedSession.radiologyFilter);
-      setSplitCompare(parsedSession.splitCompare);
+      const targetDesc = toPaneDocDescriptor(targetDoc);
+      applyMultiPaneUpdate((prev) => {
+        if (parsedSession.multiPane) {
+          let restored = parsedSession.multiPane;
+          const validDocIds = new Set(sessionsRef.current.map((s) => s.doc.id));
+          validDocIds.add(targetDoc.id);
+          const restoredPanes = restored.panes.map((p, idx) => {
+            const belongsToTarget =
+              p.documentId === parsedSession.document.docId || !validDocIds.has(p.documentId);
+            const docForPane = belongsToTarget
+              ? targetDesc
+              : toPaneDocDescriptor(resolveDocFromRef(p.documentId));
+            const nextIdx = Math.max(0, Math.min(Math.max(0, docForPane.slides.length - 1), p.slideIndex));
+            const nextSlideId = docForPane.slides[nextIdx]?.id ?? targetDesc.slides[0]?.id ?? 'slide-1';
+            return {
+              ...p,
+              documentId: docForPane.id,
+              slideIndex: nextIdx,
+              slideId: nextSlideId,
+              annotationScopeKey:
+                restored.layout !== '1x1' && !restored.sync.linkAnnotations
+                  ? `pane::${p.paneId}::${docForPane.id}::${
+                      parsedSession.whiteboard.active && idx === 0 ? '__whiteboard__' : nextSlideId
+                    }`
+                  : parsedSession.whiteboard.active && idx === 0
+                  ? '__whiteboard__'
+                  : nextSlideId,
+            };
+          });
+          restored = {
+            ...restored,
+            panes: restoredPanes,
+            version: prev.version + 1,
+          };
+          return refreshPaneAnnotationScopes(restored, parsedSession.whiteboard.active);
+        }
+        const sc = parsedSession.splitCompare;
+        const targetLayout: MultiPaneLayoutMode = sc.active ? (sc.layout === '2x2' ? '2x2' : '1x2') : '1x1';
+        let next = createInitialMultiPaneState(targetDesc, remapped.activeSlideIndex, parsedSession.whiteboard.active);
+        next = setMultiPaneLayout(next, targetLayout, () => targetDesc, targetDesc, parsedSession.whiteboard.active);
+        if (sc.active && next.panes[1]) {
+          const cmpIdx = Math.max(0, Math.min(Math.max(0, targetDesc.slides.length - 1), sc.compareSlideIndex));
+          next = setPaneSlide(
+            next,
+            next.panes[1].paneId,
+            cmpIdx,
+            targetDesc.slides[cmpIdx]?.id ?? 'slide-1',
+            parsedSession.whiteboard.active
+          );
+        }
+        next = updatePaneSyncOptions(
+          next,
+          { linkZoomPan: sc.linkZoomPan, patientSpaceLock: Boolean(sc.patientSpaceLock) },
+          { whiteboardActive: parsedSession.whiteboard.active }
+        );
+        return next;
+      });
       setWhiteboard(parsedSession.whiteboard);
       setAnnotationsVisible(parsedSession.annotationsVisible);
       setCameraBookmarksBySlide((prev) => ({ ...prev, ...remapped.cameraBookmarks }));
@@ -1702,7 +2093,7 @@ export const App: React.FC = () => {
   );
 
   const handleClearActiveLayer = useCallback(() => {
-    const targetId = whiteboardRef.current.active ? '__whiteboard__' : activeSlide.id;
+    const targetId = activeAnnotationScopeKeyRef.current;
     const layerId = annotationSettingsRef.current.activeLayerId;
     const layerName = annotationLayers.find((l) => l.id === layerId)?.name ?? layerId;
     if (annotationStore.isLayerLocked(layerId)) {
@@ -1711,11 +2102,11 @@ export const App: React.FC = () => {
     }
     if (annotationStore.clearLayerOnSlide(targetId, layerId)) {
       setAnnotationsVersion((v) => v + 1);
-      showToast(`Cleared "${layerName}" on current slide`);
+      showToast(`Cleared "${layerName}" on current pane`);
     } else {
-      showToast(`No "${layerName}" annotations on this slide`);
+      showToast(`No "${layerName}" annotations in active pane`);
     }
-  }, [activeSlide.id, annotationLayers, annotationStore, showToast]);
+  }, [annotationLayers, annotationStore, showToast]);
 
   const handleBlockedLockedLayer = useCallback(
     (layerId: AnnotationLayerId) => {
@@ -1786,6 +2177,13 @@ export const App: React.FC = () => {
         };
       });
 
+      const primary = multiPaneRef.current.panes[0];
+      if (primary && (primary.documentId === activeDoc.id || multiPaneRef.current.layout === '1x1')) {
+        applyMultiPaneUpdate((prev) =>
+          setPaneSlide(prev, primary.paneId, clamped, targetId, whiteboardRef.current.active)
+        );
+      }
+
       if (presenterState.isPresenting) {
         setPresenterState((prev) => ({
           ...prev,
@@ -1794,7 +2192,7 @@ export const App: React.FC = () => {
         }));
       }
     },
-    [activeDoc.slides, updateActiveSession, presenterState.isPresenting]
+    [activeDoc.id, activeDoc.slides, applyMultiPaneUpdate, updateActiveSession, presenterState.isPresenting]
   );
 
   const stepSlideRelative = useCallback(
@@ -1849,6 +2247,10 @@ export const App: React.FC = () => {
   const annotationSettingsRef = useRef(annotationSettings);
   annotationSettingsRef.current = annotationSettings;
   const updateSplitCompareRef = useRef<(patch: Partial<SplitCompareState>) => void>(() => {});
+  const handlePaneSelectSlideRef = useRef<(paneId: string, index: number) => void>(() => {});
+  const stepPaneSlideRelativeRef = useRef<(paneId: string, delta: number, wrap?: boolean) => void>(() => {});
+  const handlePaneMediaCommandRef = useRef<(cmd: MediaControlCommand, fromBoard?: boolean) => void>(() => {});
+  const handlePaneViewportChangeRef = useRef<(paneId: string, vp: ViewportState) => void>(() => {});
 
   // Subscribe to multi-display Audience metrics & interactive Smart Board input events
   useEffect(() => {
@@ -1898,11 +2300,13 @@ export const App: React.FC = () => {
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'annotation-undo') {
-        if (annotationStore.undoForOwner('board')) {
+        const scopeKey = ev.scopeKey ?? activeAnnotationScopeKeyRef.current;
+        if (annotationStore.undoForOwner('board', scopeKey)) {
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'annotation-redo') {
-        if (annotationStore.redoForOwner('board')) {
+        const scopeKey = ev.scopeKey ?? activeAnnotationScopeKeyRef.current;
+        if (annotationStore.redoForOwner('board', scopeKey)) {
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'annotation-clear') {
@@ -1914,21 +2318,39 @@ export const App: React.FC = () => {
           author: 'board',
         });
         setAnnotationsVersion((v) => v + 1);
+      } else if (ev.type === 'pane-focus') {
+        applyMultiPaneUpdate((prev) => setActivePane(prev, ev.paneId));
       } else if (ev.type === 'viewport') {
-        applyViewportAndMirror((vp) =>
-          fromNormalizedViewport(
+        const targetPaneId = ev.paneId ?? activePaneRef.current.paneId;
+        const paneState =
+          multiPaneRef.current.panes.find((p) => p.paneId === targetPaneId) ?? multiPaneRef.current.panes[0];
+        if (paneState) {
+          const paneDoc = resolveDocFromRef(paneState.documentId);
+          const box = paneBoxesRef.current[paneState.paneId] ?? { viewportWidth: 920, viewportHeight: 620 };
+          const nextVp = fromNormalizedViewport(
             ev.normalizedViewport,
-            vp.viewportWidth,
-            vp.viewportHeight,
-            activeDocRef.current.slideWidth,
-            activeDocRef.current.slideHeight,
+            box.viewportWidth,
+            box.viewportHeight,
+            paneDoc.slideWidth,
+            paneDoc.slideHeight,
             32
-          )
-        );
+          );
+          handlePaneViewportChangeRef.current(paneState.paneId, nextVp);
+        }
       } else if (ev.type === 'slide-nav') {
-        stepSlideRelativeRef.current(ev.delta, false);
+        const targetPaneId = ev.paneId ?? activePaneRef.current.paneId;
+        if (multiPaneRef.current.panes.length > 1 && targetPaneId) {
+          stepPaneSlideRelativeRef.current(targetPaneId, ev.delta, false);
+        } else {
+          stepSlideRelativeRef.current(ev.delta, false);
+        }
       } else if (ev.type === 'slide-jump') {
-        handleSelectSlideRef.current(ev.index, 'single');
+        const targetPaneId = ev.paneId ?? activePaneRef.current.paneId;
+        if (multiPaneRef.current.panes.length > 1 && targetPaneId) {
+          handlePaneSelectSlideRef.current(targetPaneId, ev.index);
+        } else {
+          handleSelectSlideRef.current(ev.index, 'single');
+        }
       } else if (ev.type === 'pin-toggle') {
         if (annotationStore.togglePinRevealed(ev.slideId, ev.itemId)) {
           const toggled = annotationStore.getForSlide(ev.slideId).find((it) => it.id === ev.itemId);
@@ -1959,9 +2381,7 @@ export const App: React.FC = () => {
           active: ev.active !== undefined ? ev.active : !splitCompareRef.current.active,
         });
       } else if (ev.type === 'pins-reveal-all') {
-        const curSlide =
-          activeDocRef.current.slides[activeSlideIndexRef.current] ?? activeDocRef.current.slides[0];
-        const targetId = whiteboardRef.current.active ? '__whiteboard__' : curSlide.id;
+        const targetId = activeAnnotationScopeKeyRef.current;
         annotationStore.setAllPinsRevealed(targetId, ev.revealed);
         queueAnnotationDelta({
           kind: 'replace-slide',
@@ -1971,7 +2391,7 @@ export const App: React.FC = () => {
         });
         setAnnotationsVersion((v) => v + 1);
       } else if (ev.type === 'media-command') {
-        applyBoardMediaCommand(ev.command);
+        handlePaneMediaCommandRef.current(ev.command, true);
       } else if (ev.type === 'dicom-window-level') {
         setDicomWindowLevel(ev.windowLevel);
       } else if (ev.type === 'dicom-privacy') {
@@ -1982,7 +2402,7 @@ export const App: React.FC = () => {
       unsubMetrics();
       unsubInput();
     };
-  }, [annotationStore, applyBoardMediaCommand, applyViewportAndMirror, handlePointerActivity, queueAnnotationDelta]);
+  }, [annotationStore, applyMultiPaneUpdate, handlePointerActivity, queueAnnotationDelta, resolveDocFromRef]);
 
   const toggleFavoriteSlide = useCallback(
     (slideId: string) => {
@@ -2086,92 +2506,329 @@ export const App: React.FC = () => {
     showToast('Cleared whiteboard ink');
   }, [annotationStore, showToast]);
 
-  const updateSplitCompare = useCallback(
-    (patch: Partial<SplitCompareState>) => {
-      const prev = splitCompareRef.current;
-      const next: SplitCompareState = { ...prev, ...patch };
-      if (
-        patch.active &&
-        !prev.active &&
-        activeDoc.slides.length > 1 &&
-        prev.compareSlideIndex === activeSession.activeSlideIndex
-      ) {
-        next.compareSlideIndex = Math.min(activeDoc.slides.length - 1, activeSession.activeSlideIndex + 1);
-      }
-      splitCompareRef.current = next;
-      setSplitCompare(next);
-      if (!next.active) {
-        updateActiveSplitPane('primary');
+  const handleFocusPane = useCallback(
+    (paneId: string) => {
+      applyMultiPaneUpdate((prev) => setActivePane(prev, paneId));
+    },
+    [applyMultiPaneUpdate]
+  );
+
+  const handleSetMultiPaneLayout = useCallback(
+    (nextLayout: MultiPaneLayoutMode) => {
+      const resolveDesc = (docId: string): PaneDocumentDescriptor | undefined => {
+        const found = sessionsRef.current.find((s) => s.doc.id === docId)?.doc;
+        return found ? toPaneDocDescriptor(found) : undefined;
+      };
+      const fallback = toPaneDocDescriptor(activeDocRef.current);
+      const next = applyMultiPaneUpdate((prev) =>
+        setMultiPaneLayout(prev, nextLayout, resolveDesc, fallback, whiteboardRef.current.active)
+      );
+      if (nextLayout === '1x1') {
+        setSyncMenuOpen(false);
       }
       const nextCm = patchControlsModes(controlsModesRef.current, {
         layout: {
-          splitViewActive: next.active,
-          splitSyncZoomPan: next.linkZoomPan,
+          splitViewActive: next.layout !== '1x1',
+          splitSyncZoomPan: next.sync.linkZoomPan,
         },
       });
       controlsModesRef.current = nextCm;
       setControlsModes(nextCm);
     },
-    [activeDoc.slides.length, activeSession.activeSlideIndex, updateActiveSplitPane]
+    [applyMultiPaneUpdate]
+  );
+
+  const handleUpdatePaneSyncOptions = useCallback(
+    (patch: Partial<PaneSyncOptions>) => {
+      const next = applyMultiPaneUpdate((prev) =>
+        updatePaneSyncOptions(prev, patch, {
+          whiteboardActive: whiteboardRef.current.active,
+          slideDimsByDocId: getSlideDimsByDocId(),
+        })
+      );
+      if (patch.linkZoomPan !== undefined) {
+        const nextCm = patchControlsModes(controlsModesRef.current, {
+          layout: {
+            splitSyncZoomPan: next.sync.linkZoomPan,
+          },
+        });
+        controlsModesRef.current = nextCm;
+        setControlsModes(nextCm);
+      }
+    },
+    [applyMultiPaneUpdate, getSlideDimsByDocId]
+  );
+
+  const handleToggleLinkZoomPan = useCallback(() => {
+    handleUpdatePaneSyncOptions({ linkZoomPan: !multiPaneRef.current.sync.linkZoomPan });
+  }, [handleUpdatePaneSyncOptions]);
+
+  const handlePaneSelectSlide = useCallback(
+    (paneId: string, slideIndex: number) => {
+      const mp = multiPaneRef.current;
+      const target = mp.panes.find((p) => p.paneId === paneId);
+      if (!target) return;
+      const paneDoc = resolveDocFromRef(target.documentId);
+      const clamped = Math.max(0, Math.min(Math.max(0, paneDoc.slides.length - 1), slideIndex));
+      const slideId = paneDoc.slides[clamped]?.id;
+      if (!slideId) return;
+
+      if (paneId === mp.panes[0]?.paneId && target.documentId === activeDocRef.current.id) {
+        handleSelectSlideRef.current(clamped, 'single');
+        return;
+      }
+
+      applyMultiPaneUpdate((prev) =>
+        setPaneSlide(prev, paneId, clamped, slideId, whiteboardRef.current.active)
+      );
+    },
+    [applyMultiPaneUpdate, resolveDocFromRef]
+  );
+  handlePaneSelectSlideRef.current = handlePaneSelectSlide;
+
+  const stepPaneSlideRelative = useCallback(
+    (paneId: string, delta: number, wrap = false) => {
+      const mp = multiPaneRef.current;
+      const target = mp.panes.find((p) => p.paneId === paneId) ?? mp.panes[0];
+      if (!target) return;
+      if (target.paneId === mp.panes[0]?.paneId && target.documentId === activeDocRef.current.id) {
+        stepSlideRelativeRef.current(delta, wrap);
+        return;
+      }
+      const paneDoc = resolveDocFromRef(target.documentId);
+      const total = paneDoc.slides.length;
+      if (total <= 0) return;
+      const raw = target.slideIndex + delta;
+      const nextIdx = wrap ? ((raw % total) + total) % total : Math.max(0, Math.min(total - 1, raw));
+      const slideId = paneDoc.slides[nextIdx]?.id;
+      if (!slideId) return;
+      applyMultiPaneUpdate((prev) =>
+        setPaneSlide(prev, target.paneId, nextIdx, slideId, whiteboardRef.current.active)
+      );
+    },
+    [applyMultiPaneUpdate, resolveDocFromRef]
+  );
+  stepPaneSlideRelativeRef.current = stepPaneSlideRelative;
+
+  const handlePaneSelectDoc = useCallback(
+    (paneId: string, docId: string) => {
+      const found = sessionsRef.current.find((s) => s.doc.id === docId);
+      if (!found) return;
+      const desc = toPaneDocDescriptor(found.doc);
+      applyMultiPaneUpdate((prev) =>
+        setPaneDocument(prev, paneId, desc, found.activeSlideIndex, whiteboardRef.current.active)
+      );
+    },
+    [applyMultiPaneUpdate]
+  );
+
+  const handleClosePane = useCallback(
+    (paneId: string) => {
+      const next = applyMultiPaneUpdate((prev) => closePane(prev, paneId, whiteboardRef.current.active));
+      const p0 = next.panes[0];
+      if (p0 && p0.documentId === activeDocRef.current.id) {
+        updateActiveSession((sess) => ({
+          ...sess,
+          activeSlideIndex: p0.slideIndex,
+          selectedSlideIds: [p0.slideId],
+        }));
+      }
+      const nextCm = patchControlsModes(controlsModesRef.current, {
+        layout: {
+          splitViewActive: next.layout !== '1x1',
+        },
+      });
+      controlsModesRef.current = nextCm;
+      setControlsModes(nextCm);
+    },
+    [applyMultiPaneUpdate, updateActiveSession]
+  );
+
+  const handlePaneRadiologyChange = useCallback(
+    (
+      paneId: string,
+      patch: {
+        radiologyFilter?: RadiologyFilter | null;
+        dicomWindowLevel?: DicomWindowLevel | null;
+        dicomPrivacyMask?: boolean;
+      }
+    ) => {
+      const updated = applyMultiPaneUpdate((prev) => setPaneRadiologyState(prev, paneId, patch));
+      const syncAll = updated.sync.linkRadiology || paneId === updated.panes[0]?.paneId;
+      if (syncAll) {
+        if (patch.radiologyFilter !== undefined && patch.radiologyFilter !== null) {
+          setRadiologyFilter(patch.radiologyFilter);
+        }
+        if (patch.dicomWindowLevel !== undefined) {
+          setDicomWindowLevel(patch.dicomWindowLevel);
+        }
+        if (patch.dicomPrivacyMask !== undefined) {
+          setDicomPrivacyMask(patch.dicomPrivacyMask);
+        }
+      }
+    },
+    [applyMultiPaneUpdate]
+  );
+
+  const handlePaneMediaCommand = useCallback(
+    (cmd: MediaControlCommand, fromBoard = false) => {
+      const mp = multiPaneRef.current;
+      let linkedTargets: LinkedMediaTargetSpec[] | undefined;
+      if (mp.sync.linkVideoPlayback && mp.panes.length > 1) {
+        linkedTargets = [];
+        for (const pane of mp.panes) {
+          const paneDoc = resolveDocFromRef(pane.documentId);
+          const paneSlide = paneDoc.slides[pane.slideIndex] ?? paneDoc.slides[0];
+          if (!paneSlide) continue;
+          const videoEl = findPrimaryVideoElement(paneDoc, paneSlide);
+          if (videoEl) {
+            linkedTargets.push({
+              key: buildMediaStateKey({
+                paneId: pane.paneId,
+                documentId: paneDoc.id,
+                slideId: paneSlide.id,
+                elementId: videoEl.id,
+              }),
+              paneId: pane.paneId,
+              documentId: paneDoc.id,
+              slideId: paneSlide.id,
+              elementId: videoEl.id,
+            });
+          }
+        }
+      }
+      const opts = linkedTargets ? { linkedTargets } : undefined;
+      if (fromBoard) {
+        applyBoardMediaCommand(cmd, opts);
+      } else {
+        handleMediaCommand(cmd, opts);
+      }
+    },
+    [applyBoardMediaCommand, handleMediaCommand, resolveDocFromRef]
+  );
+  handlePaneMediaCommandRef.current = handlePaneMediaCommand;
+  handlePaneViewportChangeRef.current = handlePaneViewportChange;
+
+  const updateSplitCompare = useCallback(
+    (patch: Partial<SplitCompareState>) => {
+      const curMp = multiPaneRef.current;
+      const resolveDesc = (docId: string): PaneDocumentDescriptor | undefined => {
+        const found = sessionsRef.current.find((s) => s.doc.id === docId)?.doc;
+        return found ? toPaneDocDescriptor(found) : undefined;
+      };
+      const fallbackDesc = toPaneDocDescriptor(activeDocRef.current);
+
+      let next = curMp;
+      if (patch.active !== undefined || patch.layout !== undefined) {
+        const targetActive = patch.active ?? curMp.layout !== '1x1';
+        const targetLayout: MultiPaneLayoutMode = !targetActive
+          ? '1x1'
+          : patch.layout === '2x2'
+          ? '2x2'
+          : patch.layout === '1x2'
+          ? '1x2'
+          : curMp.layout === '2x2'
+          ? '2x2'
+          : '1x2';
+        if (targetLayout !== next.layout) {
+          next = setMultiPaneLayout(next, targetLayout, resolveDesc, fallbackDesc, whiteboardRef.current.active);
+        }
+      }
+      if (patch.compareDocId !== undefined && next.panes[1]) {
+        const targetDocId = patch.compareDocId ?? activeDocRef.current.id;
+        const targetDoc = resolveDocFromRef(targetDocId);
+        next = setPaneDocument(
+          next,
+          next.panes[1].paneId,
+          toPaneDocDescriptor(targetDoc),
+          patch.compareSlideIndex ?? 0,
+          whiteboardRef.current.active
+        );
+      } else if (patch.compareSlideIndex !== undefined && next.panes[1]) {
+        const p1Doc = resolveDocFromRef(next.panes[1].documentId);
+        const clamped = Math.max(0, Math.min(Math.max(0, p1Doc.slides.length - 1), patch.compareSlideIndex));
+        next = setPaneSlide(
+          next,
+          next.panes[1].paneId,
+          clamped,
+          p1Doc.slides[clamped]?.id ?? 'slide-1',
+          whiteboardRef.current.active
+        );
+      }
+      if (patch.extraSlideIndices && next.panes.length >= 3) {
+        const [idxA, idxB] = patch.extraSlideIndices;
+        if (next.panes[2]) {
+          const d2 = resolveDocFromRef(next.panes[2].documentId);
+          const c2 = Math.max(0, Math.min(Math.max(0, d2.slides.length - 1), idxA));
+          next = setPaneSlide(next, next.panes[2].paneId, c2, d2.slides[c2]?.id ?? 'slide-1', whiteboardRef.current.active);
+        }
+        if (next.panes[3]) {
+          const d3 = resolveDocFromRef(next.panes[3].documentId);
+          const c3 = Math.max(0, Math.min(Math.max(0, d3.slides.length - 1), idxB));
+          next = setPaneSlide(next, next.panes[3].paneId, c3, d3.slides[c3]?.id ?? 'slide-1', whiteboardRef.current.active);
+        }
+      }
+      if (patch.linkZoomPan !== undefined || patch.patientSpaceLock !== undefined) {
+        next = updatePaneSyncOptions(
+          next,
+          {
+            ...(patch.linkZoomPan !== undefined ? { linkZoomPan: patch.linkZoomPan } : {}),
+            ...(patch.patientSpaceLock !== undefined ? { patientSpaceLock: patch.patientSpaceLock } : {}),
+          },
+          { whiteboardActive: whiteboardRef.current.active, slideDimsByDocId: getSlideDimsByDocId() }
+        );
+      }
+
+      multiPaneRef.current = next;
+      setMultiPane(next);
+      if (next.layout === '1x1') {
+        setSyncMenuOpen(false);
+      }
+      const nextCm = patchControlsModes(controlsModesRef.current, {
+        layout: {
+          splitViewActive: next.layout !== '1x1',
+          splitSyncZoomPan: next.sync.linkZoomPan,
+        },
+      });
+      controlsModesRef.current = nextCm;
+      setControlsModes(nextCm);
+    },
+    [getSlideDimsByDocId, resolveDocFromRef]
   );
   updateSplitCompareRef.current = updateSplitCompare;
 
   const handlePrimaryViewportChange = useCallback(
     (nextVp: ViewportState) => {
-      liveViewportLatestRef.current = nextVp;
-      setViewport(nextVp);
-      if (splitCompareRef.current.active && splitCompareRef.current.linkZoomPan) {
-        const doc = activeDocRef.current;
-        const norm = toNormalizedViewport(nextVp, doc.slideWidth, doc.slideHeight, 32);
-        setCompareViewport((cmp) =>
-          fromNormalizedViewport(norm, cmp.viewportWidth, cmp.viewportHeight, doc.slideWidth, doc.slideHeight, 32)
-        );
-      }
+      const p0 = multiPaneRef.current.panes[0];
+      if (p0) handlePaneViewportChange(p0.paneId, nextVp);
     },
-    []
+    [handlePaneViewportChange]
   );
 
   const handleCompareViewportChange = useCallback(
     (nextCmpVp: ViewportState) => {
-      compareViewportRef.current = nextCmpVp;
-      setCompareViewport(nextCmpVp);
-      if (splitCompareRef.current.active && splitCompareRef.current.linkZoomPan) {
-        const doc = activeDocRef.current;
-        const norm = toNormalizedViewport(nextCmpVp, doc.slideWidth, doc.slideHeight, 32);
-        setViewport((vp) => {
-          const synced = fromNormalizedViewport(norm, vp.viewportWidth, vp.viewportHeight, doc.slideWidth, doc.slideHeight, 32);
-          liveViewportLatestRef.current = synced;
-          sendLiveViewportToAudience(synced);
-          return synced;
-        });
-      } else if (presenterStateRef.current.audienceConnected && displayPrefsRef.current.mirrorMode) {
-        sendLiveViewportToAudience(liveViewportLatestRef.current);
-      }
+      const p1 = multiPaneRef.current.panes[1] ?? multiPaneRef.current.panes[0];
+      if (p1) handlePaneViewportChange(p1.paneId, nextCmpVp);
     },
-    [sendLiveViewportToAudience]
+    [handlePaneViewportChange]
   );
 
   const animateViewportForPane = useCallback(
-    (pane: 'primary' | 'compare', targetVp: ViewportState, durationMs = 175) => {
+    (paneId: string, targetVp: ViewportState, durationMs = 175) => {
       if (cameraAnimRef.current !== null) {
         cancelAnimationFrame(cameraAnimRef.current);
         cameraAnimRef.current = null;
       }
-      const applyTarget = (vp: ViewportState) => {
-        if (pane === 'compare') handleCompareViewportChange(vp);
-        else {
-          handlePrimaryViewportChange(vp);
-          sendLiveViewportToAudience(vp);
-        }
-      };
       const prefersReduced =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (prefersReduced || durationMs <= 0) {
-        applyTarget(targetVp);
+        handlePaneViewportChange(paneId, targetVp);
         return;
       }
-      const startVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
+      const targetPane =
+        multiPaneRef.current.panes.find((p) => p.paneId === paneId) ?? multiPaneRef.current.panes[0];
+      const startVp = targetPane ? getViewportForPane(targetPane) : liveViewportLatestRef.current;
       const startAt = performance.now();
       const tick = (now: number) => {
         const t = Math.min(1, (now - startAt) / durationMs);
@@ -2182,7 +2839,7 @@ export const App: React.FC = () => {
           panX: startVp.panX + (targetVp.panX - startVp.panX) * ease,
           panY: startVp.panY + (targetVp.panY - startVp.panY) * ease,
         };
-        applyTarget(interp);
+        handlePaneViewportChange(paneId, interp);
         if (t < 1) {
           cameraAnimRef.current = requestAnimationFrame(tick);
         } else {
@@ -2191,97 +2848,102 @@ export const App: React.FC = () => {
       };
       cameraAnimRef.current = requestAnimationFrame(tick);
     },
-    [handleCompareViewportChange, handlePrimaryViewportChange, sendLiveViewportToAudience]
+    [getViewportForPane, handlePaneViewportChange]
   );
 
   const handleToggleZoomOverview = useCallback(() => {
-    const pane: 'primary' | 'compare' =
-      splitCompareRef.current.active && activeSplitPaneRef.current === 'compare' ? 'compare' : 'primary';
-    const curVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
+    const pane = activePaneRef.current ?? multiPaneRef.current.panes[0];
+    if (!pane) return;
+    const paneDoc = resolveDocFromRef(pane.documentId);
+    const curVp = getViewportForPane(pane);
     const res = computeZoomOverviewToggle(
       curVp,
-      activeDocRef.current.slideWidth,
-      activeDocRef.current.slideHeight,
-      savedZoomByPaneRef.current[pane]
+      paneDoc.slideWidth,
+      paneDoc.slideHeight,
+      pane.savedZoomOverview ?? null
     );
-    savedZoomByPaneRef.current[pane] = res.nextSaved;
-    animateViewportForPane(pane, res.nextViewport);
+    applyMultiPaneUpdate((prev) =>
+      setPaneZoomOverviewBookmark(prev, pane.paneId, res.nextSaved ?? null)
+    );
+    animateViewportForPane(pane.paneId, res.nextViewport);
     showToast(res.zoomedOutToOverview ? 'Zoom Overview (1x Fit)' : 'Zoomed to Detail View');
-  }, [animateViewportForPane, showToast]);
+  }, [animateViewportForPane, applyMultiPaneUpdate, getViewportForPane, resolveDocFromRef, showToast]);
 
-  const handleResetActivePaneZoom = useCallback(() => {
-    const pane: 'primary' | 'compare' =
-      splitCompareRef.current.active && activeSplitPaneRef.current === 'compare' ? 'compare' : 'primary';
-    savedZoomByPaneRef.current[pane] = null;
-    const curVp = pane === 'compare' ? compareViewportRef.current : liveViewportLatestRef.current;
-    const resetVp = fitSlide(
-      curVp.viewportWidth,
-      curVp.viewportHeight,
-      activeDocRef.current.slideWidth,
-      activeDocRef.current.slideHeight,
-      32
-    );
-    if (pane === 'compare') {
-      handleCompareViewportChange(resetVp);
-    } else {
-      handlePrimaryViewportChange(resetVp);
-      sendLiveViewportToAudience(resetVp);
-    }
-    showToast(
-      splitCompareRef.current.active
-        ? `Reset ${pane === 'compare' ? 'Right' : 'Left'} Pane Zoom`
-        : 'Reset Zoom (1x Fit)'
-    );
-  }, [handleCompareViewportChange, handlePrimaryViewportChange, sendLiveViewportToAudience, showToast]);
+  const handleResetActivePaneZoom = useCallback(
+    (resetAll = false) => {
+      const targetPane = activePaneRef.current ?? multiPaneRef.current.panes[0];
+      if (!targetPane) return;
+      const next = applyMultiPaneUpdate((prev) =>
+        resetPaneViewport(
+          prev,
+          targetPane.paneId,
+          (docId) => {
+            const d = resolveDocFromRef(docId);
+            return { width: d.slideWidth, height: d.slideHeight };
+          },
+          resetAll
+        )
+      );
+      const p0 = next.panes[0];
+      if (p0) {
+        const vp0 = getViewportForPane(p0);
+        liveViewportLatestRef.current = vp0;
+        sendLiveViewportToAudience(vp0);
+      }
+      showToast(
+        resetAll
+          ? 'Reset All Panes Zoom (1x Fit)'
+          : next.panes.length > 1
+          ? `Reset ${targetPane.paneId.replace('pane-', 'Pane ')} Zoom`
+          : 'Reset Zoom (1x Fit)'
+      );
+    },
+    [applyMultiPaneUpdate, getViewportForPane, resolveDocFromRef, sendLiveViewportToAudience, showToast]
+  );
 
   const handleSwapSplitPanes = useCallback(() => {
-    if (!splitCompareRef.current.active) return;
-    const prevActive = activeSlideIndexRef.current;
-    const prevCompare = splitCompareRef.current.compareSlideIndex;
-    const curPrimaryVp = liveViewportLatestRef.current;
-    const curCmpVp = compareViewportRef.current;
-    const primaryNorm = toNormalizedViewport(curPrimaryVp, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
-    const cmpNorm = toNormalizedViewport(curCmpVp, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
-    const tmpBookmark = savedZoomByPaneRef.current.primary;
-    savedZoomByPaneRef.current.primary = savedZoomByPaneRef.current.compare;
-    savedZoomByPaneRef.current.compare = tmpBookmark;
+    const curMp = multiPaneRef.current;
+    if (curMp.panes.length < 2) return;
+    const paneA = curMp.panes[0];
+    const paneB =
+      curMp.activePaneId !== paneA.paneId
+        ? curMp.panes.find((p) => p.paneId === curMp.activePaneId) ?? curMp.panes[1]
+        : curMp.panes[1];
+    const next = applyMultiPaneUpdate((prev) =>
+      swapPanes(prev, paneA.paneId, paneB.paneId, whiteboardRef.current.active)
+    );
+    const p0 = next.panes[0];
+    if (p0 && p0.documentId === activeDocRef.current.id) {
+      updateActiveSession((s) => ({
+        ...s,
+        activeSlideIndex: p0.slideIndex,
+        selectedSlideIds: [p0.slideId],
+      }));
+    }
+    if (p0) {
+      const vp0 = getViewportForPane(p0);
+      liveViewportLatestRef.current = vp0;
+      sendLiveViewportToAudience(vp0);
+    }
+    showToast(`Swapped ${paneA.paneId.replace('pane-', 'Pane ')} & ${paneB.paneId.replace('pane-', 'Pane ')}`);
+  }, [applyMultiPaneUpdate, getViewportForPane, sendLiveViewportToAudience, showToast, updateActiveSession]);
 
-    updateActiveSession((s) => ({
-      ...s,
-      activeSlideIndex: Math.max(0, Math.min(activeDocRef.current.slides.length - 1, prevCompare)),
-    }));
-    updateSplitCompare({ compareSlideIndex: prevActive });
-    const nextPrimary = fromNormalizedViewport(cmpNorm, curPrimaryVp.viewportWidth, curPrimaryVp.viewportHeight, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
-    const nextCmp = fromNormalizedViewport(primaryNorm, curCmpVp.viewportWidth, curCmpVp.viewportHeight, activeDocRef.current.slideWidth, activeDocRef.current.slideHeight, 32);
-    liveViewportLatestRef.current = nextPrimary;
-    compareViewportRef.current = nextCmp;
-    setViewport(nextPrimary);
-    setCompareViewport(nextCmp);
-    sendLiveViewportToAudience(nextPrimary);
-    showToast('Swapped Left & Right Split Panes');
-  }, [sendLiveViewportToAudience, showToast, updateActiveSession, updateSplitCompare]);
-
-  const handleAddQuickOverlayStroke = useCallback((slideId: string, stroke: QuickInkStroke) => {
+  const handleAddQuickOverlayStroke = useCallback((scopeKey: string, stroke: QuickInkStroke) => {
     setQuickInkBySlide((prev) => ({
       ...prev,
-      [slideId]: [...(prev[slideId] ?? []), stroke],
+      [scopeKey]: [...(prev[scopeKey] ?? []), stroke],
     }));
   }, []);
 
   const handleClearQuickOverlay = useCallback(() => {
-    const primaryId = whiteboardRef.current.active ? '__whiteboard__' : activeSlide.id;
-    const cmpIdx = Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompareRef.current.compareSlideIndex));
-    const cmpId = activeDoc.slides[cmpIdx]?.id;
+    const scopeKey = activeAnnotationScopeKeyRef.current;
     setQuickInkBySlide((prev) => {
       const next = { ...prev };
-      delete next[primaryId];
-      if (splitCompareRef.current.active && cmpId) {
-        delete next[cmpId];
-      }
+      delete next[scopeKey];
       return next;
     });
     showToast('Cleared quick overlay ink');
-  }, [activeDoc.slides, activeSlide.id, showToast]);
+  }, [showToast]);
 
   const handleApplyControlsPreset = useCallback(
     (preset: EditableControlModePresetId) => {
@@ -2311,20 +2973,18 @@ export const App: React.FC = () => {
         setLeftPanelOpen(!patch.layout.panelsCollapsed);
         setRightPanelOpen(!patch.layout.panelsCollapsed);
       }
+      if (patch.layout?.splitRatio !== undefined) {
+        const nextRatio = next.layout.splitRatio;
+        applyMultiPaneUpdate((prev) => ({ ...prev, splitRatio: nextRatio, version: prev.version + 1 }));
+      }
       if (patch.layout?.splitViewActive !== undefined || patch.layout?.splitSyncZoomPan !== undefined) {
-        const nextSc: SplitCompareState = {
-          ...splitCompareRef.current,
-          active: patch.layout?.splitViewActive ?? splitCompareRef.current.active,
-          linkZoomPan: patch.layout?.splitSyncZoomPan ?? splitCompareRef.current.linkZoomPan,
-        };
-        splitCompareRef.current = nextSc;
-        setSplitCompare(nextSc);
-        if (!nextSc.active) {
-          updateActiveSplitPane('primary');
-        }
+        updateSplitCompareRef.current({
+          ...(patch.layout?.splitViewActive !== undefined ? { active: patch.layout.splitViewActive } : {}),
+          ...(patch.layout?.splitSyncZoomPan !== undefined ? { linkZoomPan: patch.layout.splitSyncZoomPan } : {}),
+        });
       }
     },
-    [updateActiveSplitPane]
+    [applyMultiPaneUpdate]
   );
 
   const handleResetControlsDefaults = useCallback(() => {
@@ -2333,13 +2993,18 @@ export const App: React.FC = () => {
     setControlsModes(def);
     setLeftPanelOpen(true);
     setRightPanelOpen(true);
-    const nextSc: SplitCompareState = { ...splitCompareRef.current, active: false, linkZoomPan: true };
-    splitCompareRef.current = nextSc;
-    setSplitCompare(nextSc);
-    updateActiveSplitPane('primary');
-    savedZoomByPaneRef.current = { primary: null, compare: null };
+    const resolveDesc = (docId: string): PaneDocumentDescriptor | undefined => {
+      const found = sessionsRef.current.find((s) => s.doc.id === docId)?.doc;
+      return found ? toPaneDocDescriptor(found) : undefined;
+    };
+    const fallbackDesc = toPaneDocDescriptor(activeDocRef.current);
+    applyMultiPaneUpdate((prev) => {
+      let next = setMultiPaneLayout(prev, '1x1', resolveDesc, fallbackDesc, whiteboardRef.current.active);
+      next = updatePaneSyncOptions(next, { linkZoomPan: true }, { whiteboardActive: whiteboardRef.current.active });
+      return { ...next, splitRatio: def.layout.splitRatio };
+    });
     showToast('Controls & Modes reset to Laptop defaults');
-  }, [showToast, updateActiveSplitPane]);
+  }, [applyMultiPaneUpdate, showToast]);
 
   const handleImportControlsModes = useCallback(
     (next: ControlsModesState) => {
@@ -2347,18 +3012,12 @@ export const App: React.FC = () => {
       setControlsModes(next);
       setLeftPanelOpen(!next.layout.panelsCollapsed);
       setRightPanelOpen(!next.layout.panelsCollapsed);
-      const nextSc: SplitCompareState = {
-        ...splitCompareRef.current,
+      updateSplitCompareRef.current({
         active: next.layout.splitViewActive,
         linkZoomPan: next.layout.splitSyncZoomPan,
-      };
-      splitCompareRef.current = nextSc;
-      setSplitCompare(nextSc);
-      if (!nextSc.active) {
-        updateActiveSplitPane('primary');
-      }
+      });
     },
-    [updateActiveSplitPane]
+    []
   );
 
   // Sync panelsCollapsed when left/right sidebars are closed/opened individually
@@ -2470,12 +3129,12 @@ export const App: React.FC = () => {
 
   const handleRevealAllPins = useCallback(
     (revealed: boolean) => {
-      const targetId = whiteboard.active ? '__whiteboard__' : activeSlide.id;
+      const targetId = activeAnnotationScopeKeyRef.current;
       annotationStore.setAllPinsRevealed(targetId, revealed);
       setAnnotationsVersion((v) => v + 1);
       showToast(revealed ? 'All quiz pins revealed' : 'All quiz pins hidden');
     },
-    [annotationStore, whiteboard.active, activeSlide.id, showToast]
+    [annotationStore, showToast]
   );
 
   const handleCompleteCalibrationLine = useCallback(
@@ -2509,26 +3168,18 @@ export const App: React.FC = () => {
   // Global Mouse4 / Mouse5 / Middle Click prevention & customizable execution
   useEffect(() => {
     const executeAction = (action: MouseButtonAction) => {
-      const splitActive = splitCompareRef.current.active;
-      const pane = activeSplitPaneRef.current;
+      const mp = multiPaneRef.current;
       switch (action) {
         case 'nextSlide':
-          if (splitActive && pane === 'compare') {
-            updateSplitCompare({
-              compareSlideIndex: Math.min(
-                activeDocRef.current.slides.length - 1,
-                splitCompareRef.current.compareSlideIndex + 1
-              ),
-            });
+          if (mp.panes.length > 1) {
+            stepPaneSlideRelativeRef.current(mp.activePaneId, 1, false);
           } else {
             stepSlideRelativeRef.current(1);
           }
           break;
         case 'prevSlide':
-          if (splitActive && pane === 'compare') {
-            updateSplitCompare({
-              compareSlideIndex: Math.max(0, splitCompareRef.current.compareSlideIndex - 1),
-            });
+          if (mp.panes.length > 1) {
+            stepPaneSlideRelativeRef.current(mp.activePaneId, -1, false);
           } else {
             stepSlideRelativeRef.current(-1);
           }
@@ -2543,7 +3194,7 @@ export const App: React.FC = () => {
           toggleAllPanelsRef.current();
           break;
         case 'toggleSplitView':
-          updateSplitCompare({ active: !splitCompareRef.current.active });
+          updateSplitCompareRef.current({ active: mp.layout === '1x1' });
           break;
         case 'toggleQuickOverlay': {
           const nextEnabled = !controlsModesRef.current.smartBoard.quickOverlayEnabled;
@@ -2572,9 +3223,12 @@ export const App: React.FC = () => {
 
       if (e.type !== 'mousedown') return;
       const target = e.target instanceof Element ? e.target : null;
-      const paneAttr = target?.closest('[data-split-pane]')?.getAttribute('data-split-pane');
-      if (paneAttr === 'primary' || paneAttr === 'compare') {
-        updateActiveSplitPane(paneAttr);
+      const paneAttr = target?.closest('[data-pane-id],[data-split-pane]')?.getAttribute('data-pane-id')
+        ?? target?.closest('[data-split-pane]')?.getAttribute('data-split-pane');
+      if (paneAttr) {
+        const mappedId =
+          paneAttr === 'primary' ? 'pane-1' : paneAttr === 'compare' ? 'pane-2' : paneAttr;
+        applyMultiPaneUpdate((prev) => setActivePane(prev, mappedId));
       }
       if (
         document.querySelector('dialog[open]') ||
@@ -2596,7 +3250,7 @@ export const App: React.FC = () => {
       window.removeEventListener('mouseup', guardExtraButtons, true);
       window.removeEventListener('auxclick', guardExtraButtons, true);
     };
-  }, [showToast, updateActiveSplitPane, updateSplitCompare]);
+  }, [applyMultiPaneUpdate, showToast]);
 
   // Cine stack playback loop (CT/MRI slice stepping)
   useEffect(() => {
@@ -2873,6 +3527,9 @@ export const App: React.FC = () => {
         setSearchFocusTrigger((v) => v + 1);
         return;
       }
+      if (e.defaultPrevented) {
+        return;
+      }
       if (isEditableTarget(e.target)) {
         return;
       }
@@ -2911,17 +3568,18 @@ export const App: React.FC = () => {
 
       if (hit(e, 'undo')) {
         e.preventDefault();
+        const scopeKey = activeAnnotationScopeKeyRef.current;
         if (mode === 'edit') {
           handleUndo();
         } else if (presenterState.audienceConnected) {
-          if (annotationStore.canUndoForOwner('operator')) {
-            annotationStore.undoForOwner('operator');
+          if (annotationStore.canUndoForOwner('operator', scopeKey)) {
+            annotationStore.undoForOwner('operator', scopeKey);
             setAnnotationsVersion((v) => v + 1);
           } else {
             handleUndo();
           }
-        } else if (annotationStore.canUndo()) {
-          annotationStore.undo();
+        } else if (annotationStore.canUndo(scopeKey)) {
+          annotationStore.undo(scopeKey);
           setAnnotationsVersion((v) => v + 1);
         } else {
           handleUndo();
@@ -2930,17 +3588,18 @@ export const App: React.FC = () => {
       }
       if (hit(e, 'redo')) {
         e.preventDefault();
+        const scopeKey = activeAnnotationScopeKeyRef.current;
         if (mode === 'edit') {
           handleRedo();
         } else if (presenterState.audienceConnected) {
-          if (annotationStore.canRedoForOwner('operator')) {
-            annotationStore.redoForOwner('operator');
+          if (annotationStore.canRedoForOwner('operator', scopeKey)) {
+            annotationStore.redoForOwner('operator', scopeKey);
             setAnnotationsVersion((v) => v + 1);
           } else {
             handleRedo();
           }
-        } else if (annotationStore.canRedo()) {
-          annotationStore.redo();
+        } else if (annotationStore.canRedo(scopeKey)) {
+          annotationStore.redo(scopeKey);
           setAnnotationsVersion((v) => v + 1);
         } else {
           handleRedo();
@@ -3213,12 +3872,20 @@ export const App: React.FC = () => {
         // Slide navigation (Reading / Presenter / SmartBoard + clickers)
         if (hit(e, 'slideNext')) {
           e.preventDefault();
-          stepSlideRelative(1);
+          if (multiPaneRef.current.panes.length > 1) {
+            stepPaneSlideRelative(multiPaneRef.current.activePaneId, 1, false);
+          } else {
+            stepSlideRelative(1);
+          }
           return;
         }
         if (hit(e, 'slidePrev')) {
           e.preventDefault();
-          stepSlideRelative(-1);
+          if (multiPaneRef.current.panes.length > 1) {
+            stepPaneSlideRelative(multiPaneRef.current.activePaneId, -1, false);
+          } else {
+            stepSlideRelative(-1);
+          }
           return;
         }
         if (hit(e, 'slideFirst')) {
@@ -3392,9 +4059,9 @@ export const App: React.FC = () => {
         }
         if (hit(e, 'clearAnnotations')) {
           e.preventDefault();
-          annotationStore.clearSlide(whiteboard.active ? '__whiteboard__' : activeSlide.id);
+          annotationStore.clearSlide(activeAnnotationScopeKeyRef.current);
           setAnnotationsVersion((v) => v + 1);
-          showToast(whiteboard.active ? 'Cleared whiteboard ink' : 'Cleared slide annotations');
+          showToast(whiteboard.active ? 'Cleared whiteboard ink' : 'Cleared active pane annotations');
           return;
         }
 
@@ -3600,11 +4267,6 @@ export const App: React.FC = () => {
           ]);
           setActiveDocId(parsed.id);
           syncSessionSwitch(parsed, 0);
-          setViewport((vp) => {
-            const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
-            liveViewportLatestRef.current = next;
-            return next;
-          });
         } else if (mode === 'edit' && ['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif'].includes(ext)) {
           await handleInsertImageFile({
             filePath: '',
@@ -3643,11 +4305,6 @@ export const App: React.FC = () => {
           ]);
           setActiveDocId(parsed.id);
           syncSessionSwitch(parsed, 0);
-          setViewport((vp) => {
-            const next = fitSlide(vp.viewportWidth, vp.viewportHeight, parsed.slideWidth, parsed.slideHeight, 32);
-            liveViewportLatestRef.current = next;
-            return next;
-          });
           showToast(`Loaded DICOM ${parsed.slides.length} slice(s)`);
         } catch (err) {
           dicomDropFiles.clear();
@@ -3691,7 +4348,7 @@ export const App: React.FC = () => {
             slideIndices: indices,
             scaleFactor: opts.scaleFactor,
             includeAnnotations: opts.includeAnnotations,
-            annotationsBySlide: annotationStore.getVisibleAll(),
+            annotationsBySlide: mergePaneAnnotationsForExport(annotationStore.getVisibleAll(), activeDoc),
             visibleLayerIds,
             layout: opts.layout ?? 'standard',
             radiologyFilter,
@@ -3725,7 +4382,7 @@ export const App: React.FC = () => {
                 idx,
                 opts.format,
                 opts.scaleFactor,
-                opts.includeAnnotations ? annotationStore.getVisibleForSlide(slide.id) : undefined,
+                opts.includeAnnotations ? mergePaneAnnotationsForExport(annotationStore.getVisibleAll(), activeDoc)[slide.id] : undefined,
                 { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds }
               );
               if (window.slideflow) {
@@ -3793,11 +4450,6 @@ export const App: React.FC = () => {
           const found = sessions.find((s) => s.doc.id === id);
           if (found) {
             syncSessionSwitch(found.doc, found.activeSlideIndex);
-            setViewport((vp) => {
-              const next = fitSlide(vp.viewportWidth, vp.viewportHeight, found.doc.slideWidth, found.doc.slideHeight, 32);
-              liveViewportLatestRef.current = next;
-              return next;
-            });
           }
         }}
         onCloseDocTab={(id) => {
@@ -3805,6 +4457,7 @@ export const App: React.FC = () => {
           const closingSession = sessions.find((s) => s.doc.id === id);
           const remaining = sessions.filter((s) => s.doc.id !== id);
           setSessions(remaining);
+          pruneDocumentMediaStates(id);
           if (closingSession) {
             releaseDocRuntimeResources(closingSession.doc);
           } else {
@@ -3813,15 +4466,19 @@ export const App: React.FC = () => {
           if (closingSession?.doc.fileToken) {
             void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
           }
+          const fallbackDoc = remaining[0].doc;
+          applyMultiPaneUpdate((prev) =>
+            pruneClosedDocumentFromPanes(
+              prev,
+              id,
+              toPaneDocDescriptor(fallbackDoc),
+              whiteboardRef.current.active
+            )
+          );
           if (activeDocId === id) {
             const next = remaining[0];
             setActiveDocId(next.doc.id);
             syncSessionSwitch(next.doc, next.activeSlideIndex);
-            setViewport((vp) => {
-              const nextVp = fitSlide(vp.viewportWidth, vp.viewportHeight, next.doc.slideWidth, next.doc.slideHeight, 32);
-              liveViewportLatestRef.current = nextVp;
-              return nextVp;
-            });
           }
         }}
         onNewDeck={handleNewBlankDoc}
@@ -4102,7 +4759,7 @@ export const App: React.FC = () => {
         splitViewActive={splitCompare.active}
         onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
         onSwapSplitPanes={handleSwapSplitPanes}
-        onResetActivePaneZoom={handleResetActivePaneZoom}
+        onResetActivePaneZoom={() => handleResetActivePaneZoom(false)}
         onToggleZoomOverview={handleToggleZoomOverview}
         onClearQuickOverlay={handleClearQuickOverlay}
         onNotify={showToast}
@@ -4127,7 +4784,7 @@ export const App: React.FC = () => {
             onClearActiveLayer={handleClearActiveLayer}
             onBlockedLockedLayer={handleBlockedLockedLayer}
             mediaStates={mediaStates}
-            onMediaCommand={handleMediaCommand}
+            onMediaCommand={handlePaneMediaCommand}
             annotationSettings={annotationSettings}
             onChangeAnnotationSettings={handleChangeAnnotationSettings}
             onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -4234,20 +4891,31 @@ export const App: React.FC = () => {
             controlsModes={controlsModes}
             quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
             compareQuickOverlayStrokes={
-              quickInkBySlide[
-                (activeDoc.slides[Math.max(0, Math.min(activeDoc.slides.length - 1, splitCompare.compareSlideIndex))] ??
-                  activeSlide).id
-              ]
+              quickInkBySlide[secondaryPane.annotationScopeKey]
             }
             onAddQuickOverlayStroke={handleAddQuickOverlayStroke}
             activeSplitPane={activeSplitPane}
-            onPaneFocus={updateActiveSplitPane}
+            onPaneFocus={(p) => handleFocusPane(p === 'compare' ? secondaryPane.paneId : primaryPane.paneId)}
           />
         </div>
       ) : mode === 'smartboard' ? (
         <React.Suspense fallback={null}>
           <SmartBoardWorkspace
           doc={activeDoc}
+          allDocs={sessions.map((s) => s.doc)}
+          multiPane={multiPane}
+          getPaneViewport={getViewportForPane}
+          onFocusPane={handleFocusPane}
+          onPaneViewportChange={handlePaneViewportChange}
+          onPaneLiveViewportChange={handlePaneLiveViewportChange}
+          onSetMultiPaneLayout={handleSetMultiPaneLayout}
+          onToggleLinkZoomPan={handleToggleLinkZoomPan}
+          onUpdatePaneSyncOptions={handleUpdatePaneSyncOptions}
+          onPaneSelectSlide={handlePaneSelectSlide}
+          onPaneSelectDoc={handlePaneSelectDoc}
+          onClosePane={handleClosePane}
+          onResetPaneZoom={handleResetActivePaneZoom}
+          onPaneRadiologyChange={handlePaneRadiologyChange}
           slideIndex={activeSession.activeSlideIndex}
           renderer={renderer}
           viewport={viewport}
@@ -4262,7 +4930,7 @@ export const App: React.FC = () => {
           onClearActiveLayer={handleClearActiveLayer}
           onBlockedLockedLayer={handleBlockedLockedLayer}
           mediaStates={mediaStates}
-          onMediaCommand={handleMediaCommand}
+          onMediaCommand={handlePaneMediaCommand}
           annotationSettings={annotationSettings}
           onChangeAnnotationSettings={handleChangeAnnotationSettings}
           onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
@@ -4276,9 +4944,9 @@ export const App: React.FC = () => {
           gestureSettings={settings.gestures}
           onGestureAction={handleGestureAction}
           radiologyFilter={radiologyFilter}
-          onRadiologyFilterChange={setRadiologyFilter}
+          onRadiologyFilterChange={(f) => handlePaneRadiologyChange(activePane.paneId, { radiologyFilter: f })}
           dicomWindowLevel={dicomWindowLevel}
-          onDicomWindowLevelChange={setDicomWindowLevel}
+          onDicomWindowLevelChange={(wl) => handlePaneRadiologyChange(activePane.paneId, { dicomWindowLevel: wl })}
           dicomPrivacyMask={dicomPrivacyMask}
           onToggleDicomPrivacyMask={() => setDicomPrivacyMask((v) => !v)}
           onExportAnonymizedDicom={() => void handleExportAnonymizedDicom()}
@@ -4318,14 +4986,16 @@ export const App: React.FC = () => {
           onPatchControlsModes={handlePatchControlsModes}
           onResetControlsDefaults={handleResetControlsDefaults}
           onImportControlsModes={handleImportControlsModes}
-          quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
+          quickInkBySlide={quickInkBySlide}
+          quickOverlayStrokes={quickInkBySlide[activeAnnotationScopeKey]}
           onAddQuickOverlayStroke={(stroke) =>
-            handleAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : activeSlide.id, stroke)
+            handleAddQuickOverlayStroke(activeAnnotationScopeKey, stroke)
           }
+          onAddQuickOverlayStrokeForScope={handleAddQuickOverlayStroke}
           onClearQuickOverlay={handleClearQuickOverlay}
           onToggleZoomOverview={handleToggleZoomOverview}
-          onResetActivePaneZoom={handleResetActivePaneZoom}
-          onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
+          onResetActivePaneZoom={() => handleResetActivePaneZoom(false)}
+          onToggleSplitView={() => updateSplitCompare({ active: multiPane.layout === '1x1' })}
           onSwapSplitPanes={handleSwapSplitPanes}
           onNotify={showToast}
           />
@@ -4502,7 +5172,7 @@ export const App: React.FC = () => {
                 <ChevronLeft size={15} aria-hidden="true" />
               </button>
             )}
-            {mode !== 'edit' && (whiteboard.active || splitCompare.active) && (
+            {mode !== 'edit' && (whiteboard.active || multiPane.layout !== '1x1') && (
               <div
                 style={{
                   display: 'flex',
@@ -4558,90 +5228,150 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {splitCompare.active && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                {multiPane.layout !== '1x1' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap', position: 'relative' }}>
                     <span className="sf-badge sf-badge-emerald">
-                      {splitCompare.layout === '2x2' ? '2×2 Compare' : '1×2 Compare'}
+                      {multiPane.layout === '2x2' ? '2×2 Compare' : '1×2 Compare'}
                     </span>
                     <button
                       type="button"
-                      className={`sf-btn ${splitCompare.layout === '2x2' ? 'sf-btn-primary' : ''}`}
+                      className={`sf-btn ${multiPane.layout === '1x2' ? 'sf-btn-primary' : ''}`}
+                      aria-pressed={multiPane.layout === '1x2'}
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                      onClick={() =>
-                        updateSplitCompare({
-                          layout: splitCompare.layout === '2x2' ? '1x2' : '2x2',
-                          extraSlideIndices: splitCompare.extraSlideIndices ?? [
-                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 1)),
-                            Math.min(compareDoc.slides.length - 1, Math.max(0, splitCompare.compareSlideIndex + 2)),
-                          ],
-                        })
-                      }
-                      title="Toggle 1×2 Side-by-Side or 2×2 Clinical Quad Grid"
+                      onClick={() => handleSetMultiPaneLayout('1x2')}
+                      title="1×2 Side-by-Side Comparison"
                     >
-                      <span>{splitCompare.layout === '2x2' ? '2×2 Grid' : '1×2 Split'}</span>
+                      <Columns2 size={11} aria-hidden="true" />
+                      <span>1×2 Split</span>
                     </button>
-                    {sessions.length > 1 && (
-                      <select
-                        className="sf-select"
-                        aria-label="Compare document"
-                        value={compareDoc.id}
-                        onChange={(e) =>
-                          updateSplitCompare({
-                            compareDocId: e.target.value === activeDoc.id ? null : e.target.value,
-                            compareSlideIndex: 0,
-                          })
-                        }
-                        style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 145 }}
-                      >
-                        {sessions.map((s) => (
-                          <option key={s.doc.id} value={s.doc.id}>
-                            Doc: {s.doc.title}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <select
-                      className="sf-select"
-                      aria-label="Compare slide"
-                      value={Math.min(Math.max(0, compareDoc.slides.length - 1), splitCompare.compareSlideIndex)}
-                      onChange={(e) => updateSplitCompare({ compareSlideIndex: Number(e.target.value) })}
-                      style={{ height: 24, fontSize: 11, padding: '0 6px', maxWidth: 170 }}
-                    >
-                      {compareDoc.slides.map((s, idx) => (
-                        <option key={s.id} value={idx}>
-                          Compare: {idx + 1}. {s.title || `Slide ${idx + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                    {activeSlide.dicomMeta && compareDoc.slides.some((s) => Boolean(s.dicomMeta)) && (
-                      <button
-                        type="button"
-                        className={`sf-btn ${splitCompare.patientSpaceLock ? 'sf-btn-primary' : ''}`}
-                        aria-pressed={Boolean(splitCompare.patientSpaceLock)}
-                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                        onClick={() => updateSplitCompare({ patientSpaceLock: !splitCompare.patientSpaceLock })}
-                        title="Lock compare slice to nearest DICOM anatomical Z location"
-                      >
-                        <span>Z-Lock</span>
-                      </button>
-                    )}
                     <button
                       type="button"
-                      className={`sf-btn ${splitCompare.linkZoomPan ? 'sf-btn-primary' : ''}`}
-                      aria-pressed={splitCompare.linkZoomPan}
+                      className={`sf-btn ${multiPane.layout === '2x2' ? 'sf-btn-primary' : ''}`}
+                      aria-pressed={multiPane.layout === '2x2'}
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                      onClick={() => updateSplitCompare({ linkZoomPan: !splitCompare.linkZoomPan })}
-                      title="Sync Zoom & Pan across both Split View panes"
+                      onClick={() => handleSetMultiPaneLayout('2x2')}
+                      title="2×2 Four-Pane Interactive Grid"
                     >
-                      <Link2 size={11} aria-hidden="true" />
-                      <span>Sync Zoom/Pan</span>
+                      <Grid2x2 size={11} aria-hidden="true" />
+                      <span>2×2 Grid</span>
                     </button>
+                    <button
+                      type="button"
+                      className={`sf-btn ${multiPane.sync.linkZoomPan ? 'sf-btn-primary' : ''}`}
+                      aria-pressed={multiPane.sync.linkZoomPan}
+                      data-testid="multipane-link-toggle"
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={handleToggleLinkZoomPan}
+                      title="Link Zoom & Pan across visible panes (uncheck for Independent control)"
+                    >
+                      {multiPane.sync.linkZoomPan ? (
+                        <Link2 size={11} aria-hidden="true" />
+                      ) : (
+                        <Link2Off size={11} aria-hidden="true" />
+                      )}
+                      <span>
+                        {multiPane.sync.linkZoomPan
+                          ? multiPane.layout === '2x2'
+                            ? 'Link All 4'
+                            : 'Link 2 Panes'
+                          : 'Independent'}
+                      </span>
+                    </button>
+                    <div style={{ position: 'relative' }}>
+                      <button
+                        type="button"
+                        className={`sf-btn ${syncMenuOpen ? 'sf-btn-primary' : ''}`}
+                        aria-expanded={syncMenuOpen}
+                        data-testid="multipane-sync-menu-btn"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => setSyncMenuOpen((v) => !v)}
+                        title="Configure Multi-Pane Link & Sync Options"
+                      >
+                        <SlidersHorizontal size={11} aria-hidden="true" />
+                        <span>Sync Options</span>
+                      </button>
+                      {syncMenuOpen && (
+                        <div
+                          className="sf-popover sf-dialog-card"
+                          role="dialog"
+                          aria-label="Multi-Pane Sync Options"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          style={{
+                            position: 'absolute',
+                            top: 28,
+                            right: 0,
+                            minWidth: 230,
+                            padding: '10px 12px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                            zIndex: 60,
+                            boxShadow: 'var(--shadow-lg)',
+                          }}
+                        >
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={multiPane.sync.linkZoomPan}
+                              onChange={(e) => handleUpdatePaneSyncOptions({ linkZoomPan: e.target.checked })}
+                            />
+                            <span>Link Zoom / Pan</span>
+                          </label>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={multiPane.sync.linkAnnotations}
+                              onChange={(e) => handleUpdatePaneSyncOptions({ linkAnnotations: e.target.checked })}
+                            />
+                            <span>Link Annotations</span>
+                          </label>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={multiPane.sync.linkVideoPlayback}
+                              onChange={(e) => handleUpdatePaneSyncOptions({ linkVideoPlayback: e.target.checked })}
+                            />
+                            <span>Link Video Playback</span>
+                          </label>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={multiPane.sync.linkRadiology}
+                              onChange={(e) => handleUpdatePaneSyncOptions({ linkRadiology: e.target.checked })}
+                            />
+                            <span>Link Radiology W/L</span>
+                          </label>
+                          {sessions.some((s) => s.doc.slides.some((sl) => Boolean(sl.dicomMeta))) && (
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={multiPane.sync.patientSpaceLock}
+                                onChange={(e) => handleUpdatePaneSyncOptions({ patientSpaceLock: e.target.checked })}
+                              />
+                              <span>Z-Lock (Patient Space)</span>
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            className="sf-btn"
+                            style={{ height: 26, fontSize: 11, justifyContent: 'center', marginTop: 2 }}
+                            onClick={() => {
+                              handleResetActivePaneZoom(true);
+                              setSyncMenuOpen(false);
+                            }}
+                          >
+                            <RotateCcw size={11} aria-hidden="true" />
+                            <span>Reset All Panes</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
                       className="sf-btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                       onClick={handleSwapSplitPanes}
-                      title="Swap Left & Right Split Panes"
+                      title="Swap Primary Pane and Active Compare Pane"
                     >
                       <ArrowLeftRight size={11} aria-hidden="true" />
                       <span>Swap Panes</span>
@@ -4650,8 +5380,8 @@ export const App: React.FC = () => {
                       type="button"
                       className="sf-btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                      onClick={handleResetActivePaneZoom}
-                      title="Reset active Split Pane zoom to 1x fit"
+                      onClick={() => handleResetActivePaneZoom(false)}
+                      title="Reset active Pane zoom to 1x fit"
                     >
                       <RotateCcw size={11} aria-hidden="true" />
                       <span>Reset Pane Zoom</span>
@@ -4670,7 +5400,7 @@ export const App: React.FC = () => {
                       type="button"
                       className="sf-btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                      onClick={() => updateSplitCompare({ active: false })}
+                      onClick={() => handleSetMultiPaneLayout('1x1')}
                     >
                       <X size={11} aria-hidden="true" />
                       <span>Close Split</span>
@@ -4707,11 +5437,13 @@ export const App: React.FC = () => {
             <div
               ref={splitContainerRef}
               style={{
-                display: splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2' ? 'grid' : 'flex',
-                ...(splitCompare.active && mode !== 'edit' && splitCompare.layout === '2x2'
+                display:
+                  multiPane.panes.length > 1 && mode !== 'edit' && multiPane.layout === '2x2' ? 'grid' : 'flex',
+                ...(multiPane.panes.length > 1 && mode !== 'edit' && multiPane.layout === '2x2'
                   ? {
                       gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-                      gridTemplateRows: 'minmax(0, 1fr) minmax(0, 1fr)',
+                      gridTemplateRows:
+                        multiPane.panes.length > 2 ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
                       gap: 2,
                       background: 'var(--border-subtle)',
                     }
@@ -4721,129 +5453,30 @@ export const App: React.FC = () => {
                 position: 'relative',
               }}
             >
-              <div
-                data-split-pane="primary"
-                onPointerDownCapture={() => updateActiveSplitPane('primary')}
-                className={splitCompare.active && mode !== 'edit' && activeSplitPane === 'primary' ? 'sf-pane-active-ring' : undefined}
-                style={{
-                  flex: splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2' ? '0 0 auto' : 1,
-                  width:
-                    splitCompare.active && mode !== 'edit' && splitCompare.layout !== '2x2'
-                      ? `${controlsModes.layout.splitRatio * 100}%`
-                      : undefined,
-                  minWidth: 0,
-                  minHeight: 0,
-                  position: 'relative',
-                  display: 'flex',
-                }}
-              >
-                <SlideCanvas
-                  doc={activeDoc}
-                  slide={activeSlide}
-                  mode={mode}
-                  renderer={renderer}
-                  viewport={viewport}
-                  onViewportChange={handlePrimaryViewportChange}
-                  onLiveViewportChange={sendLiveViewportToAudience}
-                  annotations={visibleAnnotationsBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id] ?? []}
-                  annotationStore={annotationStore}
-                  annotationSettings={annotationSettings}
-                  onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
-                  onBlockedLockedLayer={handleBlockedLockedLayer}
-                  radiologyFilter={radiologyFilter}
-                  onRadiologyFilterChange={setRadiologyFilter}
-                  dicomWindowLevel={dicomWindowLevel}
-                  onDicomWindowLevelChange={setDicomWindowLevel}
-                  dicomPrivacyMask={dicomPrivacyMask}
-                  laserPoint={presenterState.laserPoint}
-                  spotlightPoint={presenterState.spotlightPoint}
-                  magnifierPoint={presenterState.magnifierPoint}
-                  onPointerActivity={handlePointerActivity}
-                  onNextSlide={() => stepSlideRelative(1)}
-                  onPrevSlide={() => stepSlideRelative(-1)}
-                  onJumpToSlide={(idx) => handleSelectSlide(idx, 'single')}
-                  onOpenExternalUrl={(url) => void window.slideflow?.openExternalSafe(url)}
-                  editTool={editTool}
-                  selectedElementIds={activeSession.selectedElementIds}
-                  onSelectElements={(ids) => updateActiveSession((s) => ({ ...s, selectedElementIds: ids }))}
-                  onCommitElementsChange={(nextElements, label) => {
-                    commitDocMutation(label, (doc) => ({
-                      ...doc,
-                      slides: doc.slides.map((s, idx) =>
-                        idx === activeSession.activeSlideIndex ? { ...s, elements: nextElements, dirty: true } : s
-                      ),
-                    }));
-                  }}
-                  onCompleteFreeform={(points, bounds) => {
-                    const freeform = createShapeElement(
-                      'freeform',
-                      bounds.x,
-                      bounds.y,
-                      bounds.width,
-                      bounds.height,
-                      activeDoc.theme.colors.accent1,
-                      activeDoc.theme.colors.dk1
-                    );
-                    freeform.customPoints = points;
-                    freeform.closed = true;
-                    insertElementOnActiveSlide(freeform, 'Draw Freeform Shape');
-                    setEditTool('select');
-                  }}
-                  gridSettings={settings.grid}
-                  smartBoardSettings={settings.smartBoard}
-                  gestureSettings={settings.gestures}
-                  onGestureAction={handleGestureAction}
-                  hideAnnotations={!annotationsVisible}
-                  whiteboard={whiteboard}
-                  cineScrollMode={cineScrollMode}
-                  calibratingRuler={calibratingRuler}
-                  onAnnotationAdded={(item) => {
-                    if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
-                      queueAnnotationDelta({
-                        kind: 'add',
-                        slideId: item.slideId,
-                        item,
-                        author: 'operator',
-                      });
-                    }
-                  }}
-                  onTogglePin={handleTogglePin}
-                  onCompleteCalibrationLine={handleCompleteCalibrationLine}
-                  onAdjustPointerSize={adjustPointerSize}
-                  onDiagnostics={settings.grid.showDiagnostics ? setDiagnostics : undefined}
-                  searchHighlight={searchHighlightForActiveSlide}
-                  controlsModes={controlsModes}
-                  onPaneFocus={() => updateActiveSplitPane('primary')}
-                  quickOverlayStrokes={quickInkBySlide[whiteboard.active ? '__whiteboard__' : activeSlide.id]}
-                  onAddQuickOverlayStroke={(stroke) =>
-                    handleAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : activeSlide.id, stroke)
-                  }
-                  canPrevSlide={activeSession.activeSlideIndex > 0 || settings.navigation.wrapAround}
-                  canNextSlide={
-                    activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
-                  }
-                  mediaStates={mediaStates}
-                  onMediaCommand={handleMediaCommand}
-                />
-              </div>
+              {(mode === 'edit' ? [multiPane.panes[0]] : multiPane.panes).map((pane, idx, list) => {
+                const isPrimarySlot = idx === 0;
+                const comparisonActive = list.length > 1 && mode !== 'edit';
+                const isSplit1x2 = comparisonActive && multiPane.layout === '1x2';
+                const paneDoc = sessionsMap.get(pane.documentId)?.doc ?? activeDoc;
+                const paneSlideIdx = Math.max(0, Math.min(Math.max(0, paneDoc.slides.length - 1), pane.slideIndex));
+                const paneSlide = paneDoc.slides[paneSlideIdx] ?? activeSlide;
+                const paneVp = paneViewports[pane.paneId] ?? viewport;
+                const isActive = multiPane.activePaneId === pane.paneId;
+                const effRad = multiPane.sync.linkRadiology
+                  ? radiologyFilter
+                  : pane.radiologyFilter ?? radiologyFilter;
+                const effWl = multiPane.sync.linkRadiology
+                  ? dicomWindowLevel
+                  : pane.dicomWindowLevel !== undefined
+                  ? pane.dicomWindowLevel
+                  : dicomWindowLevel;
+                const effMask = multiPane.sync.linkRadiology
+                  ? dicomPrivacyMask
+                  : pane.dicomPrivacyMask ?? dicomPrivacyMask;
 
-              {splitCompare.active && mode !== 'edit' && (() => {
-                const compareIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
-                const compareSlide = compareDoc.slides[compareIdx] ?? activeSlide;
-                const isQuad = splitCompare.layout === '2x2';
-                const extraIdxA = Math.max(
-                  0,
-                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[0] ?? compareIdx)
-                );
-                const extraIdxB = Math.max(
-                  0,
-                  Math.min(compareDoc.slides.length - 1, splitCompare.extraSlideIndices?.[1] ?? compareIdx)
-                );
-                const extraSlideA = compareDoc.slides[extraIdxA] ?? compareSlide;
-                const extraSlideB = compareDoc.slides[extraIdxB] ?? compareSlide;
                 return (
-                  <>
-                    {!isQuad && (
+                  <React.Fragment key={pane.paneId}>
+                    {isSplit1x2 && idx === 1 && (
                       <PanelResizer
                         className="sf-split-resizer"
                         touchExpanded={controlsModes.smartBoard.largeTouchUi}
@@ -4853,60 +5486,207 @@ export const App: React.FC = () => {
                           const rect = splitContainerRef.current?.getBoundingClientRect();
                           const totalW = rect?.width || 1000;
                           const deltaRatio = dx / Math.max(240, totalW);
-                          setControlsModes((prev) =>
-                            patchControlsModes(prev, {
-                              layout: {
-                                splitRatio: Math.max(0.2, Math.min(0.8, prev.layout.splitRatio + deltaRatio)),
-                              },
-                            })
+                          const nextRatio = Math.max(
+                            0.2,
+                            Math.min(0.8, multiPaneRef.current.splitRatio + deltaRatio)
                           );
+                          handlePatchControlsModes({ layout: { splitRatio: nextRatio } });
                         }}
                         onReset={() => handlePatchControlsModes({ layout: { splitRatio: 0.5 } })}
                       />
                     )}
                     <div
-                      data-split-pane="compare"
-                      onPointerDownCapture={() => updateActiveSplitPane('compare')}
-                      className={activeSplitPane === 'compare' ? 'sf-pane-active-ring' : undefined}
+                      data-split-pane={isPrimarySlot ? 'primary' : idx === 1 ? 'compare' : pane.paneId}
+                      data-pane-id={pane.paneId}
+                      data-pane-active={isActive ? 'true' : 'false'}
+                      onPointerDownCapture={() => handleFocusPane(pane.paneId)}
+                      className={comparisonActive && isActive ? 'sf-pane-active-ring' : undefined}
                       style={{
-                        flex: 1,
+                        flex: isSplit1x2 && idx === 0 ? '0 0 auto' : 1,
+                        width: isSplit1x2 && idx === 0 ? `${multiPane.splitRatio * 100}%` : undefined,
                         minWidth: 0,
                         minHeight: 0,
                         position: 'relative',
                         display: 'flex',
-                        borderLeft: isQuad ? undefined : '1px solid var(--border-strong)',
+                        borderLeft:
+                          isSplit1x2 && idx > 0 ? '1px solid var(--border-strong)' : undefined,
                       }}
                     >
-                      <div
-                        className="sf-hud-pill sf-tabular"
-                        style={{
-                          position: 'absolute',
-                          left: 10,
-                          top: 10,
-                          zIndex: 15,
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        {compareDoc.id !== activeDoc.id ? `${compareDoc.title} · ` : ''}Compare: {compareIdx + 1}
-                      </div>
+                      {comparisonActive && (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          style={{
+                            position: 'absolute',
+                            left: 8,
+                            top: 8,
+                            right: 8,
+                            zIndex: 18,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            flexWrap: 'wrap',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <div
+                            className="sf-hud-pill sf-tabular"
+                            style={{
+                              pointerEvents: 'auto',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '2px 6px',
+                              fontSize: 11,
+                              borderColor: isActive ? 'var(--accent-primary)' : undefined,
+                            }}
+                          >
+                            <span>P{idx + 1}</span>
+                            {sessions.length > 1 && (
+                              <select
+                                className="sf-select"
+                                aria-label={`Pane ${idx + 1} document`}
+                                value={paneDoc.id}
+                                onChange={(e) => handlePaneSelectDoc(pane.paneId, e.target.value)}
+                                style={{ height: 20, fontSize: 10.5, padding: '0 4px', maxWidth: 115 }}
+                              >
+                                {sessions.map((s) => (
+                                  <option key={s.doc.id} value={s.doc.id}>
+                                    {s.doc.title}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <select
+                              className="sf-select"
+                              aria-label={`Pane ${idx + 1} slide`}
+                              value={paneSlideIdx}
+                              onChange={(e) => handlePaneSelectSlide(pane.paneId, Number(e.target.value))}
+                              style={{ height: 20, fontSize: 10.5, padding: '0 4px', maxWidth: 135 }}
+                            >
+                              {paneDoc.slides.map((s, sIdx) => (
+                                <option key={s.id} value={sIdx}>
+                                  {sIdx + 1}. {s.title || `Slide ${sIdx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              aria-label={`Fit Pane ${idx + 1} zoom`}
+                              onClick={() => {
+                                handleFocusPane(pane.paneId);
+                                const next = applyMultiPaneUpdate((prev) =>
+                                  resetPaneViewport(
+                                    prev,
+                                    pane.paneId,
+                                    (docId) => {
+                                      const d = resolveDocFromRef(docId);
+                                      return { width: d.slideWidth, height: d.slideHeight };
+                                    },
+                                    false
+                                  )
+                                );
+                                const p0 = next.panes[0];
+                                if (p0) sendLiveViewportToAudience(getViewportForPane(p0));
+                              }}
+                              style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                              title="Fit pane to 1x"
+                            >
+                              Fit
+                            </button>
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              aria-label={`Close Pane ${idx + 1}`}
+                              onClick={() => handleClosePane(pane.paneId)}
+                              style={{ height: 20, padding: '0 4px', fontSize: 10 }}
+                              title={`Close Pane ${idx + 1}`}
+                            >
+                              <X size={10} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <SlideCanvas
-                        doc={compareDoc}
-                        slide={compareSlide}
-                        mode="reading"
+                        doc={paneDoc}
+                        slide={paneSlide}
+                        mode={isPrimarySlot ? mode : 'reading'}
+                        paneId={pane.paneId}
+                        annotationScopeKey={pane.annotationScopeKey}
                         renderer={renderer}
-                        viewport={compareViewport}
-                        onViewportChange={handleCompareViewportChange}
-                        annotations={visibleAnnotationsBySlide[compareSlide.id] ?? []}
+                        viewport={paneVp}
+                        onViewportChange={(nextVp) => handlePaneViewportChange(pane.paneId, nextVp)}
+                        onLiveViewportChange={(nextVp) => handlePaneLiveViewportChange(pane.paneId, nextVp)}
+                        annotations={visibleAnnotationsBySlide[pane.annotationScopeKey] ?? []}
                         annotationStore={annotationStore}
                         annotationSettings={annotationSettings}
                         onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
                         onBlockedLockedLayer={handleBlockedLockedLayer}
-                        radiologyFilter={radiologyFilter}
-                        dicomWindowLevel={dicomWindowLevel}
-                        onDicomWindowLevelChange={setDicomWindowLevel}
-                        dicomPrivacyMask={dicomPrivacyMask}
+                        radiologyFilter={effRad}
+                        onRadiologyFilterChange={(f) =>
+                          handlePaneRadiologyChange(pane.paneId, { radiologyFilter: f })
+                        }
+                        dicomWindowLevel={effWl}
+                        onDicomWindowLevelChange={(wl) =>
+                          handlePaneRadiologyChange(pane.paneId, { dicomWindowLevel: wl })
+                        }
+                        dicomPrivacyMask={effMask}
+                        laserPoint={isPrimarySlot ? presenterState.laserPoint : undefined}
+                        spotlightPoint={isPrimarySlot ? presenterState.spotlightPoint : undefined}
+                        magnifierPoint={isPrimarySlot ? presenterState.magnifierPoint : undefined}
+                        onPointerActivity={handlePointerActivity}
+                        onNextSlide={() => stepPaneSlideRelative(pane.paneId, 1)}
+                        onPrevSlide={() => stepPaneSlideRelative(pane.paneId, -1)}
+                        onJumpToSlide={(sIdx) => handlePaneSelectSlide(pane.paneId, sIdx)}
+                        onOpenExternalUrl={(url) => void window.slideflow?.openExternalSafe(url)}
+                        editTool={isPrimarySlot ? editTool : undefined}
+                        selectedElementIds={isPrimarySlot ? activeSession.selectedElementIds : undefined}
+                        onSelectElements={
+                          isPrimarySlot
+                            ? (ids) => updateActiveSession((s) => ({ ...s, selectedElementIds: ids }))
+                            : undefined
+                        }
+                        onCommitElementsChange={
+                          isPrimarySlot
+                            ? (nextElements, label) => {
+                                commitDocMutation(label, (doc) => ({
+                                  ...doc,
+                                  slides: doc.slides.map((s, sIdx) =>
+                                    sIdx === activeSession.activeSlideIndex
+                                      ? { ...s, elements: nextElements, dirty: true }
+                                      : s
+                                  ),
+                                }));
+                              }
+                            : undefined
+                        }
+                        onCompleteFreeform={
+                          isPrimarySlot
+                            ? (points, bounds) => {
+                                const freeform = createShapeElement(
+                                  'freeform',
+                                  bounds.x,
+                                  bounds.y,
+                                  bounds.width,
+                                  bounds.height,
+                                  activeDoc.theme.colors.accent1,
+                                  activeDoc.theme.colors.dk1
+                                );
+                                freeform.customPoints = points;
+                                freeform.closed = true;
+                                insertElementOnActiveSlide(freeform, 'Draw Freeform Shape');
+                                setEditTool('select');
+                              }
+                            : undefined
+                        }
+                        gridSettings={isPrimarySlot ? settings.grid : undefined}
+                        smartBoardSettings={settings.smartBoard}
+                        gestureSettings={settings.gestures}
+                        onGestureAction={handleGestureAction}
                         hideAnnotations={!annotationsVisible}
+                        whiteboard={isPrimarySlot ? whiteboard : undefined}
                         cineScrollMode={cineScrollMode}
+                        calibratingRuler={isPrimarySlot ? calibratingRuler : undefined}
                         onAnnotationAdded={(item) => {
                           if (annotationStore.isLayerVisible(item.layerId ?? 'live-ink')) {
                             queueAnnotationDelta({
@@ -4918,102 +5698,38 @@ export const App: React.FC = () => {
                           }
                         }}
                         onTogglePin={handleTogglePin}
-                        onNextSlide={() =>
-                          updateSplitCompare({
-                            compareSlideIndex: Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex + 1),
-                          })
+                        onCompleteCalibrationLine={
+                          isPrimarySlot ? handleCompleteCalibrationLine : undefined
                         }
-                        onPrevSlide={() =>
-                          updateSplitCompare({
-                            compareSlideIndex: Math.max(0, splitCompare.compareSlideIndex - 1),
-                          })
+                        onAdjustPointerSize={isPrimarySlot ? adjustPointerSize : undefined}
+                        onDiagnostics={
+                          isPrimarySlot && settings.grid.showDiagnostics ? setDiagnostics : undefined
                         }
-                        smartBoardSettings={settings.smartBoard}
-                        gestureSettings={settings.gestures}
-                        onGestureAction={handleGestureAction}
+                        searchHighlight={
+                          isPrimarySlot && paneDoc.id === activeDoc.id
+                            ? searchHighlightForActiveSlide
+                            : undefined
+                        }
                         controlsModes={controlsModes}
-                        onPaneFocus={() => updateActiveSplitPane('compare')}
-                        quickOverlayStrokes={quickInkBySlide[compareSlide.id]}
-                        onAddQuickOverlayStroke={(stroke) => handleAddQuickOverlayStroke(compareSlide.id, stroke)}
-                        canPrevSlide={compareIdx > 0}
+                        onPaneFocus={() => handleFocusPane(pane.paneId)}
+                        quickOverlayStrokes={quickInkBySlide[pane.annotationScopeKey]}
+                        onAddQuickOverlayStroke={(stroke) =>
+                          handleAddQuickOverlayStroke(pane.annotationScopeKey, stroke)
+                        }
+                        canPrevSlide={
+                          paneSlideIdx > 0 || (isPrimarySlot && settings.navigation.wrapAround)
+                        }
+                        canNextSlide={
+                          paneSlideIdx < paneDoc.slides.length - 1 ||
+                          (isPrimarySlot && settings.navigation.wrapAround)
+                        }
                         mediaStates={mediaStates}
-                        onMediaCommand={handleMediaCommand}
-                        canNextSlide={compareIdx < compareDoc.slides.length - 1}
+                        onMediaCommand={handlePaneMediaCommand}
                       />
                     </div>
-                    {isQuad && (
-                      <>
-                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
-                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
-                            <select
-                              className="sf-select"
-                              aria-label="Quad pane 3 slide"
-                              value={extraIdxA}
-                              onChange={(e) =>
-                                updateSplitCompare({ extraSlideIndices: [Number(e.target.value), extraIdxB] })
-                              }
-                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
-                            >
-                              {compareDoc.slides.map((s, idx) => (
-                                <option key={s.id} value={idx}>
-                                  Pane 3: {idx + 1}. {s.title || `Slide ${idx + 1}`}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <SlideCanvas
-                            doc={compareDoc}
-                            slide={extraSlideA}
-                            mode="reading"
-                            renderer={renderer}
-                            viewport={compareViewport}
-                            onViewportChange={handleCompareViewportChange}
-                            annotations={visibleAnnotationsBySlide[extraSlideA.id] ?? []}
-                            radiologyFilter={radiologyFilter}
-                            dicomWindowLevel={dicomWindowLevel}
-                            dicomPrivacyMask={dicomPrivacyMask}
-                            hideAnnotations={!annotationsVisible}
-                            readOnly
-                          />
-                        </div>
-                        <div style={{ minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}>
-                          <div style={{ position: 'absolute', left: 8, top: 8, zIndex: 15 }}>
-                            <select
-                              className="sf-select"
-                              aria-label="Quad pane 4 slide"
-                              value={extraIdxB}
-                              onChange={(e) =>
-                                updateSplitCompare({ extraSlideIndices: [extraIdxA, Number(e.target.value)] })
-                              }
-                              style={{ height: 22, fontSize: 11, padding: '0 6px' }}
-                            >
-                              {compareDoc.slides.map((s, idx) => (
-                                <option key={s.id} value={idx}>
-                                  Pane 4: {idx + 1}. {s.title || `Slide ${idx + 1}`}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <SlideCanvas
-                            doc={compareDoc}
-                            slide={extraSlideB}
-                            mode="reading"
-                            renderer={renderer}
-                            viewport={compareViewport}
-                            onViewportChange={handleCompareViewportChange}
-                            annotations={visibleAnnotationsBySlide[extraSlideB.id] ?? []}
-                            radiologyFilter={radiologyFilter}
-                            dicomWindowLevel={dicomWindowLevel}
-                            dicomPrivacyMask={dicomPrivacyMask}
-                            hideAnnotations={!annotationsVisible}
-                            readOnly
-                          />
-                        </div>
-                      </>
-                    )}
-                  </>
+                  </React.Fragment>
                 );
-              })()}
+              })}
             </div>
             )}
 
@@ -5092,51 +5808,30 @@ export const App: React.FC = () => {
 
             {/* Optional Ergonomic Dockable Quick Dock (default OFF) */}
             {mode !== 'edit' && controlsModes.smartBoard.quickDockEnabled && (() => {
-              const cmpIdx = Math.max(0, Math.min(compareDoc.slides.length - 1, splitCompare.compareSlideIndex));
-              const isCmpActive = splitCompare.active && activeSplitPane === 'compare';
-              const targetInkSlideId = isCmpActive
-                ? compareDoc.slides[cmpIdx]?.id ?? activeSlide.id
-                : whiteboard.active
-                ? '__whiteboard__'
-                : activeSlide.id;
+              const dockDoc = sessionsMap.get(activePane.documentId)?.doc ?? activeDoc;
+              const targetInkScope = activePane.annotationScopeKey;
               return (
                 <QuickSmartBoardDock
                   position={controlsModes.smartBoard.quickDockPosition}
                   freePos={controlsModes.smartBoard.quickDockFreePos}
                   panelsCollapsed={panelsHidden}
-                  splitViewActive={splitCompare.active}
+                  splitViewActive={multiPane.layout !== '1x1'}
                   quickOverlayEnabled={controlsModes.smartBoard.quickOverlayEnabled}
                   quickOverlayMode={controlsModes.smartBoard.quickOverlayMode}
-                  hasQuickInk={(quickInkBySlide[targetInkSlideId]?.length ?? 0) > 0}
+                  hasQuickInk={(quickInkBySlide[targetInkScope]?.length ?? 0) > 0}
                   canPrevSlide={
-                    isCmpActive
-                      ? cmpIdx > 0
-                      : activeSession.activeSlideIndex > 0 || settings.navigation.wrapAround
+                    activePane.slideIndex > 0 ||
+                    (activePane.paneId === primaryPane.paneId && settings.navigation.wrapAround)
                   }
                   canNextSlide={
-                    isCmpActive
-                      ? cmpIdx < compareDoc.slides.length - 1
-                      : activeSession.activeSlideIndex < activeDoc.slides.length - 1 || settings.navigation.wrapAround
+                    activePane.slideIndex < dockDoc.slides.length - 1 ||
+                    (activePane.paneId === primaryPane.paneId && settings.navigation.wrapAround)
                   }
-                  onPrevSlide={() => {
-                    if (isCmpActive) {
-                      updateSplitCompare({ compareSlideIndex: Math.max(0, cmpIdx - 1) });
-                    } else {
-                      stepSlideRelative(-1);
-                    }
-                  }}
-                  onNextSlide={() => {
-                    if (isCmpActive) {
-                      updateSplitCompare({
-                        compareSlideIndex: Math.min(compareDoc.slides.length - 1, cmpIdx + 1),
-                      });
-                    } else {
-                      stepSlideRelative(1);
-                    }
-                  }}
+                  onPrevSlide={() => stepPaneSlideRelative(activePane.paneId, -1, false)}
+                  onNextSlide={() => stepPaneSlideRelative(activePane.paneId, 1, false)}
                   onToggleZoomOverview={handleToggleZoomOverview}
                   onToggleCollapsePanels={toggleAllPanels}
-                  onToggleSplitView={() => updateSplitCompare({ active: !splitCompare.active })}
+                  onToggleSplitView={() => updateSplitCompare({ active: multiPane.layout === '1x1' })}
                   onCycleQuickOverlayMode={() => {
                     const order: QuickOverlayMode[] = ['laser', 'pen', 'highlighter'];
                     const idx = order.indexOf(controlsModes.smartBoard.quickOverlayMode);
@@ -5164,32 +5859,32 @@ export const App: React.FC = () => {
                 onChange={handleChangeAnnotationSettings}
                 canUndo={
                   presenterState.audienceConnected
-                    ? annotationStore.canUndoForOwner('operator')
-                    : annotationStore.canUndo()
+                    ? annotationStore.canUndoForOwner('operator', activeAnnotationScopeKey)
+                    : annotationStore.canUndo(activeAnnotationScopeKey)
                 }
                 canRedo={
                   presenterState.audienceConnected
-                    ? annotationStore.canRedoForOwner('operator')
-                    : annotationStore.canRedo()
+                    ? annotationStore.canRedoForOwner('operator', activeAnnotationScopeKey)
+                    : annotationStore.canRedo(activeAnnotationScopeKey)
                 }
                 onUndo={() => {
                   if (presenterState.audienceConnected) {
-                    annotationStore.undoForOwner('operator');
+                    annotationStore.undoForOwner('operator', activeAnnotationScopeKey);
                   } else {
-                    annotationStore.undo();
+                    annotationStore.undo(activeAnnotationScopeKey);
                   }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onRedo={() => {
                   if (presenterState.audienceConnected) {
-                    annotationStore.redoForOwner('operator');
+                    annotationStore.redoForOwner('operator', activeAnnotationScopeKey);
                   } else {
-                    annotationStore.redo();
+                    annotationStore.redo(activeAnnotationScopeKey);
                   }
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 onClearSlide={() => {
-                  annotationStore.clearSlide(whiteboard.active ? '__whiteboard__' : activeSlide.id);
+                  annotationStore.clearSlide(activeAnnotationScopeKey);
                   setAnnotationsVersion((v) => v + 1);
                 }}
                 smartBoardSettings={settings.smartBoard}

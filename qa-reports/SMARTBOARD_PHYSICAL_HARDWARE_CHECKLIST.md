@@ -61,3 +61,9 @@ Execute this checklist onsite when connected to the physical Smart Board & Lectu
 | HW-5 | Audio Output Over Venue HDMI / Conference Speakers | Embedded `.wav` / `.mp4` ultrasound audio plays cleanly through projector/room audio with Presenter mute/volume control | `HARDWARE-BLOCKED` (requires physical speaker/HDMI audio route) |
 | HW-6 | Smart Board Resolution & HIDPI Scaling (`1920x1080` / `3840x2160` 4K Touch Panel) | Toolbar targets meet 44px/52px touch hit areas without clipping Reach Dock or DICOM W/L strip | `HARDWARE-BLOCKED` (requires physical 4K/1080p IFP panel) |
 | HW-7 | Continuous 2-Hour Windows Lecture Soak Under Physical Smart Board (`Run-SlideFlow-SmartBoard-Diagnostics.bat`) | Zero freezes `>= 2.5s` (or full Flight Recorder + ETW/Windows Event Log capture `App Hang 1002` / `Display 4101` / `Resource 2004` inside `SlideFlow-SmartBoard-Diagnostics-*.zip` if any stall occurs) | `HARDWARE-BLOCKED` (requires 2-hour live physical lecture session) |
+
+## Multi-pane & video items (Workstream B) — to verify on the real board
+- [ ] 1×2 and 2×2: touch a pane focuses it; pinch/pan each pane independently; Link/Independent toggle.
+- [ ] Pen/highlighter/eraser/undo affect only the touched pane when Link Annotations is off.
+- [ ] Two-finger swipe over video steps frames; continuous scrub; no accidental slide change.
+- [ ] Audience mirror shows the full layout; reconnect does not drop to a single slide.

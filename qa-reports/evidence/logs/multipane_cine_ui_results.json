@@ -1,0 +1,97 @@
+{
+  "executedAt": "2026-12-09T17:56:14.895Z",
+  "appVersion": "2.1.1-beta.1",
+  "summary": {
+    "passed": 5,
+    "total": 5,
+    "allPassed": true
+  },
+  "videoFixtures": [
+    {
+      "fileName": "cine_cfr_24fps.webm",
+      "filePath": "cine_cfr_24fps.webm",
+      "fps": 24,
+      "durationSec": 2,
+      "sizeBytes": 14274,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "24/1",
+      "avgFrameRate": "24/1",
+      "packetCount": 48
+    },
+    {
+      "fileName": "cine_cfr_30fps.webm",
+      "filePath": "cine_cfr_30fps.webm",
+      "fps": 30,
+      "durationSec": 2,
+      "sizeBytes": 17623,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "30/1",
+      "avgFrameRate": "30/1",
+      "packetCount": 60
+    },
+    {
+      "fileName": "cine_cfr_60fps.webm",
+      "filePath": "cine_cfr_60fps.webm",
+      "fps": 60,
+      "durationSec": 1,
+      "sizeBytes": 17614,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "60/1",
+      "avgFrameRate": "60/1",
+      "packetCount": 60
+    }
+  ],
+  "workflows": {
+    "W1_MultiPane_Indep_Linked_Swap_Retained": {
+      "status": "PASS",
+      "p1ZoomIndep": 1.287,
+      "p3ZoomRetained": 1.287,
+      "pane3DocId": "doc_mxgfiw6d_29_ohbg",
+      "shot": "qa-reports/evidence/screenshots/multipane_w1_2x2_crossdoc.png"
+    },
+    "W2_DuplicateSlide_Annotation_Eraser_Undo_Isolation": {
+      "status": "PASS",
+      "scope1": "pane::pane-1::doc_mxgfiw3k_1s_e8st::slide_mxgfiw3h_17_hd9u",
+      "scope2": "pane::pane-2::doc_mxgfiw3k_1s_e8st::slide_mxgfiw3h_17_hd9u",
+      "linkedCanonicalScope": "slide_mxgfiw3h_17_hd9u"
+    },
+    "W3_Audience_MultiPane_Mirror_And_Reconnect": {
+      "status": "PASS",
+      "aud2x2PaneCount": 4,
+      "aud1x2PaneCount": 2,
+      "reconnectInfo": {
+        "layoutAttr": "2x2",
+        "paneCount": 4,
+        "p3DocId": "doc_mxgfiw6d_29_ohbg"
+      },
+      "shot": "qa-reports/evidence/screenshots/multipane_w3_audience_2x2.png"
+    },
+    "W4_RealVideo_PixelVerified_Frame_Cine": {
+      "status": "PASS",
+      "t0": 0,
+      "t1": 0.033333,
+      "t2": 0.066666,
+      "tBack": 0.033333,
+      "t5": 0.199999,
+      "delta24": 0.0404,
+      "hashChangedEveryStep": true,
+      "shot": "qa-reports/evidence/screenshots/multipane_w4_video_cine.png"
+    },
+    "W5_SharedBlobUrl_And_LinkedVideo_Cleanup": {
+      "status": "PASS",
+      "initialSharedBlobCount": 1,
+      "sharedSameSrc": true,
+      "unlinkedT2Preserved": 0.452333,
+      "linkedT2AdvancedTo": 0.619,
+      "afterCloseBlobCount": 0
+    }
+  },
+  "rendererExceptions": [],
+  "rendererConsoleErrors": []
+}

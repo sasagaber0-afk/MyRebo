@@ -13,7 +13,15 @@ import {
   type SlideModel,
   type TextElement,
 } from '@shared/documentModel';
-import type { MediaControlCommand, MediaPlaybackState } from '@shared/mediaPlayback';
+import {
+  resolveMediaStateForPane,
+  type MediaControlCommand,
+  type MediaPlaybackState,
+} from '@shared/mediaPlayback';
+import {
+  findPrimaryVideoElement,
+  resolvePaneContentKind,
+} from '@shared/multiPane';
 import {
   formatDicomOverlayText,
   resolveDicomBurnInWarning,
@@ -162,6 +170,8 @@ interface SlideCanvasProps {
   readOnly?: boolean;
   controlsModes?: ControlsModesState;
   onPaneFocus?: () => void;
+  paneId?: string;
+  annotationScopeKey?: string;
   quickOverlayStrokes?: QuickInkStroke[];
   onAddQuickOverlayStroke?: (stroke: QuickInkStroke) => void;
   canPrevSlide?: boolean;
@@ -261,6 +271,7 @@ type DragMode =
       initDicomWc?: number;
     }
   | { kind: 'sliceScrub'; lastY: number; accDy: number }
+  | { kind: 'videoScrub'; elementId: string; lastX: number; accDx: number }
   | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
   | {
       kind: 'move';
@@ -352,6 +363,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   readOnly = false,
   controlsModes,
   onPaneFocus,
+  paneId,
+  annotationScopeKey,
   quickOverlayStrokes,
   onAddQuickOverlayStroke,
   canPrevSlide,
@@ -359,7 +372,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   mediaStates,
   onMediaCommand,
 }) => {
-  const effectiveSlideId = whiteboard?.active ? '__whiteboard__' : slide.id;
+  const effectiveSlideId = annotationScopeKey ?? (whiteboard?.active ? '__whiteboard__' : slide.id);
+  const gestureScopeKeyRef = useRef<string>(effectiveSlideId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -372,6 +386,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [sliceScrubHud, setSliceScrubHud] = useState(false);
   const [mediaDurations, setMediaDurations] = useState<Record<string, number>>({});
   const [mediaLocalTimes, setMediaLocalTimes] = useState<Record<string, number>>({});
+  const [detectedVideoFps, setDetectedVideoFps] = useState<Record<string, { fps: number; vfr: boolean }>>({});
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [livePreviewElements, setLivePreviewElements] = useState<SlideElement[] | null>(null);
   const [liveAnnotation, setLiveAnnotation] = useState<AnnotationItem | null>(null);
@@ -1126,6 +1141,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     }
   }, [doc.id]);
 
+  useEffect(() => {
+    angleDraftRef.current = null;
+    cobbDraftRef.current = null;
+    polyDraftRef.current = null;
+    setSelectedAnnIds([]);
+    setTextAnnotationPrompt(null);
+  }, [effectiveSlideId]);
+
   // Subscribe to async DICOM slice restoration / Audience sync readiness & trigger on-demand reload on cache miss
   useEffect(() => {
     if (doc.sourceFormat !== 'dicom' || !slide.dicomMeta || whiteboard?.active) return;
@@ -1671,6 +1694,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (mode === 'audience' && readOnly) return;
       onPaneFocusRef.current?.();
+      if (dragRef.current.kind === 'none') {
+        gestureScopeKeyRef.current = effectiveSlideId;
+      }
 
       const cm = controlsModes;
       if (cm) {
@@ -1862,8 +1888,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
       if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'sliceScrub') {
         safeSetPointerCapture(e.currentTarget, e.pointerId);
-        dragRef.current = { kind: 'sliceScrub', lastY: screen.y, accDy: 0 };
-        setSliceScrubHud(true);
+        const contentKind = resolvePaneContentKind(doc, slide, whiteboard);
+        const primaryVideo = contentKind === 'video' ? findPrimaryVideoElement(doc, slide) : null;
+        if (primaryVideo && onMediaCommand && (effGestureSettings.videoContinuousScrubEnabled ?? true)) {
+          dragRef.current = { kind: 'videoScrub', elementId: primaryVideo.id, lastX: screen.x, accDx: 0 };
+        } else {
+          dragRef.current = { kind: 'sliceScrub', lastY: screen.y, accDy: 0 };
+          setSliceScrubHud(true);
+        }
         return;
       }
 
@@ -1879,7 +1911,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const it = annotations[i];
           if (it.kind === 'pin' && it.points.length > 0) {
             if (Math.hypot(it.points[0].x - slidePt.x, it.points[0].y - slidePt.y) <= pinHitRadius) {
-              onTogglePin?.(effectiveSlideId, it.id);
+              onTogglePin?.(gestureScopeKeyRef.current, it.id);
               return;
             }
           }
@@ -1888,6 +1920,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       // Active Annotation / Pointer / Focus-Shape / Select Tools
       if (mode !== 'edit' && effectiveTool !== 'none' && effectiveTool !== 'pan') {
+        const activeScope = gestureScopeKeyRef.current;
         safeSetPointerCapture(e.currentTarget, e.pointerId);
         if (effectiveTool === 'select' && e.button === 0) {
           const curSelected = annotations.filter((it) => selectedAnnIds.includes(it.id));
@@ -1895,7 +1928,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const tol = 10 / Math.max(0.4, curVp.zoom);
           const hitHandle = curUnion ? hitTestSelectionHandle(slidePt, curUnion, tol) : null;
           if (hitHandle && curUnion) {
-            annotationStore?.beginTransaction(effectiveSlideId);
+            annotationStore?.beginTransaction(activeScope);
             dragRef.current = {
               kind: 'annResize',
               handle: hitHandle,
@@ -1921,7 +1954,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             }
             setSelectedAnnIds(nextIds);
             const movingItems = annotations.filter((it) => nextIds.includes(it.id));
-            annotationStore?.beginTransaction(effectiveSlideId);
+            annotationStore?.beginTransaction(activeScope);
             dragRef.current = {
               kind: 'annMove',
               startSlidePt: slidePt,
@@ -1947,11 +1980,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const eraseRadius = Math.max(4, (annotationSettings?.eraserSizePt ?? 16) / Math.max(0.4, curVp.zoom));
           const eraseMode = annotationSettings?.eraserMode ?? 'partial';
           setEraserHoverPt(slidePt);
-          annotationStore?.beginTransaction(effectiveSlideId);
-          if (annotationStore?.eraseAlongSegment(effectiveSlideId, slidePt, slidePt, eraseRadius, eraseMode)) {
+          annotationStore?.beginTransaction(activeScope);
+          if (annotationStore?.eraseAlongSegment(activeScope, slidePt, slidePt, eraseRadius, eraseMode)) {
             onAnnotationsChanged?.();
           }
-          onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
+          onAnnotationErased?.(activeScope, slidePt, eraseRadius);
           dragRef.current = { kind: 'eraseDrag', lastSlidePt: slidePt, radiusPt: eraseRadius };
           return;
         }
@@ -2289,6 +2322,39 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           return;
         }
         if (gestRes?.kind === 'swipe-action') {
+          const contentKind = resolvePaneContentKind(doc, slide, whiteboard);
+          const primaryVideo = contentKind === 'video' ? findPrimaryVideoElement(doc, slide) : null;
+          if (
+            primaryVideo &&
+            onMediaCommand &&
+            (effGestureSettings.videoScrubEnabled ?? true) &&
+            (gestRes.direction === 'left' || gestRes.direction === 'right')
+          ) {
+            const videoAct =
+              gestRes.direction === 'left'
+                ? effGestureSettings.videoSwipeLeftAction ?? 'nextFrame'
+                : effGestureSettings.videoSwipeRightAction ?? 'prevFrame';
+            if (videoAct !== 'none') {
+              const pState = resolveMediaStateForPane(mediaStates, {
+                paneId,
+                documentId: doc.id,
+                slideId: slide.id,
+                elementId: primaryVideo.id,
+              });
+              const frames = Math.max(1, Math.round(effGestureSettings.videoFramesPerGesture ?? 1));
+              const deltaFrames = videoAct === 'nextFrame' ? frames : -frames;
+              onMediaCommand({
+                kind: 'step-frame',
+                slideId: slide.id,
+                elementId: primaryVideo.id,
+                paneId,
+                documentId: doc.id,
+                deltaFrames,
+                fps: pState?.fps ?? 30,
+              });
+            }
+            return;
+          }
           if (onGestureAction) {
             onGestureAction(gestRes.actionId, gestRes.direction);
           } else if (gestRes.actionId === 'prevSlide') {
@@ -2442,12 +2508,42 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
+      if (d.kind === 'videoScrub') {
+        const sens = effGestureSettings.videoScrubSensitivity ?? 1.0;
+        const dx = (screen.x - d.lastX) * sens;
+        d.lastX = screen.x;
+        d.accDx += dx;
+        const stepPx = 14;
+        const deltaFrames = Math.trunc(d.accDx / stepPx);
+        if (deltaFrames !== 0) {
+          d.accDx -= deltaFrames * stepPx;
+          const pState = resolveMediaStateForPane(mediaStates, {
+            paneId,
+            documentId: doc.id,
+            slideId: slide.id,
+            elementId: d.elementId,
+          });
+          onMediaCommand?.({
+            kind: 'step-frame',
+            slideId: slide.id,
+            elementId: d.elementId,
+            paneId,
+            documentId: doc.id,
+            deltaFrames,
+            fps: pState?.fps ?? 30,
+          });
+        }
+        return;
+      }
+
+      const activeScope = gestureScopeKeyRef.current;
+
       if (d.kind === 'eraseDrag') {
         const eraseMode = annotationSettings?.eraserMode ?? 'partial';
-        if (annotationStore?.eraseAlongSegment(effectiveSlideId, d.lastSlidePt, slidePt, d.radiusPt, eraseMode)) {
+        if (annotationStore?.eraseAlongSegment(activeScope, d.lastSlidePt, slidePt, d.radiusPt, eraseMode)) {
           onAnnotationsChanged?.();
         }
-        onAnnotationErased?.(effectiveSlideId, slidePt, d.radiusPt);
+        onAnnotationErased?.(activeScope, slidePt, d.radiusPt);
         d.lastSlidePt = slidePt;
         return;
       }
@@ -2460,7 +2556,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         for (const orig of d.origItems) {
           mapById.set(orig.id, translateAnnotationItem(orig, dx, dy));
         }
-        if (annotationStore?.updateItemsById(effectiveSlideId, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
+        if (annotationStore?.updateItemsById(activeScope, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
           onAnnotationsChanged?.();
         }
         return;
@@ -2474,7 +2570,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         for (const orig of d.origItems) {
           mapById.set(orig.id, resizeAnnotationItem(orig, d.origBounds, nextBox));
         }
-        if (annotationStore?.updateItemsById(effectiveSlideId, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
+        if (annotationStore?.updateItemsById(activeScope, (it) => mapById.get(it.id) ?? it, d.selectedIds, true)) {
           onAnnotationsChanged?.();
         }
         return;
@@ -2494,10 +2590,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         if (tool === 'eraser' || isStylusEraser) {
           const eraseRadius = Math.max(4, (annotationSettings?.eraserSizePt ?? 16) / Math.max(0.4, curVp.zoom));
           const eraseMode = annotationSettings?.eraserMode ?? 'partial';
-          if (annotationStore?.eraseAlongSegment(effectiveSlideId, slidePt, slidePt, eraseRadius, eraseMode)) {
+          if (annotationStore?.eraseAlongSegment(activeScope, slidePt, slidePt, eraseRadius, eraseMode)) {
             onAnnotationsChanged?.();
           }
-          onAnnotationErased?.(effectiveSlideId, slidePt, eraseRadius);
+          onAnnotationErased?.(activeScope, slidePt, eraseRadius);
           return;
         }
         const pressure = smartBoardSettings?.stylusPressureEnabled ? e.pressure || 0.5 : 0.5;
@@ -2514,7 +2610,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
         if (annotationSettings) {
           pendingLiveAnnRef.current = createAnnotationItem(
-            effectiveSlideId,
+            activeScope,
             d.kindName,
             annotationSettings,
             [...d.points]
@@ -2665,6 +2761,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         setSliceScrubHud(false);
         return;
       }
+      if (d.kind === 'videoScrub') {
+        return;
+      }
 
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         try {
@@ -2757,7 +2856,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   })
                 : undefined;
             const item = createAnnotationItem(
-              effectiveSlideId,
+              gestureScopeKeyRef.current,
               d.kindName,
               annotationSettings,
               d.points,
@@ -2984,10 +3083,16 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     <div
       ref={containerRef}
       className="sf-canvas-surface"
+      data-pane-id={paneId ?? 'pane-1'}
+      data-annotation-scope={effectiveSlideId}
       onContextMenu={(e) => {
         if (mode !== 'edit') e.preventDefault();
       }}
-      onPointerEnter={() => onPaneFocus?.()}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse' && e.buttons === 0 && dragRef.current.kind === 'none') {
+          onPaneFocus?.();
+        }
+      }}
       onDoubleClick={handleDoubleClick}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -3050,12 +3155,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             )
             .map((med) => (
               <MediaOverlayPlayerSurface
-                key={med.id}
+                key={`${paneId ?? 'pane-1'}::${doc.id}::${med.id}`}
                 element={med}
                 slideId={slide.id}
+                paneId={paneId}
                 asset={doc.assets[med.mediaAssetId!]}
                 viewport={viewport}
-                playbackState={mediaStates?.[med.id]}
+                playbackState={resolveMediaStateForPane(mediaStates, {
+                  paneId,
+                  documentId: doc.id,
+                  slideId: slide.id,
+                  elementId: med.id,
+                })}
                 onReportDuration={(dur) =>
                   setMediaDurations((prev) =>
                     prev[med.id] === dur ? prev : { ...prev, [med.id]: dur }
@@ -3064,6 +3175,27 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 onLocalTimeUpdate={(t) =>
                   setMediaLocalTimes((prev) => ({ ...prev, [med.id]: t }))
                 }
+                onDetectedFps={(fps, vfr) => {
+                  setDetectedVideoFps((prev) => ({ ...prev, [med.id]: { fps, vfr } }));
+                  const existing = resolveMediaStateForPane(mediaStates, {
+                    paneId,
+                    documentId: doc.id,
+                    slideId: slide.id,
+                    elementId: med.id,
+                  });
+                  if (onMediaCommand && existing?.fpsSource !== 'manual') {
+                    onMediaCommand({
+                      kind: 'set-fps',
+                      slideId: slide.id,
+                      elementId: med.id,
+                      paneId,
+                      documentId: doc.id,
+                      fps,
+                      fpsSource: 'detected',
+                      isVfrSuspected: vfr,
+                    });
+                  }
+                }}
               />
             ))}
       </div>
@@ -3088,14 +3220,29 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           )
           .map((med) => (
             <MediaOverlayTransport
-              key={`${med.id}-transport`}
+              key={`${paneId ?? 'pane-1'}::${doc.id}::${med.id}-transport`}
               element={med}
               slideId={slide.id}
+              paneId={paneId}
+              documentId={doc.id}
               viewport={viewport}
-              playbackState={mediaStates?.[med.id]}
+              playbackState={resolveMediaStateForPane(mediaStates, {
+                paneId,
+                documentId: doc.id,
+                slideId: slide.id,
+                elementId: med.id,
+              })}
               liveTimeSec={mediaLocalTimes[med.id] ?? 0}
               durationSec={mediaDurations[med.id] ?? 0}
-              onCommand={onMediaCommand}
+              detectedFps={detectedVideoFps[med.id]?.fps}
+              isVfrSuspected={detectedVideoFps[med.id]?.vfr}
+              onCommand={(cmd) =>
+                onMediaCommand({
+                  ...cmd,
+                  ...(paneId ? { paneId } : {}),
+                  documentId: doc.id,
+                })
+              }
             />
           ))}
 

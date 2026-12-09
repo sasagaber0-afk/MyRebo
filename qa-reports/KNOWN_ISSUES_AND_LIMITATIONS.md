@@ -35,3 +35,9 @@ Generated from run `QA-FINAL-20261209T151328Z`.
 
 - **Non-Diagnostic Software:** SlideFlow Studio is qualified strictly as an engineering / educational medical imaging presentation environment. It is **NOT** FDA-cleared, CE-marked, or clinically/diagnostically validated, and lacks DICOM Part 14 GSDF calibrated luminance QA.
 - **PHI Warning:** Burned-in pixel annotations on Ultrasound / Secondary Capture images are flagged with a warning badge and are not altered when hiding DICOM header tags.
+
+## Workstream B (multi-pane & cine) additions
+- VFR / unknown-FPS video: FPS is a user preset; frame stepping on VFR clips is not qualified.
+- Four-pane DICOM/video load, low/mid resource tiers and long multi-pane soak were not measured.
+- Physical Smart Board touch/palm/HID behavior in panes is hardware-gated (injected pointer events only).
+- Export of pane-scoped annotations is unit-tested (merge) but not exercised through a real export run.

@@ -14,6 +14,12 @@ import {
   type NormalizedAudienceViewport,
 } from '../shared/ipc';
 
+import {
+  clonePaneState,
+  cloneNormalizedViewport,
+  type MultiPaneWorkspaceState,
+} from '../shared/multiPane';
+
 export { applyAnnotationDeltaToMap };
 
 const VIEWPORT_POS_EPSILON = 0.5;
@@ -64,6 +70,14 @@ export class MultiDisplaySyncCoordinator {
   private viewportLeaseUntilMs = 0;
   private lastNormalizedViewport: NormalizedAudienceViewport | null = null;
   private cachedDoc: SlideFlowDocument | null = null;
+  private cachedAdditionalDocs: Record<string, SlideFlowDocument> = {};
+  private cachedAdditionalPdfBytes: Record<string, string> = {};
+  private cachedAdditionalDicomSyncs: Record<string, DicomAudienceSyncDescriptor> = {};
+  private lastPaneViewports: Record<string, NormalizedAudienceViewport> = {};
+  private paneViewportOwners: Record<
+    string,
+    { owner: ControlSourceRole; displayId: number | null; leaseUntilMs: number }
+  > = {};
   private cachedAnnotations: Record<string, AnnotationItem[]> | undefined = undefined;
   private cachedPdfBytesBase64: string | null | undefined = undefined;
   private cachedMediaStates: Record<string, MediaPlaybackState> | undefined = undefined;
@@ -105,6 +119,11 @@ export class MultiDisplaySyncCoordinator {
 
   public clearCachedState(): void {
     this.cachedDoc = null;
+    this.cachedAdditionalDocs = {};
+    this.cachedAdditionalPdfBytes = {};
+    this.cachedAdditionalDicomSyncs = {};
+    this.lastPaneViewports = {};
+    this.paneViewportOwners = {};
     this.cachedAnnotations = undefined;
     this.cachedPdfBytesBase64 = undefined;
     this.cachedMediaStates = undefined;
@@ -125,6 +144,11 @@ export class MultiDisplaySyncCoordinator {
       this.viewportOwner = null;
       this.viewportOwnerDisplayId = null;
       this.viewportLeaseUntilMs = 0;
+    }
+    for (const [paneId, entry] of Object.entries(this.paneViewportOwners)) {
+      if (entry.owner === 'board' && entry.displayId === displayId) {
+        delete this.paneViewportOwners[paneId];
+      }
     }
   }
 
@@ -170,6 +194,38 @@ export class MultiDisplaySyncCoordinator {
         this.cachedDicomWindowLevel = undefined;
         this.cachedDicomPrivacyMask = undefined;
       }
+    }
+    if (payload.additionalDocuments !== undefined) {
+      for (const [docId, docObj] of Object.entries(payload.additionalDocuments)) {
+        this.cachedAdditionalDocs[docId] = docObj;
+      }
+    }
+    if (payload.additionalPdfBytesBase64 !== undefined) {
+      for (const [docId, b64] of Object.entries(payload.additionalPdfBytesBase64)) {
+        this.cachedAdditionalPdfBytes[docId] = b64;
+      }
+    }
+    if (payload.additionalDicomSyncs !== undefined) {
+      for (const [docId, desc] of Object.entries(payload.additionalDicomSyncs)) {
+        this.cachedAdditionalDicomSyncs[docId] = structuredClone(desc);
+      }
+    }
+    if (payload.presenterState.multiPane) {
+      const referencedDocIds = new Set(payload.presenterState.multiPane.panes.map((p) => p.documentId));
+      if (this.cachedDoc?.id) referencedDocIds.add(this.cachedDoc.id);
+      for (const docId of Object.keys(this.cachedAdditionalDocs)) {
+        if (!referencedDocIds.has(docId)) {
+          delete this.cachedAdditionalDocs[docId];
+          delete this.cachedAdditionalPdfBytes[docId];
+          delete this.cachedAdditionalDicomSyncs[docId];
+        }
+      }
+    } else if (payload.presenterState.multiPane === null) {
+      this.cachedAdditionalDocs = {};
+      this.cachedAdditionalPdfBytes = {};
+      this.cachedAdditionalDicomSyncs = {};
+      this.lastPaneViewports = {};
+      this.paneViewportOwners = {};
     }
     if (payload.pdfBytesBase64 !== undefined) {
       this.cachedPdfBytesBase64 = payload.pdfBytesBase64;
@@ -228,9 +284,65 @@ export class MultiDisplaySyncCoordinator {
       this.lastNormalizedViewport = { ...incomingVp };
     }
 
+    let effectiveMultiPane: MultiPaneWorkspaceState | null | undefined =
+      payload.presenterState.multiPane !== undefined
+        ? payload.presenterState.multiPane
+          ? {
+              ...payload.presenterState.multiPane,
+              panes: payload.presenterState.multiPane.panes.map((p) => clonePaneState(p)),
+              retainedPanes: Object.fromEntries(
+                Object.entries(payload.presenterState.multiPane.retainedPanes).map(([k, v]) => [
+                  k,
+                  clonePaneState(v),
+                ])
+              ),
+              sync: { ...payload.presenterState.multiPane.sync },
+            }
+          : null
+        : this.cachedPresenterState?.multiPane;
+
+    if (effectiveMultiPane) {
+      const syncedPanes = effectiveMultiPane.panes.map((pane) => {
+        const lease = this.paneViewportOwners[pane.paneId];
+        const boardPaneLease =
+          lease && lease.owner === 'board' && nowMs < lease.leaseUntilMs && this.lastPaneViewports[pane.paneId];
+        if (boardPaneLease && this.controlAuthority !== 'operator-priority') {
+          if (viewportsDiffer(pane.normalizedViewport, this.lastPaneViewports[pane.paneId])) {
+            viewportSuppressed = true;
+          }
+          return {
+            ...clonePaneState(pane),
+            normalizedViewport: cloneNormalizedViewport(this.lastPaneViewports[pane.paneId]),
+          };
+        }
+        if (viewportsDiffer(pane.normalizedViewport, this.lastPaneViewports[pane.paneId])) {
+          this.lastPaneViewports[pane.paneId] = cloneNormalizedViewport(pane.normalizedViewport);
+          const leaseDuration =
+            this.controlAuthority === 'operator-priority'
+              ? PRIORITY_LEASE_MS
+              : this.controlAuthority === 'shared'
+              ? SHARED_LEASE_MS
+              : 0;
+          this.paneViewportOwners[pane.paneId] = {
+            owner: 'operator',
+            displayId: null,
+            leaseUntilMs: nowMs + leaseDuration,
+          };
+        } else if (!this.lastPaneViewports[pane.paneId]) {
+          this.lastPaneViewports[pane.paneId] = cloneNormalizedViewport(pane.normalizedViewport);
+        }
+        return pane;
+      });
+      effectiveMultiPane = {
+        ...effectiveMultiPane,
+        panes: syncedPanes,
+      };
+    }
+
     const outboundPresenterState: LivePresenterState = {
       ...payload.presenterState,
       ...(effectiveVp !== undefined ? { normalizedViewport: effectiveVp } : {}),
+      ...(effectiveMultiPane !== undefined ? { multiPane: effectiveMultiPane } : {}),
       ...(this.cachedMediaStates !== undefined && payload.presenterState.mediaStates === undefined
         ? { mediaStates: structuredClone(this.cachedMediaStates) }
         : {}),
@@ -268,6 +380,7 @@ export class MultiDisplaySyncCoordinator {
       (ev.type === 'viewport' ||
         ev.type === 'slide-nav' ||
         ev.type === 'slide-jump' ||
+        ev.type === 'pane-focus' ||
         ev.type === 'pointer' ||
         ev.type === 'whiteboard-toggle' ||
         ev.type === 'split-toggle' ||
@@ -278,19 +391,49 @@ export class MultiDisplaySyncCoordinator {
       return { accepted: false, reason: 'operator-priority' };
     }
 
+    if (ev.type === 'pane-focus' && this.cachedPresenterState?.multiPane) {
+      const exists = this.cachedPresenterState.multiPane.panes.some((p) => p.paneId === ev.paneId);
+      if (exists) {
+        this.cachedPresenterState = {
+          ...this.cachedPresenterState,
+          multiPane: {
+            ...this.cachedPresenterState.multiPane,
+            activePaneId: ev.paneId,
+          },
+        };
+      }
+    }
+
     if (ev.type === 'viewport') {
+      const targetPaneId = ev.paneId;
+      const paneLease = targetPaneId ? this.paneViewportOwners[targetPaneId] : undefined;
       if (
         this.controlAuthority === 'shared' &&
-        this.viewportOwner === 'operator' &&
-        nowMs < this.viewportLeaseUntilMs
+        ((paneLease && paneLease.owner === 'operator' && nowMs < paneLease.leaseUntilMs) ||
+          (!targetPaneId && this.viewportOwner === 'operator' && nowMs < this.viewportLeaseUntilMs))
       ) {
         return { accepted: false, reason: 'viewport-lease-held-by-operator' };
       }
-      this.viewportOwner = 'board';
-      this.viewportOwnerDisplayId = opts.senderDisplayId;
-      this.viewportLeaseUntilMs =
-        nowMs + (this.controlAuthority === 'board-priority' ? PRIORITY_LEASE_MS : SHARED_LEASE_MS);
-      this.lastNormalizedViewport = { ...ev.normalizedViewport };
+      const leaseDuration =
+        this.controlAuthority === 'board-priority' ? PRIORITY_LEASE_MS : SHARED_LEASE_MS;
+      if (targetPaneId) {
+        this.lastPaneViewports[targetPaneId] = cloneNormalizedViewport(ev.normalizedViewport);
+        this.paneViewportOwners[targetPaneId] = {
+          owner: 'board',
+          displayId: opts.senderDisplayId,
+          leaseUntilMs: nowMs + leaseDuration,
+        };
+      }
+      const isPrimaryPane =
+        !targetPaneId ||
+        !this.cachedPresenterState?.multiPane?.panes.length ||
+        this.cachedPresenterState.multiPane.panes[0].paneId === targetPaneId;
+      if (isPrimaryPane) {
+        this.viewportOwner = 'board';
+        this.viewportOwnerDisplayId = opts.senderDisplayId;
+        this.viewportLeaseUntilMs = nowMs + leaseDuration;
+        this.lastNormalizedViewport = { ...ev.normalizedViewport };
+      }
     }
 
     const taggedEvent: AudienceInputEvent =
@@ -310,8 +453,28 @@ export class MultiDisplaySyncCoordinator {
 
   public buildHydrationSnapshot(): AudienceSyncPayload | null {
     if (!this.cachedPresenterState) return null;
+    const hydratedMultiPane = this.cachedPresenterState.multiPane
+      ? {
+          ...this.cachedPresenterState.multiPane,
+          panes: this.cachedPresenterState.multiPane.panes.map((p) => {
+            const latestVp = this.lastPaneViewports[p.paneId];
+            return latestVp
+              ? { ...clonePaneState(p), normalizedViewport: cloneNormalizedViewport(latestVp) }
+              : clonePaneState(p);
+          }),
+          retainedPanes: Object.fromEntries(
+            Object.entries(this.cachedPresenterState.multiPane.retainedPanes).map(([k, v]) => [
+              k,
+              clonePaneState(v),
+            ])
+          ),
+          sync: { ...this.cachedPresenterState.multiPane.sync },
+        }
+      : this.cachedPresenterState.multiPane;
+
     const presenterState: LivePresenterState = {
       ...this.cachedPresenterState,
+      ...(hydratedMultiPane !== undefined ? { multiPane: hydratedMultiPane } : {}),
       ...(this.lastNormalizedViewport
         ? { normalizedViewport: { ...this.lastNormalizedViewport } }
         : {}),
@@ -325,6 +488,15 @@ export class MultiDisplaySyncCoordinator {
     return {
       presenterState,
       document: this.cachedDoc,
+      ...(Object.keys(this.cachedAdditionalDocs).length > 0
+        ? { additionalDocuments: this.cachedAdditionalDocs }
+        : {}),
+      ...(Object.keys(this.cachedAdditionalPdfBytes).length > 0
+        ? { additionalPdfBytesBase64: this.cachedAdditionalPdfBytes }
+        : {}),
+      ...(Object.keys(this.cachedAdditionalDicomSyncs).length > 0
+        ? { additionalDicomSyncs: structuredClone(this.cachedAdditionalDicomSyncs) }
+        : {}),
       annotations: this.cachedAnnotations,
       pdfBytesBase64: this.cachedPdfBytesBase64,
       ...(this.cachedDicomSync !== undefined ? { dicomSync: structuredClone(this.cachedDicomSync) } : {}),

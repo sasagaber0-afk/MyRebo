@@ -730,6 +730,114 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               />
               <span>Palm contact heuristic filter (ignore oversized capacitive contacts)</span>
             </label>
+
+            <div style={{ borderTop: '1px solid var(--border-subtle)', marginTop: 10, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span className="sf-section-title">Medical Video Cine Gestures</span>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.gestures.videoScrubEnabled ?? true}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, videoScrubEnabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>Use two-finger gestures over video to control cine playback instead of switching slides</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.gestures.videoContinuousScrubEnabled ?? true}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      gestures: { ...settings.gestures, videoContinuousScrubEnabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>Continuous horizontal touch scrub on video (right = forward, left = reverse)</span>
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                  <span>Two-finger swipe left action</span>
+                  <select
+                    className="sf-select"
+                    value={settings.gestures.videoSwipeLeftAction ?? 'stepForward'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        gestures: {
+                          ...settings.gestures,
+                          videoSwipeLeftAction: e.target.value as typeof settings.gestures.videoSwipeLeftAction,
+                        },
+                      })
+                    }
+                  >
+                    <option value="stepForward">Step Forward (+frames)</option>
+                    <option value="stepBackward">Step Backward (-frames)</option>
+                    <option value="togglePlay">Play / Pause</option>
+                    <option value="none">Do Nothing</option>
+                  </select>
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                  <span>Two-finger swipe right action</span>
+                  <select
+                    className="sf-select"
+                    value={settings.gestures.videoSwipeRightAction ?? 'stepBackward'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        gestures: {
+                          ...settings.gestures,
+                          videoSwipeRightAction: e.target.value as typeof settings.gestures.videoSwipeRightAction,
+                        },
+                      })
+                    }
+                  >
+                    <option value="stepBackward">Step Backward (-frames)</option>
+                    <option value="stepForward">Step Forward (+frames)</option>
+                    <option value="togglePlay">Play / Pause</option>
+                    <option value="none">Do Nothing</option>
+                  </select>
+                </label>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                  <span>Frames per swipe ({settings.gestures.videoFramesPerGesture ?? 1}f)</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={30}
+                    step={1}
+                    value={settings.gestures.videoFramesPerGesture ?? 1}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        gestures: { ...settings.gestures, videoFramesPerGesture: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                  <span>Continuous scrub sensitivity ({(settings.gestures.videoScrubSensitivity ?? 1.0).toFixed(1)}x)</span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3.0}
+                    step={0.1}
+                    value={settings.gestures.videoScrubSensitivity ?? 1.0}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        gestures: { ...settings.gestures, videoScrubSensitivity: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
           </div>
         )}
 
