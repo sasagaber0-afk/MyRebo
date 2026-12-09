@@ -16,6 +16,7 @@ export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
   private readonly recoveryDir: string;
   private settingsSaveChain: Promise<void> = Promise.resolve();
+  private recoveryWriteChains = new Map<string, Promise<void>>();
 
   constructor(userDataDir: string) {
     this.settingsFile = path.join(userDataDir, 'slideflow-settings.json');
@@ -63,10 +64,21 @@ export class StorageAndRecoveryManager {
 
   public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {
     const targetPath = this.resolveSafeRecoveryPath(entry.docId);
-    try {
-      await safeWriteFileAtomic(targetPath, JSON.stringify(entry));
-    } catch (err) {
-      console.warn('Failed to write recovery snapshot:', err instanceof Error ? err.message : err);
+    const snapshot = { ...entry };
+    const prev = this.recoveryWriteChains.get(targetPath) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await safeWriteFileAtomic(targetPath, JSON.stringify(snapshot));
+        } catch (err) {
+          console.warn('Failed to write recovery snapshot:', err instanceof Error ? err.message : err);
+        }
+      });
+    this.recoveryWriteChains.set(targetPath, next);
+    await next;
+    if (this.recoveryWriteChains.get(targetPath) === next) {
+      this.recoveryWriteChains.delete(targetPath);
     }
   }
 

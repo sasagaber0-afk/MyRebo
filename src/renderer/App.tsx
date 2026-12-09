@@ -68,7 +68,10 @@ import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import { inferMediaMimeType } from '@shared/mediaPlayback';
 import { formatFileWriteErrorMessage, formatMenuShortcut } from '@shared/platform';
-import { resolveAdaptiveResourcePolicy, type AdaptiveResourcePolicy } from '@shared/resourcePolicy';
+import {
+  evaluateResourcePolicyWithHysteresis,
+  type AdaptiveResourcePolicy,
+} from '@shared/resourcePolicy';
 import { formatShortcut, matchesAction, resolveShortcuts } from '@shared/shortcuts';
 import { shouldShowUpdateBanner } from '@shared/updater';
 import {
@@ -157,6 +160,7 @@ import { RightInspector } from './components/RightInspector';
 import { SlideCanvas, type EditCanvasTool } from './components/SlideCanvas';
 import { TopBar } from './components/TopBar';
 import { createWelcomeShowcaseDoc, type OpenDocSession } from './hooks/welcomeDoc';
+import { startRendererDiagnostics, type RendererDiagnosticsController } from './diagnosticsClient';
 import { useMediaPlayback } from './hooks/useMediaPlayback';
 import {
   releaseAllDocRuntimeResources,
@@ -217,8 +221,11 @@ export const App: React.FC = () => {
   const [audienceSyncNonce, setAudienceSyncNonce] = useState(0);
   const appInfoRef = useRef<AppInfoSnapshot | null>(null);
   const resourcePolicyRef = useRef<AdaptiveResourcePolicy | null>(null);
+  const [diagnosticsEnabled, setDiagnosticsEnabled] = useState(false);
+  const diagnosticsControllerRef = useRef<RendererDiagnosticsController | null>(null);
+  const lastUserInteractionAtRef = useRef(0);
   const applyResourcePolicy = useCallback((info: AppInfoSnapshot, activeDocCount: number) => {
-    const policy = resolveAdaptiveResourcePolicy({
+    const policy = evaluateResourcePolicyWithHysteresis(resourcePolicyRef.current, {
       cpuCores: info.cpuCores,
       totalMemoryBytes: info.totalMemoryBytes,
       freeMemoryBytes: info.freeMemoryBytes,
@@ -247,6 +254,8 @@ export const App: React.FC = () => {
   const [annotationSettings, setAnnotationSettings] = useState<AnnotationToolSettings>(DEFAULT_ANNOTATION_SETTINGS);
   const [annotationLayers, setAnnotationLayers] = useState<AnnotationLayerState[]>(() => annotationStore.getLayers());
   const [annotationsVersion, setAnnotationsVersion] = useState(0);
+  const annotationsVersionRef = useRef(annotationsVersion);
+  annotationsVersionRef.current = annotationsVersion;
   const visibleAnnotationsBySlide = useMemo(
     () => annotationStore.getVisibleAll(),
     [annotationStore, annotationsVersion, annotationLayers]
@@ -459,6 +468,38 @@ export const App: React.FC = () => {
     void api.getAppInfo?.().then((info) => {
       appInfoRef.current = info;
       applyResourcePolicy(info, sessionsRef.current.length);
+      if (info.diagnosticsEnabled) {
+        setDiagnosticsEnabled(true);
+        diagnosticsControllerRef.current?.stop();
+        const ctrl = startRendererDiagnostics({
+          windowRole: 'studio',
+          getContextStats: () => {
+            const storeStats = dicomRuntimeStore.getStats();
+            const workerStats = dicomWorkerPool.getWorkerStats();
+            const curDoc = activeDocRef.current;
+            const curSess = sessionsRef.current.find((s) => s.doc.id === curDoc?.id);
+            return {
+              activeFormat: curDoc?.sourceFormat ?? null,
+              slideCount: curDoc?.slides.length ?? 0,
+              activeSlideIndex: curSess?.activeSlideIndex ?? 0,
+              dicomStoreBytes: storeStats.totalBytes,
+              dicomRawBytes: storeStats.rawBytesTotal,
+              workerQueued: workerStats.queuedJobs,
+              workerActive: workerStats.activeJobs,
+            };
+          },
+          onHeartbeat: (hb) => {
+            api.sendDiagnosticHeartbeat?.(hb);
+          },
+        });
+        diagnosticsControllerRef.current = ctrl;
+        (window as unknown as Record<string, unknown>).__slideflowDiagnostics = {
+          getStatus: () => api.getDiagnosticsStatus?.(),
+          getRecentHeartbeats: () => ctrl.getRecentHeartbeats(),
+          markIncident: (note?: string) => api.markDiagnosticIncident?.(note),
+          exportBundle: () => api.exportDiagnosticsBundle?.(),
+        };
+      }
     });
 
     void api.loadSettings().then((loaded) => {
@@ -587,6 +628,9 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      diagnosticsControllerRef.current?.stop();
+      diagnosticsControllerRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__slideflowDiagnostics;
       unsubDisp();
       unsubAudClosed();
       unsubOpenReq();
@@ -717,17 +761,65 @@ export const App: React.FC = () => {
     [annotationStore]
   );
 
-  // Autosave recovery snapshot for dirty documents or documents with persistent teaching annotations
+  const objRevIdsRef = useRef<{ map: WeakMap<object, number>; next: number }>({
+    map: new WeakMap<object, number>(),
+    next: 1,
+  });
+  const lastAutosavedRevRef = useRef<Map<string, string>>(new Map());
+  const autosaveDeferTimerRef = useRef<number | null>(null);
+
+  const getObjRev = useCallback((obj: object | null | undefined): number => {
+    if (!obj) return 0;
+    const store = objRevIdsRef.current;
+    let id = store.map.get(obj);
+    if (id === undefined) {
+      id = store.next++;
+      store.map.set(obj, id);
+    }
+    return id;
+  }, []);
+
+  // Autosave recovery snapshot only for modified sessions and never mid-gesture
   useEffect(() => {
     if (!settings.autosaveEnabled || !window.slideflow) return;
     const intervalMs = Math.max(10, settings.autosaveIntervalSec) * 1000;
-    const id = window.setInterval(() => {
+
+    const computeSessionRev = (s: OpenDocSession): string =>
+      `${getObjRev(s.doc)}:${s.doc.dirty ? 1 : 0}:${s.doc.slides.length}:${s.activeSlideIndex}:${annotationsVersionRef.current}:${getObjRev(cameraBookmarksBySlideRef.current)}:${getObjRev(calibrationsBySlideRef.current)}:${getObjRev(radiologyFilterRef.current)}:${getObjRev(whiteboardRef.current)}:${getObjRev(splitCompareRef.current)}:${annotationsVisibleRef.current ? 1 : 0}:${annotationSettingsRef.current.mmPerPt ?? ''}`;
+
+    const flushAutosave = (): void => {
+      if (Date.now() - lastUserInteractionAtRef.current < 1500) {
+        if (autosaveDeferTimerRef.current === null) {
+          autosaveDeferTimerRef.current = window.setTimeout(() => {
+            autosaveDeferTimerRef.current = null;
+            flushAutosave();
+          }, 1500);
+        }
+        return;
+      }
+
+      const curSessions = sessionsRef.current;
+      const changedSessions = curSessions.filter(
+        (s) => lastAutosavedRevRef.current.get(s.doc.id) !== computeSessionRev(s)
+      );
+      if (changedSessions.length === 0) {
+        return;
+      }
+
+      const started = performance.now();
       const persistentAll = annotationStore.getPersistentAll();
-      for (const s of sessions) {
-        const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
-        const hasPersistentAnns = Object.keys(persistentAll).some(
-          (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && s.doc.id === activeDocRef.current.id)
-        );
+      const persistentKeys = Object.keys(persistentAll);
+
+      for (const s of changedSessions) {
+        const nextRev = computeSessionRev(s);
+        let hasPersistentAnns = false;
+        if (persistentKeys.length > 0) {
+          const slideIdSet = new Set(s.doc.slides.map((sl) => sl.id));
+          hasPersistentAnns = persistentKeys.some(
+            (sid) => slideIdSet.has(sid) || (sid === '__whiteboard__' && s.doc.id === activeDocRef.current.id)
+          );
+        }
+        lastAutosavedRevRef.current.set(s.doc.id, nextRev);
         if (s.doc.dirty || hasPersistentAnns) {
           // Omit giant originalPptxBase64 and transient fileToken from JSON recovery snapshot
           const lightweight: SlideFlowDocument = {
@@ -735,7 +827,7 @@ export const App: React.FC = () => {
             originalPptxBase64: undefined,
             fileToken: undefined,
           };
-          void window.slideflow.writeRecovery({
+          void window.slideflow?.writeRecovery({
             docId: s.doc.id,
             title: s.doc.title,
             filePath: s.doc.filePath,
@@ -745,9 +837,18 @@ export const App: React.FC = () => {
           });
         }
       }
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [annotationStore, buildTeachingSessionSnapshot, sessions, settings.autosaveEnabled, settings.autosaveIntervalSec]);
+      diagnosticsControllerRef.current?.recordAutosaveDuration(performance.now() - started);
+    };
+
+    const id = window.setInterval(flushAutosave, intervalMs);
+    return () => {
+      window.clearInterval(id);
+      if (autosaveDeferTimerRef.current !== null) {
+        window.clearTimeout(autosaveDeferTimerRef.current);
+        autosaveDeferTimerRef.current = null;
+      }
+    };
+  }, [annotationStore, buildTeachingSessionSnapshot, getObjRev, settings.autosaveEnabled, settings.autosaveIntervalSec]);
 
   const otherOpenDocs = useMemo(
     () => sessions.filter((s) => s.doc.id !== activeDoc.id).map((s) => s.doc),
@@ -800,33 +901,54 @@ export const App: React.FC = () => {
   compareViewportRef.current = compareViewport;
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 480, y: 270 });
   const liveViewportLatestRef = useRef(viewport);
+  const pendingAudienceVpRef = useRef<ViewportState | null>(null);
+  const audienceVpRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (audienceVpRafRef.current !== null) {
+        window.cancelAnimationFrame(audienceVpRafRef.current);
+        audienceVpRafRef.current = null;
+      }
+    };
+  }, []);
 
   const sendLiveViewportToAudience = useCallback((vp: ViewportState) => {
     liveViewportLatestRef.current = vp;
     if (!window.slideflow || !presenterStateRef.current.audienceConnected || !displayPrefsRef.current.mirrorMode) {
       return;
     }
-    const doc = activeDocRef.current;
-    const norm = toNormalizedViewport(vp, doc.slideWidth, doc.slideHeight, 32);
-    const cmpNorm = toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
-    window.slideflow.syncAudienceState({
-      presenterState: {
-        ...presenterStateRef.current,
-        mirrorMode: true,
-        controlAuthority: displayPrefsRef.current.controlAuthority ?? 'shared',
-        interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
-        annotationsVisible: annotationsVisibleRef.current,
-        whiteboard: whiteboardRef.current,
-        splitCompare: splitCompareRef.current,
-        mmPerPt: mmPerPtRef.current,
-        normalizedViewport: norm,
-        compareNormalizedViewport: cmpNorm,
-        radiologyFilter: radiologyFilterRef.current,
-        dicomWindowLevel: dicomWindowLevelRef.current,
-        dicomPrivacyMask: dicomPrivacyMaskRef.current,
-        mediaStates: mediaStatesRef.current,
-        audienceViewport: { zoom: vp.zoom, panX: vp.panX, panY: vp.panY },
-      },
+    pendingAudienceVpRef.current = vp;
+    if (audienceVpRafRef.current !== null) return;
+    audienceVpRafRef.current = window.requestAnimationFrame(() => {
+      audienceVpRafRef.current = null;
+      const latestVp = pendingAudienceVpRef.current;
+      pendingAudienceVpRef.current = null;
+      if (!latestVp || !window.slideflow || !presenterStateRef.current.audienceConnected || !displayPrefsRef.current.mirrorMode) {
+        return;
+      }
+      const doc = activeDocRef.current;
+      const norm = toNormalizedViewport(latestVp, doc.slideWidth, doc.slideHeight, 32);
+      const cmpNorm = toNormalizedViewport(compareViewportRef.current, doc.slideWidth, doc.slideHeight, 32);
+      window.slideflow.syncAudienceState({
+        presenterState: {
+          ...presenterStateRef.current,
+          mirrorMode: true,
+          controlAuthority: displayPrefsRef.current.controlAuthority ?? 'shared',
+          interactiveDisplayIds: displayPrefsRef.current.interactiveDisplayIds ?? [],
+          annotationsVisible: annotationsVisibleRef.current,
+          whiteboard: whiteboardRef.current,
+          splitCompare: splitCompareRef.current,
+          mmPerPt: mmPerPtRef.current,
+          normalizedViewport: norm,
+          compareNormalizedViewport: cmpNorm,
+          radiologyFilter: radiologyFilterRef.current,
+          dicomWindowLevel: dicomWindowLevelRef.current,
+          dicomPrivacyMask: dicomPrivacyMaskRef.current,
+          mediaStates: mediaStatesRef.current,
+          audienceViewport: { zoom: latestVp.zoom, panX: latestVp.panX, panY: latestVp.panY },
+        },
+      });
     });
   }, []);
 
@@ -1617,6 +1739,15 @@ export const App: React.FC = () => {
       const clamped = Math.max(0, Math.min(activeDoc.slides.length - 1, index));
       const targetId = activeDoc.slides[clamped]?.id;
       if (!targetId) return;
+
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
+      const navStartMs = performance.now();
+      if (diagnosticsControllerRef.current) {
+        window.requestAnimationFrame(() => {
+          diagnosticsControllerRef.current?.recordSlideNavLatency(performance.now() - navStartMs);
+        });
+      }
 
       updateActiveSession((sess) => {
         let nextSel = [targetId];
@@ -2702,12 +2833,16 @@ export const App: React.FC = () => {
       matchesAction(e, id, keymap, customMap);
 
     const onPointerDownWindow = () => {
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
       if (spaceHeldRef.current) {
         spaceUsedForPanRef.current = true;
       }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      lastUserInteractionAtRef.current = Date.now();
+      dicomWorkerPool.notifyUserInteraction(120);
       if (
         hit(e, 'findInPresentation') &&
         !shortcutsOpen &&
@@ -5475,6 +5610,7 @@ export const App: React.FC = () => {
         open={settingsOpen}
         initialTab={settingsInitialTab}
         settings={settings}
+        diagnosticsEnabled={diagnosticsEnabled}
         updateState={updateState}
         onCheckForUpdates={() => {
           void window.slideflow?.checkForUpdates?.();
@@ -5493,6 +5629,20 @@ export const App: React.FC = () => {
         }}
         onOpenUpdateReleasePage={() => {
           void window.slideflow?.openUpdateReleasePage?.();
+        }}
+        onMarkFreezeIncident={async () => {
+          const inc = await window.slideflow?.markDiagnosticIncident?.('Marked manually from Settings');
+          if (inc) {
+            showToast(`Marked freeze incident (${inc.incidentId}) locally.`, 4000);
+          }
+        }}
+        onExportDiagnostics={async () => {
+          const res = await window.slideflow?.exportDiagnosticsBundle?.();
+          if (res?.ok) {
+            showToast(`Exported redacted diagnostics (${res.incidentCount} incidents).`, 5000);
+          } else {
+            showToast(res?.message || 'Diagnostics export unavailable.', 4000);
+          }
         }}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={(next) => {

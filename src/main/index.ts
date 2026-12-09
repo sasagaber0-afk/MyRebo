@@ -18,6 +18,7 @@ import { migrateAndValidateSettings, type AppSettings } from '../shared/settings
 import { validateUpdateSourceUrl } from '../shared/updater';
 import { DicomStudyBroker } from './dicomStudyBroker';
 import { computeStudioWindowBounds, DisplayManager, shouldRecreateAudienceWindow } from './displayManager';
+import { FlightRecorder } from './flightRecorder';
 import { extractLaunchFilePath, resolveRendererEntryUrl } from './platform/launchArgs';
 import { safeWriteFileAtomic } from './platform/safeFileWrite';
 import { StorageAndRecoveryManager } from './recoveryManager';
@@ -40,6 +41,7 @@ import {
   assertValidAudienceSyncPayload,
   assertValidBase64Payload,
   assertValidConfirmOverwriteArgs,
+  assertValidDiagnosticHeartbeat,
   assertValidDicomRelayManifestResponse,
   assertValidDicomRelayRegistration,
   assertValidDicomRelayResponse,
@@ -85,6 +87,7 @@ let pendingDicomFolderToOpen: string | null = null;
 let displayManager: DisplayManager;
 let storageManager: StorageAndRecoveryManager;
 let updateManager: UpdateManager | null = null;
+let flightRecorder: FlightRecorder | null = null;
 
 const fileCapabilities = new FileCapabilityManager();
 const dicomStudyBroker = new DicomStudyBroker({
@@ -356,6 +359,7 @@ function createStudioWindow(): void {
   });
 
   const studioWcId = studioWindow.webContents.id;
+  flightRecorder?.attachWindowContents(studioWindow.webContents, 'studio');
 
   if (!isMac) {
     studioWindow.setMenuBarVisibility(false);
@@ -520,6 +524,7 @@ function createOrUpdateAudienceWindows(
       audienceWindows.set(target.id, entry);
 
       win.setMenuBarVisibility(false);
+      flightRecorder?.attachWindowContents(win.webContents, `audience-${target.id}`);
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       win.webContents.on('will-navigate', (event, targetUrl) => {
         if (!isTrustedRendererUrl(targetUrl)) {
@@ -679,7 +684,13 @@ function handleAuthorized<TArgs extends unknown[], TResult>(
 ): void {
   ipcMain.handle(channel, (event, ...args) => {
     const auth = ipcGuard.authorizeEvent(channel, event);
-    return handler(auth, event, ...(args as TArgs));
+    if (!flightRecorder?.enabled) {
+      return handler(auth, event, ...(args as TArgs));
+    }
+    const startedAt = performance.now();
+    return Promise.resolve(handler(auth, event, ...(args as TArgs))).finally(() => {
+      flightRecorder?.recordSlowIpc(channel, performance.now() - startedAt);
+    });
   });
 }
 
@@ -1241,7 +1252,49 @@ function registerIpcHandlers(): void {
     totalMemoryBytes: os.totalmem(),
     freeMemoryBytes: os.freemem(),
     resourceProfileOverride: parseResourceProfileOverride(process.env.SLIDEFLOW_RESOURCE_PROFILE),
+    diagnosticsEnabled: Boolean(flightRecorder?.enabled),
   }));
+
+  handleAuthorized('diagnostics:get-status', () =>
+    flightRecorder
+      ? flightRecorder.getStatus()
+      : {
+          enabled: false,
+          sessionId: 'disabled',
+          startedAtMs: 0,
+          diagnosticsDir: path.join(app.getPath('userData'), 'diagnostics'),
+          sampleCount: 0,
+          incidentCount: 0,
+          lastHeartbeatAgeMs: null,
+          gpuStatus: 'unknown',
+        }
+  );
+
+  onAuthorized('diagnostics:heartbeat', (_auth, _e, payload: unknown) => {
+    if (!flightRecorder?.enabled) return;
+    const valid = assertValidDiagnosticHeartbeat(payload);
+    if (valid.windowRole === 'studio') {
+      flightRecorder.recordHeartbeat(valid);
+    }
+  });
+
+  handleAuthorized('diagnostics:mark-incident', (_auth, _e, note: unknown) => {
+    if (!flightRecorder?.enabled) return null;
+    const cleanNote = typeof note === 'string' && note.trim().length > 0 ? note : undefined;
+    return flightRecorder.markIncident(cleanNote);
+  });
+
+  handleAuthorized('diagnostics:export-bundle', () =>
+    flightRecorder
+      ? flightRecorder.exportBundle()
+      : {
+          ok: false,
+          incidentCount: 0,
+          sampleCount: 0,
+          redacted: true as const,
+          message: 'Diagnostics Flight Recorder is disabled (launch with SLIDEFLOW_DIAGNOSTICS=1).',
+        }
+  );
 }
 
 app.on('web-contents-created', (_event, contents) => {
@@ -1290,6 +1343,24 @@ if (hasSingleInstanceLock) {
     });
 
     storageManager = new StorageAndRecoveryManager(app.getPath('userData'));
+    const diagEnabled = process.env.SLIDEFLOW_DIAGNOSTICS === '1';
+    flightRecorder = new FlightRecorder({
+      enabled: diagEnabled,
+      appVersion: app.getVersion(),
+      diagnosticsDir: path.join(app.getPath('userData'), 'diagnostics'),
+      getWindowCount: () => BrowserWindow.getAllWindows().length,
+    });
+    if (diagEnabled) {
+      try {
+        flightRecorder.setGpuStatus(JSON.stringify(app.getGPUFeatureStatus()).slice(0, 300));
+      } catch {
+        flightRecorder.setGpuStatus('unavailable');
+      }
+      flightRecorder.start();
+    }
+    app.on('child-process-gone', (_e, details) => {
+      flightRecorder?.recordChildProcessGone(details);
+    });
     // Protected by single-instance lock AND executed before settings/recovery/IPC or any active save
     await storageManager.sweepAbandonedTempFiles();
     const settings = storageManager.loadSettings();
@@ -1414,6 +1485,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.on('will-quit', () => {
+    flightRecorder?.stop();
     clearCachedAudienceState();
     updateManager?.dispose();
     displayManager?.dispose();

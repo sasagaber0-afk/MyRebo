@@ -113,6 +113,36 @@ export interface SmartBoardWorkspaceProps {
   onMediaCommand?: (cmd: MediaControlCommand) => void;
 }
 
+const SmartBoardClock: React.FC = React.memo(() => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+  const clockLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
+        <Clock size={15} aria-hidden="true" />
+        <span className="sf-tabular">{clockLabel}</span>
+      </span>
+      <button
+        type="button"
+        className="sf-btn"
+        style={{ fontSize: 11, padding: '2px 8px' }}
+        onClick={() => setElapsedSec(0)}
+      >
+        Reset Timer
+      </button>
+    </div>
+  );
+});
+
 export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   doc,
   slideIndex,
@@ -185,15 +215,9 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [screenCover, setScreenCover] = useState<'none' | 'black' | 'white'>('none');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
     void window.slideflow?.getWindowFullscreen?.().then(setIsFullscreen);
-  }, []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
   }, []);
 
   const scaleClass =
@@ -203,10 +227,6 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   const nextSlide = slideIndex + 1 < doc.slides.length ? doc.slides[slideIndex + 1] : null;
   const activeSlideId = whiteboard.active ? '__whiteboard__' : curSlide.id;
   const activeAnnotations = annotationsBySlide[activeSlideId] ?? [];
-
-  const mins = Math.floor(elapsedSec / 60);
-  const secs = elapsedSec % 60;
-  const clockLabel = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
   return (
     <section
@@ -674,20 +694,7 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
               gap: 12,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
-                <Clock size={15} aria-hidden="true" />
-                <span className="sf-tabular">{clockLabel}</span>
-              </span>
-              <button
-                type="button"
-                className="sf-btn"
-                style={{ fontSize: 11, padding: '2px 8px' }}
-                onClick={() => setElapsedSec(0)}
-              >
-                Reset Timer
-              </button>
-            </div>
+            <SmartBoardClock />
 
             {nextSlide && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

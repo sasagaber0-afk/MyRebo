@@ -462,6 +462,44 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const dicomBitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
   const dicomBitmapPendingRef = useRef<Set<string>>(new Set());
   const [dicomBitmapTick, setDicomBitmapTick] = useState(0);
+  const pointerMoveUiRafRef = useRef<number | null>(null);
+  const pendingLiveAnnRef = useRef<AnnotationItem | null | undefined>(undefined);
+  const pendingEraserHoverRef = useRef<AnnotationPoint | null | undefined>(undefined);
+  const pendingPointerActRef = useRef<
+    { kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null } | undefined
+  >(undefined);
+
+  const schedulePointerUiFlush = useCallback(() => {
+    if (pointerMoveUiRafRef.current !== null) return;
+    pointerMoveUiRafRef.current = window.requestAnimationFrame(() => {
+      pointerMoveUiRafRef.current = null;
+      if (pendingLiveAnnRef.current !== undefined) {
+        const nextAnn = pendingLiveAnnRef.current;
+        pendingLiveAnnRef.current = undefined;
+        setLiveAnnotation(nextAnn);
+      }
+      if (pendingEraserHoverRef.current !== undefined) {
+        const nextHover = pendingEraserHoverRef.current;
+        pendingEraserHoverRef.current = undefined;
+        setEraserHoverPt((prev) => (prev === null && nextHover === null ? null : nextHover));
+      }
+      if (pendingPointerActRef.current !== undefined) {
+        const nextAct = pendingPointerActRef.current;
+        pendingPointerActRef.current = undefined;
+        onPointerActivity?.(nextAct.kind, nextAct.pt);
+      }
+    });
+  }, [onPointerActivity]);
+
+  const cancelPendingPointerUiFlush = useCallback(() => {
+    if (pointerMoveUiRafRef.current !== null) {
+      window.cancelAnimationFrame(pointerMoveUiRafRef.current);
+      pointerMoveUiRafRef.current = null;
+    }
+    pendingLiveAnnRef.current = undefined;
+    pendingEraserHoverRef.current = undefined;
+    pendingPointerActRef.current = undefined;
+  }, []);
 
   const activeElements = livePreviewElements ?? slide.elements;
   const selectedElements = useMemo(
@@ -1063,6 +1101,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   useEffect(() => {
     return () => {
+      cancelPendingPointerUiFlush();
       if (rafHandleRef.current !== null) window.cancelAnimationFrame(rafHandleRef.current);
       if (wheelRafRef.current !== null) window.cancelAnimationFrame(wheelRafRef.current);
       if (laserRafRef.current !== null) window.cancelAnimationFrame(laserRafRef.current);
@@ -1171,7 +1210,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     return () => ro.disconnect();
   }, [doc.slideWidth, doc.slideHeight, mode, readOnly, scheduleFrame]);
 
-  // Spacebar panning support
+  // Spacebar panning & focus-loss interaction reset (prevents stuck Smart Board drags after Alt+Tab/dialog blur)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
@@ -1181,13 +1220,28 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false);
     };
+    const onWindowBlur = () => {
+      cancelPendingPointerUiFlush();
+      gestureRecognizerRef.current.resetAll();
+      activeTouchesRef.current.clear();
+      threeFingerPanRef.current = null;
+      pinchStartRef.current = null;
+      dragRef.current = { kind: 'none' };
+      setSpacePressed(false);
+      setIsPanningUi(false);
+      setWlHud(null);
+      setDicomWlHud(null);
+      setSliceScrubHud(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
-  }, []);
+  }, [cancelPendingPointerUiFlush]);
 
   // Reclaim temporary PDF offscreen snapshot buffer and invalidate pending async draws on unmount
   useEffect(() => {
@@ -2215,24 +2269,34 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const tool = annotationSettings?.tool ?? 'none';
       const isStylusEraserMove = e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
       if (mode !== 'edit' && (tool === 'eraser' || isStylusEraserMove)) {
-        setEraserHoverPt(slidePt);
-      } else {
-        setEraserHoverPt((prev) => (prev !== null ? null : prev));
+        pendingEraserHoverRef.current = slidePt;
+        schedulePointerUiFlush();
+      } else if (eraserHoverPt !== null || pendingEraserHoverRef.current) {
+        pendingEraserHoverRef.current = null;
+        schedulePointerUiFlush();
       }
 
       if (mode !== 'edit' && (tool === 'laser' || tool === 'spotlight' || tool === 'magnifier')) {
-        onPointerActivity?.(tool, {
-          x: slidePt.x,
-          y: slidePt.y,
-          active: e.pointerType === 'mouse' ? true : e.buttons > 0 || tool === 'laser',
-        });
+        pendingPointerActRef.current = {
+          kind: tool,
+          pt: {
+            x: slidePt.x,
+            y: slidePt.y,
+            active: e.pointerType === 'mouse' ? true : e.buttons > 0 || tool === 'laser',
+          },
+        };
+        schedulePointerUiFlush();
         if (e.buttons === 0) return;
       }
 
       if (mode !== 'edit' && tool === 'angle' && angleDraftRef.current && e.buttons === 0 && annotationSettings) {
-        setLiveAnnotation(
-          createAnnotationItem(effectiveSlideId, 'angle', annotationSettings, [...angleDraftRef.current, slidePt])
+        pendingLiveAnnRef.current = createAnnotationItem(
+          effectiveSlideId,
+          'angle',
+          annotationSettings,
+          [...angleDraftRef.current, slidePt]
         );
+        schedulePointerUiFlush();
         return;
       }
       if (mode !== 'edit' && tool === 'cobbAngle' && cobbDraftRef.current && e.buttons === 0 && annotationSettings) {
@@ -2240,13 +2304,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           cobbDraftRef.current.length === 2
             ? [...cobbDraftRef.current, slidePt, slidePt]
             : [...cobbDraftRef.current, slidePt];
-        setLiveAnnotation(createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, previewPts));
+        pendingLiveAnnRef.current = createAnnotationItem(effectiveSlideId, 'cobbAngle', annotationSettings, previewPts);
+        schedulePointerUiFlush();
         return;
       }
       if (mode !== 'edit' && tool === 'roiPolygon' && polyDraftRef.current && e.buttons === 0 && annotationSettings) {
-        setLiveAnnotation(
-          createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, [...polyDraftRef.current, slidePt])
+        pendingLiveAnnRef.current = createAnnotationItem(
+          effectiveSlideId,
+          'roiPolygon',
+          annotationSettings,
+          [...polyDraftRef.current, slidePt]
         );
+        schedulePointerUiFlush();
         return;
       }
 
@@ -2404,7 +2473,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           d.points = [d.points[0], { x: slidePt.x, y: slidePt.y, pressure }];
         }
         if (annotationSettings) {
-          setLiveAnnotation(createAnnotationItem(effectiveSlideId, d.kindName, annotationSettings, [...d.points]));
+          pendingLiveAnnRef.current = createAnnotationItem(
+            effectiveSlideId,
+            d.kindName,
+            annotationSettings,
+            [...d.points]
+          );
+          schedulePointerUiFlush();
         }
         return;
       }
@@ -2521,11 +2596,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       gestureSettings,
       kickLaserLoop,
       drawOverlayOnly,
+      eraserHoverPt,
+      schedulePointerUiFlush,
     ]
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      cancelPendingPointerUiFlush();
       gestureRecognizerRef.current.onPointerUpOrCancel({
         pointerId: e.pointerId,
         pointerType: e.pointerType,
@@ -2848,7 +2926,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
       onPointerLeave={() => {
+        cancelPendingPointerUiFlush();
         setEraserHoverPt(null);
         gestureRecognizerRef.current.resetAll();
         if (annotationSettings?.tool === 'laser' || annotationSettings?.tool === 'spotlight' || annotationSettings?.tool === 'magnifier') {

@@ -2,6 +2,19 @@ import type { DicomWindowLevel } from './dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
 import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
 import type { ResourceProfileTier } from './resourcePolicy';
+import type {
+  DiagnosticExportResult,
+  DiagnosticHeartbeatPayload,
+  DiagnosticIncident,
+  DiagnosticStatusSnapshot,
+} from './diagnostics';
+
+export type {
+  DiagnosticExportResult,
+  DiagnosticHeartbeatPayload,
+  DiagnosticIncident,
+  DiagnosticStatusSnapshot,
+};
 
 export interface AppInfoSnapshot {
   version: string;
@@ -12,6 +25,7 @@ export interface AppInfoSnapshot {
   totalMemoryBytes: number;
   freeMemoryBytes: number;
   resourceProfileOverride: ResourceProfileTier | null;
+  diagnosticsEnabled?: boolean;
 }
 
 export interface DisplayDescriptor {

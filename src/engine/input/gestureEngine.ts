@@ -40,6 +40,7 @@ interface TrackedTouch {
   startY: number;
   curX: number;
   curY: number;
+  lastSeenMs: number;
 }
 
 /**
@@ -57,6 +58,26 @@ export class TouchGestureRecognizer {
   private prevPinchMid = { x: 0, y: 0 };
   private prevThreeMid = { x: 0, y: 0 };
   private stylusActiveUntilMs = 0;
+  private static readonly STYLUS_ACTIVE_LEASE_MS = 1200;
+  private static readonly TOUCH_STALE_TIMEOUT_MS = 4000;
+
+  private pruneStaleTouches(nowMs: number): void {
+    let removed = false;
+    for (const [id, touch] of this.touches.entries()) {
+      if (nowMs - touch.lastSeenMs > TouchGestureRecognizer.TOUCH_STALE_TIMEOUT_MS) {
+        this.touches.delete(id);
+        removed = true;
+      }
+    }
+    if (removed) {
+      if (this.touches.size < 3 && this.latchedMode === 'threePan') {
+        this.latchedMode = 'none';
+      }
+      if (this.touches.size < 2) {
+        this.resetTwoFingerSession();
+      }
+    }
+  }
 
   public isPalmContact(sample: TouchSampleInput, settings: GestureSettings): boolean {
     if (!settings.palmFilterHeuristic) return false;
@@ -69,8 +90,10 @@ export class TouchGestureRecognizer {
   }
 
   public notifyStylusEvent(active: boolean, nowMs = Date.now()): void {
-    // Hold a short 180ms guard window after lifting pen so resting wrist cannot immediately trigger touch swipe
-    this.stylusActiveUntilMs = active ? Infinity : nowMs + 180;
+    // Bounded lease prevents dropped HID pen-up events from permanently locking touch navigation.
+    this.stylusActiveUntilMs = active
+      ? nowMs + TouchGestureRecognizer.STYLUS_ACTIVE_LEASE_MS
+      : nowMs + 180;
     if (active) {
       this.resetTwoFingerSession();
     }
@@ -100,6 +123,7 @@ export class TouchGestureRecognizer {
     settings: GestureSettings
   ): GestureRecognizedEvent | null {
     const now = sample.timestampMs ?? Date.now();
+    this.pruneStaleTouches(now);
     if (sample.pointerType === 'pen') {
       this.notifyStylusEvent(true, now);
       return null;
@@ -119,6 +143,7 @@ export class TouchGestureRecognizer {
       startY: sample.y,
       curX: sample.x,
       curY: sample.y,
+      lastSeenMs: now,
     });
 
     if (this.touches.size === 2) {
@@ -151,8 +176,12 @@ export class TouchGestureRecognizer {
     touchSensitivity = 1.0
   ): GestureRecognizedEvent | null {
     const now = sample.timestampMs ?? Date.now();
+    this.pruneStaleTouches(now);
     if (sample.pointerType === 'pen') {
-      this.notifyStylusEvent(true, now);
+      // Passive stylus hover (pressure === 0) must not engage stylus touch lockout
+      if ((sample.pressure ?? 0) > 0) {
+        this.notifyStylusEvent(true, now);
+      }
       return null;
     }
     if (sample.pointerType !== 'touch') return null;
@@ -161,6 +190,7 @@ export class TouchGestureRecognizer {
     if (!tracked) return null;
     tracked.curX = sample.x;
     tracked.curY = sample.y;
+    tracked.lastSeenMs = now;
 
     if (!settings.enabled || this.isStylusLocked(settings, now)) {
       return null;

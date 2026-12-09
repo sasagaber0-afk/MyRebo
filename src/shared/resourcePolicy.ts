@@ -107,3 +107,29 @@ export function resolveAdaptiveResourcePolicy(input: ResourcePolicyInput): Adapt
     freeMemoryGb: Math.round((freeMemoryBytes / GIB) * 100) / 100,
   };
 }
+
+/**
+ * Applies memory pressure hysteresis so worker and LRU budgets do not oscillate
+ * repeatedly when available RAM hovers around a tier boundary.
+ */
+export function evaluateResourcePolicyWithHysteresis(
+  prevPolicy: AdaptiveResourcePolicy | null,
+  input: ResourcePolicyInput
+): AdaptiveResourcePolicy {
+  const candidate = resolveAdaptiveResourcePolicy(input);
+  if (!prevPolicy || candidate.source === 'override') {
+    return candidate;
+  }
+  const freeMemoryBytes = Number.isFinite(input.freeMemoryBytes)
+    ? Number(input.freeMemoryBytes)
+    : input.totalMemoryBytes;
+
+  // Step down immediately on critical memory pressure; require clear headroom (+1 GiB band) to step back up
+  if (prevPolicy.tier === 'low' && candidate.tier !== 'low') {
+    const recoverHeadroomBytes = 2.25 * GIB;
+    if (freeMemoryBytes < recoverHeadroomBytes && candidate.cpuCores > 2 && candidate.totalMemoryGb > 8.5) {
+      return resolveAdaptiveResourcePolicy({ ...input, profileOverride: 'low', freeMemoryBytes });
+    }
+  }
+  return candidate;
+}

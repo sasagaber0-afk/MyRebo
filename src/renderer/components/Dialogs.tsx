@@ -362,12 +362,15 @@ interface SettingsDialogProps {
   open: boolean;
   initialTab?: SettingsTabId;
   settings: AppSettings;
+  diagnosticsEnabled?: boolean;
   updateState?: UpdateStateSnapshot | null;
   onCheckForUpdates?: () => void;
   onDownloadUpdate?: () => void;
   onInstallAndRestart?: (confirmEndPresentation?: boolean) => Promise<void> | void;
   onDismissUpdate?: (version: string) => void;
   onOpenUpdateReleasePage?: () => void;
+  onMarkFreezeIncident?: () => Promise<void> | void;
+  onExportDiagnostics?: () => Promise<void> | void;
   onClose: () => void;
   onUpdateSettings: (next: AppSettings) => void;
 }
@@ -388,12 +391,15 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
   initialTab,
   settings,
+  diagnosticsEnabled = false,
   updateState = null,
   onCheckForUpdates,
   onDownloadUpdate,
   onInstallAndRestart,
   onDismissUpdate,
   onOpenUpdateReleasePage,
+  onMarkFreezeIncident,
+  onExportDiagnostics,
   onClose,
   onUpdateSettings,
 }) => {
@@ -502,6 +508,43 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 onChange={(e) => onUpdateSettings({ ...settings, autosaveIntervalSec: Number(e.target.value) })}
               />
             </label>
+            {diagnosticsEnabled && (
+              <div
+                data-testid="smartboard-flight-recorder-controls"
+                style={{
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-hairline)',
+                  background: 'var(--bg-surface-2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <span className="sf-section-title" style={{ marginBottom: 0 }}>
+                  Smart Board Flight Recorder Active (Local Only)
+                </span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-outline"
+                    style={{ fontSize: 11.5, padding: '4px 10px' }}
+                    onClick={() => void onMarkFreezeIncident?.()}
+                  >
+                    Mark Freeze Incident
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-primary"
+                    style={{ fontSize: 11.5, padding: '4px 10px' }}
+                    onClick={() => void onExportDiagnostics?.()}
+                  >
+                    Export Local Diagnostics
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

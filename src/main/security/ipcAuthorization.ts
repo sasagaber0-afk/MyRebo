@@ -114,6 +114,10 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'audience:dicom-sync-status': 'audience',
   'settings:load': 'any-authorized',
   'app:info': 'any-authorized',
+  'diagnostics:get-status': 'studio',
+  'diagnostics:heartbeat': 'any-authorized',
+  'diagnostics:mark-incident': 'studio',
+  'diagnostics:export-bundle': 'studio',
 };
 
 export interface RendererOriginOptions {
@@ -749,4 +753,38 @@ export function assertValidSampleName(name: unknown): string {
       err instanceof Error ? err.message : 'Invalid sample file name.'
     );
   }
+}
+
+export function assertValidDiagnosticHeartbeat(
+  payload: unknown
+): import('../../shared/diagnostics').DiagnosticHeartbeatPayload {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid diagnostic heartbeat payload.');
+  }
+  const raw = payload as Record<string, unknown>;
+  const safeNum = (v: unknown, max = 1e12): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(max, v) : 0;
+  return {
+    windowRole: raw.windowRole === 'audience' ? 'audience' : 'studio',
+    sentAtMs: safeNum(raw.sentAtMs, Number.MAX_SAFE_INTEGER),
+    rafP95Ms: safeNum(raw.rafP95Ms, 600000),
+    rafMaxMs: safeNum(raw.rafMaxMs, 600000),
+    longTaskCount50Ms: safeNum(raw.longTaskCount50Ms, 100000),
+    longTaskCount250Ms: safeNum(raw.longTaskCount250Ms, 100000),
+    longTaskCount1000Ms: safeNum(raw.longTaskCount1000Ms, 100000),
+    pointerEventCount: safeNum(raw.pointerEventCount, 1000000),
+    lastAutosaveMs: safeNum(raw.lastAutosaveMs, 600000),
+    ...(typeof raw.lastSlideNavLatencyMs === 'number' && Number.isFinite(raw.lastSlideNavLatencyMs)
+      ? { lastSlideNavLatencyMs: safeNum(raw.lastSlideNavLatencyMs, 600000) }
+      : {}),
+    ...(typeof raw.activeFormat === 'string' || raw.activeFormat === null
+      ? { activeFormat: raw.activeFormat ? raw.activeFormat.slice(0, 32) : null }
+      : {}),
+    ...(typeof raw.slideCount === 'number' ? { slideCount: safeNum(raw.slideCount, 100000) } : {}),
+    ...(typeof raw.activeSlideIndex === 'number' ? { activeSlideIndex: safeNum(raw.activeSlideIndex, 100000) } : {}),
+    ...(typeof raw.dicomStoreBytes === 'number' ? { dicomStoreBytes: safeNum(raw.dicomStoreBytes) } : {}),
+    ...(typeof raw.dicomRawBytes === 'number' ? { dicomRawBytes: safeNum(raw.dicomRawBytes) } : {}),
+    ...(typeof raw.workerQueued === 'number' ? { workerQueued: safeNum(raw.workerQueued, 100000) } : {}),
+    ...(typeof raw.workerActive === 'number' ? { workerActive: safeNum(raw.workerActive, 1000) } : {}),
+  };
 }

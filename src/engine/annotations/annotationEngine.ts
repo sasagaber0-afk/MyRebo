@@ -83,6 +83,17 @@ export class AnnotationStore {
   private redoStack: AnnotationSnapshot[] = [];
   private activeTransaction: AnnotationSnapshot | null = null;
   private transactionDirty = false;
+  private temporaryCount = 0;
+
+  private recalculateTemporaryCount(): void {
+    let count = 0;
+    for (const list of Object.values(this.bySlide)) {
+      for (const it of list) {
+        if (it.temporary) count += 1;
+      }
+    }
+    this.temporaryCount = count;
+  }
 
   public getLayers(): AnnotationLayerState[] {
     return this.layers.map((l) => ({ ...l }));
@@ -200,6 +211,7 @@ export class AnnotationStore {
     this.redoStack = [];
     this.activeTransaction = null;
     this.transactionDirty = false;
+    this.recalculateTemporaryCount();
   }
 
   public nextPinNumber(slideId: string): number {
@@ -221,6 +233,9 @@ export class AnnotationStore {
     const list = this.bySlide[normalized.slideId] ? [...this.bySlide[normalized.slideId]] : [];
     list.push(normalized);
     this.bySlide = { ...this.bySlide, [normalized.slideId]: list };
+    if (normalized.temporary) {
+      this.temporaryCount += 1;
+    }
     return true;
   }
 
@@ -386,6 +401,7 @@ export class AnnotationStore {
       }
     }
     this.bySlide = { ...this.bySlide, [slideId]: [...lockedExisting, ...unlockedIncoming] };
+    this.recalculateTemporaryCount();
   }
 
   public updateItemsById(
@@ -424,6 +440,7 @@ export class AnnotationStore {
     if (next.length === existing.length) return false;
     this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: next };
+    this.recalculateTemporaryCount();
     return true;
   }
 
@@ -443,6 +460,7 @@ export class AnnotationStore {
     if (kept.length === existing.length) return false;
     this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: kept };
+    this.recalculateTemporaryCount();
     return true;
   }
 
@@ -453,6 +471,7 @@ export class AnnotationStore {
     if (keptLocked.length === existing.length) return;
     this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: keptLocked };
+    this.recalculateTemporaryCount();
   }
 
   public clearLayerOnSlide(
@@ -467,18 +486,28 @@ export class AnnotationStore {
     if (kept.length === existing.length) return false;
     this.pushUndo(slideId, owner);
     this.bySlide = { ...this.bySlide, [slideId]: kept };
+    this.recalculateTemporaryCount();
     return true;
   }
 
-  public pruneExpiredTemporary(maxAgeMs = 5000): boolean {
-    const now = Date.now();
+  public pruneExpiredTemporary(maxAgeMs = 5000, nowMs = Date.now()): boolean {
+    if (this.temporaryCount === 0) return false;
     let changed = false;
+    let remainingTemp = 0;
     const next: Record<string, AnnotationItem[]> = {};
     for (const [sid, list] of Object.entries(this.bySlide)) {
-      const filtered = list.filter((it) => !it.temporary || now - it.createdAt < maxAgeMs);
+      const filtered = list.filter((it) => {
+        if (!it.temporary) return true;
+        if (nowMs - it.createdAt < maxAgeMs) {
+          remainingTemp += 1;
+          return true;
+        }
+        return false;
+      });
       if (filtered.length !== list.length) changed = true;
       next[sid] = filtered;
     }
+    this.temporaryCount = remainingTemp;
     if (changed) this.bySlide = next;
     return changed;
   }
@@ -535,6 +564,7 @@ export class AnnotationStore {
       owner: snap.owner,
     });
     this.bySlide = { ...this.bySlide, [snap.slideId]: this.mergeRespectingLocked(snap.slideId, snap.items) };
+    this.recalculateTemporaryCount();
   }
 
   public redo(): void {
@@ -546,6 +576,7 @@ export class AnnotationStore {
       owner: snap.owner,
     });
     this.bySlide = { ...this.bySlide, [snap.slideId]: this.mergeRespectingLocked(snap.slideId, snap.items) };
+    this.recalculateTemporaryCount();
   }
 
   public undoForOwner(owner: AnnotationActionOwner): boolean {
@@ -567,6 +598,7 @@ export class AnnotationStore {
       ...this.bySlide,
       [snap.slideId]: this.mergeRespectingOwnerAndLocked(snap.slideId, snap.items, owner),
     };
+    this.recalculateTemporaryCount();
     return true;
   }
 
@@ -589,6 +621,7 @@ export class AnnotationStore {
       ...this.bySlide,
       [snap.slideId]: this.mergeRespectingOwnerAndLocked(snap.slideId, snap.items, owner),
     };
+    this.recalculateTemporaryCount();
     return true;
   }
 

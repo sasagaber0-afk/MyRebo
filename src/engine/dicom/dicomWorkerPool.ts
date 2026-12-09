@@ -54,6 +54,8 @@ export class DicomDecodeWorkerPool {
   private workerRecycles = 0;
   private workersDisabled = false;
   private workerInitError: string | null = null;
+  private yieldLowUntilMs = 0;
+  private yieldTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(maxWorkers = 2) {
     this.maxWorkers = Math.max(1, maxWorkers);
@@ -186,11 +188,36 @@ export class DicomDecodeWorkerPool {
     return wasActive;
   }
 
+  private canDispatchJob(job: PendingJob): boolean {
+    if (job.priority === 'high') return true;
+    return Date.now() >= this.yieldLowUntilMs;
+  }
+
+  private scheduleYieldResume(): void {
+    const delayMs = Math.max(10, this.yieldLowUntilMs - Date.now());
+    if (this.yieldTimer !== null) return;
+    this.yieldTimer = setTimeout(() => {
+      this.yieldTimer = null;
+      this.pumpQueue();
+    }, delayMs);
+  }
+
+  public notifyUserInteraction(yieldMs = 120): void {
+    const safeMs = Math.max(0, Math.min(2000, Math.floor(yieldMs)));
+    if (safeMs <= 0) return;
+    this.yieldLowUntilMs = Math.max(this.yieldLowUntilMs, Date.now() + safeMs);
+  }
+
   private pumpQueue(): void {
     if (this.queue.length === 0) return;
 
     if (this.canUseWebWorkers()) {
       while (this.queue.length > 0) {
+        const nextCandidate = this.queue[0];
+        if (!nextCandidate.aborted && !nextCandidate.signal?.aborted && !this.canDispatchJob(nextCandidate)) {
+          this.scheduleYieldResume();
+          break;
+        }
         const busyCount = this.slots.filter((s) => s.busyJobId !== null).length;
         if (busyCount >= this.maxWorkers) break;
         let idleSlot = this.slots.find((s) => s.busyJobId === null) ?? null;
@@ -236,6 +263,11 @@ export class DicomDecodeWorkerPool {
 
     // Asynchronous chunked fallback (Node/Vitest or environments blocking module workers)
     while (this.queue.length > 0 && this.fallbackActiveCount < this.maxWorkers) {
+      const nextCandidate = this.queue[0];
+      if (!nextCandidate.aborted && !nextCandidate.signal?.aborted && !this.canDispatchJob(nextCandidate)) {
+        this.scheduleYieldResume();
+        break;
+      }
       const job = this.queue.shift()!;
       if (job.aborted || job.signal?.aborted) {
         this.cleanupJobSignal(job);
@@ -351,6 +383,11 @@ export class DicomDecodeWorkerPool {
   }
 
   public dispose(): void {
+    if (this.yieldTimer !== null) {
+      clearTimeout(this.yieldTimer);
+      this.yieldTimer = null;
+    }
+    this.yieldLowUntilMs = 0;
     while (this.queue.length > 0) {
       const job = this.queue.shift()!;
       job.aborted = true;

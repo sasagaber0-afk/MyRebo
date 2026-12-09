@@ -4,6 +4,10 @@ import type {
   AudienceInputEvent,
   AudienceMetrics,
   AudienceSyncPayload,
+  DiagnosticExportResult,
+  DiagnosticHeartbeatPayload,
+  DiagnosticIncident,
+  DiagnosticStatusSnapshot,
   DicomAudienceSyncStatus,
   DicomFolderOpenResult,
   DicomReadStudyFileRequest,
@@ -91,6 +95,10 @@ export interface SlideFlowBridge {
   onUpdateStateChanged?: (cb: (state: UpdateStateSnapshot) => void) => () => void;
   platform: NodeJS.Platform;
   getAppInfo: () => Promise<AppInfoSnapshot>;
+  getDiagnosticsStatus?: () => Promise<DiagnosticStatusSnapshot>;
+  sendDiagnosticHeartbeat?: (payload: DiagnosticHeartbeatPayload) => void;
+  markDiagnosticIncident?: (note?: string) => Promise<DiagnosticIncident | null>;
+  exportDiagnosticsBundle?: () => Promise<DiagnosticExportResult>;
 }
 
 const api: SlideFlowBridge = {
@@ -207,6 +215,10 @@ const api: SlideFlowBridge = {
   },
   platform: process.platform,
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  getDiagnosticsStatus: () => ipcRenderer.invoke('diagnostics:get-status'),
+  sendDiagnosticHeartbeat: (payload) => ipcRenderer.send('diagnostics:heartbeat', payload),
+  markDiagnosticIncident: (note) => ipcRenderer.invoke('diagnostics:mark-incident', note),
+  exportDiagnosticsBundle: () => ipcRenderer.invoke('diagnostics:export-bundle'),
 };
 
 contextBridge.exposeInMainWorld('slideflow', api);

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Bookmark,
@@ -108,6 +108,24 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
   const [renamingSlideId, setRenamingSlideId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; slideId: string; idx: number } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(640);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    setViewportH(Math.max(200, el.clientHeight || 640));
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setViewportH(entry.contentRect.height);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tab]);
 
   const isEdit = mode === 'edit';
 
@@ -391,15 +409,45 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
           />
         </div>
       ) : (
-      <div className="sf-scroll" style={{ flex: 1, padding: 8 }}>
-        {tab === 'slides' && (
+      <div
+        ref={scrollContainerRef}
+        className="sf-scroll"
+        style={{ flex: 1, padding: 8 }}
+        onScroll={(e) => {
+          if (tab === 'slides' && doc.slides.length > 40) {
+            setScrollTop(e.currentTarget.scrollTop);
+          }
+        }}
+      >
+        {tab === 'slides' && (() => {
+          const thumbW = Math.max(120, width - 54);
+          const thumbH = Math.max(48, Math.round(thumbW * (doc.slideHeight / Math.max(1, doc.slideWidth))));
+          const itemStridePx = thumbH + 56;
+          const canVirtualize = doc.slides.length > 40 && doc.sections.length === 0;
+          let renderStart = 0;
+          let renderEnd = doc.slides.length;
+          if (canVirtualize) {
+            const overscan = 6;
+            renderStart = Math.max(0, Math.floor(scrollTop / itemStridePx) - overscan);
+            renderEnd = Math.min(doc.slides.length, Math.ceil((scrollTop + viewportH) / itemStridePx) + overscan);
+          }
+          const topPadPx = canVirtualize ? renderStart * itemStridePx : 0;
+          const bottomPadPx = canVirtualize ? Math.max(0, (doc.slides.length - renderEnd) * itemStridePx) : 0;
+          const sliceIndices: number[] = [];
+          for (let i = renderStart; i < renderEnd; i++) {
+            sliceIndices.push(i);
+          }
+
+          return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {doc.slides.map((slide, idx) => {
+            {topPadPx > 0 && <div aria-hidden="true" style={{ height: topPadPx, flexShrink: 0 }} />}
+            {sliceIndices.map((idx) => {
+              const slide = doc.slides[idx];
+              if (!slide) return null;
               const isSelected = selectedSlideIds.includes(slide.id);
               const isActive = idx === activeSlideIndex;
               const isBookmarked = doc.bookmarks.includes(slide.id);
               const isFavorite = doc.favorites.includes(slide.id);
-              const thumbW = Math.max(120, width - 54);
 
               const showSecHeader =
                 Boolean(slide.sectionId) && slide.sectionId !== lastSectionSeen;
@@ -575,8 +623,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = React.memo(({
                 </React.Fragment>
               );
             })}
+            {bottomPadPx > 0 && <div aria-hidden="true" style={{ height: bottomPadPx, flexShrink: 0 }} />}
           </div>
-        )}
+          );
+        })()}
         {tab === 'favorites' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, padding: '2px 2px 4px' }}>
