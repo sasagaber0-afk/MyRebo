@@ -14,6 +14,7 @@ import type {
   RecoveryEntry,
   SaveFileOptions,
 } from '../../shared/ipc';
+import { sanitizeMultiPaneWorkspaceState } from '../../shared/multiPane';
 import { DICOM_STUDY_TOKEN_RE, MAX_DICOM_SINGLE_FILE_BYTES } from '../dicomStudyBroker';
 import { sanitizeSuggestedFileName, validateSingleSegmentName } from './fileCapabilities';
 
@@ -461,6 +462,7 @@ const AUDIENCE_INPUT_TYPES = new Set([
   'viewport',
   'slide-nav',
   'slide-jump',
+  'pane-focus',
   'pointer',
   'radiology-filter',
   'annotations-visible',
@@ -476,9 +478,21 @@ export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {
   if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience input event.');
   }
-  const raw = ev as { type?: unknown };
+  const raw = ev as { type?: unknown; paneId?: unknown };
   if (typeof raw.type !== 'string' || !AUDIENCE_INPUT_TYPES.has(raw.type)) {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Unsupported audience input event type.');
+  }
+  if (
+    raw.type === 'pane-focus' &&
+    (typeof raw.paneId !== 'string' || raw.paneId.length === 0 || raw.paneId.length > 64)
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience pane-focus requires a valid paneId.');
+  }
+  if (
+    raw.paneId !== undefined &&
+    (typeof raw.paneId !== 'string' || raw.paneId.length === 0 || raw.paneId.length > 64)
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience paneId.');
   }
   return ev as AudienceInputEvent;
 }
@@ -550,6 +564,24 @@ export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPa
   }
   if (raw.dicomSync !== undefined && raw.dicomSync !== null) {
     assertValidDicomAudienceSyncDescriptor(raw.dicomSync);
+  }
+  if (raw.additionalDicomSyncs !== undefined) {
+    if (
+      !raw.additionalDicomSyncs ||
+      typeof raw.additionalDicomSyncs !== 'object' ||
+      Array.isArray(raw.additionalDicomSyncs)
+    ) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience sync additionalDicomSyncs.');
+    }
+    for (const desc of Object.values(raw.additionalDicomSyncs)) {
+      assertValidDicomAudienceSyncDescriptor(desc);
+    }
+  }
+  const rawMp = (raw.presenterState as { multiPane?: unknown }).multiPane;
+  if (rawMp !== undefined && rawMp !== null) {
+    if (!sanitizeMultiPaneWorkspaceState(rawMp)) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid presenterState.multiPane.');
+    }
   }
   return payload as AudienceSyncPayload;
 }

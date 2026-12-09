@@ -242,7 +242,7 @@ describe('Phase 3 — Unified Annotation Layers & Versioned Teaching Sessions', 
 
     const result = parseTeachingSessionJson(json);
     expect(result.migratedFromVersion).toBe(TEACHING_SESSION_SCHEMA_VERSION);
-    expect(result.session.schemaVersion).toBe(1);
+    expect(result.session.schemaVersion).toBe(TEACHING_SESSION_SCHEMA_VERSION);
     expect(result.session.document.title).toBe('CT Chest — فحص الصدر');
     expect(result.session.activeSlideIndex).toBe(1);
     expect(result.session.bookmarks).toEqual([doc.slides[1].id]);
@@ -304,7 +304,7 @@ describe('Phase 3 — Unified Annotation Layers & Versioned Teaching Sessions', 
     });
 
     expect(legacy.migratedFromVersion).toBe(0);
-    expect(legacy.session.schemaVersion).toBe(1);
+    expect(legacy.session.schemaVersion).toBe(TEACHING_SESSION_SCHEMA_VERSION);
     expect(legacy.session.mmPerPt).toBeNull();
     expect(legacy.session.radiologyFilter.brightness).toBe(2.5);
     expect(legacy.session.radiologyFilter.contrast).toBe(0.3);

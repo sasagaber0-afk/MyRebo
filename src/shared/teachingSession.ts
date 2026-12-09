@@ -20,8 +20,14 @@ import {
   type SplitCompareState,
   type WhiteboardState,
 } from './ipc';
+import {
+  buildPaneAnnotationScopeKey,
+  parsePaneAnnotationScopeKey,
+  sanitizeMultiPaneWorkspaceState,
+  type MultiPaneWorkspaceState,
+} from './multiPane';
 
-export const TEACHING_SESSION_SCHEMA_VERSION = 1;
+export const TEACHING_SESSION_SCHEMA_VERSION = 2;
 
 export interface TeachingSessionDocumentLink {
   docId: string;
@@ -45,12 +51,16 @@ export interface TeachingSessionV1 {
   teachingCase?: TeachingCaseData;
   radiologyFilter: RadiologyFilter;
   splitCompare: SplitCompareState;
+  multiPane?: MultiPaneWorkspaceState;
   whiteboard: WhiteboardState;
   annotationsVisible: boolean;
   activeLayerId: AnnotationLayerId;
   layers: AnnotationLayerState[];
   annotationsBySlide: Record<string, AnnotationItem[]>;
+  paneAnnotationsByScope?: Record<string, AnnotationItem[]>;
 }
+
+export type TeachingSessionV2 = TeachingSessionV1;
 
 export interface SerializeTeachingSessionInput {
   doc: Pick<SlideFlowDocument, 'id' | 'title' | 'sourceFormat' | 'filePath' | 'slides' | 'bookmarks'>;
@@ -61,11 +71,13 @@ export interface SerializeTeachingSessionInput {
   teachingCase?: TeachingCaseData;
   radiologyFilter?: RadiologyFilter;
   splitCompare?: SplitCompareState;
+  multiPane?: MultiPaneWorkspaceState;
   whiteboard?: WhiteboardState;
   annotationsVisible?: boolean;
   activeLayerId?: AnnotationLayerId;
   layers?: AnnotationLayerState[];
   annotationsBySlide: Record<string, AnnotationItem[]>;
+  paneAnnotationsByScope?: Record<string, AnnotationItem[]>;
   savedAt?: number;
 }
 
@@ -77,6 +89,7 @@ export interface TeachingSessionMigrationResult {
 
 export interface RemappedTeachingSessionData {
   annotationsBySlide: Record<string, AnnotationItem[]>;
+  paneAnnotationsByScope?: Record<string, AnnotationItem[]>;
   bookmarks: string[];
   cameraBookmarks: Record<string, CameraBookmark[]>;
   calibrationsBySlide: Record<string, number>;
@@ -330,6 +343,19 @@ export function buildTeachingSessionObject(input: SerializeTeachingSessionInput)
 
   const sc = input.splitCompare ?? { active: false, compareSlideIndex: 0, linkZoomPan: true };
   const wb = input.whiteboard ?? { active: false, theme: 'dark' as const, showGrid: true };
+  const plainAnnotations: Record<string, AnnotationItem[]> = {};
+  const rawPaneAnnotations: Record<string, AnnotationItem[]> = {
+    ...(input.paneAnnotationsByScope ?? {}),
+  };
+  for (const [k, v] of Object.entries(input.annotationsBySlide)) {
+    if (k.startsWith('pane::')) {
+      if (!rawPaneAnnotations[k]) rawPaneAnnotations[k] = v;
+    } else {
+      plainAnnotations[k] = v;
+    }
+  }
+  const cleanMultiPane = input.multiPane ? sanitizeMultiPaneWorkspaceState(input.multiPane) : null;
+  const cleanPaneAnnotations = sanitizePersistentAnnotations(rawPaneAnnotations);
 
   return {
     schemaVersion: TEACHING_SESSION_SCHEMA_VERSION,
@@ -360,6 +386,7 @@ export function buildTeachingSessionObject(input: SerializeTeachingSessionInput)
           : 0,
       linkZoomPan: Boolean(sc.linkZoomPan),
     },
+    ...(cleanMultiPane ? { multiPane: cleanMultiPane } : {}),
     whiteboard: {
       active: Boolean(wb.active),
       theme: wb.theme === 'light' ? 'light' : 'dark',
@@ -368,7 +395,10 @@ export function buildTeachingSessionObject(input: SerializeTeachingSessionInput)
     annotationsVisible: input.annotationsVisible !== false,
     activeLayerId,
     layers: sanitizeAnnotationLayers(input.layers),
-    annotationsBySlide: sanitizePersistentAnnotations(input.annotationsBySlide),
+    annotationsBySlide: sanitizePersistentAnnotations(plainAnnotations),
+    ...(Object.keys(cleanPaneAnnotations).length > 0
+      ? { paneAnnotationsByScope: cleanPaneAnnotations }
+      : {}),
   };
 }
 
@@ -462,6 +492,8 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
 
   const sanitizedCalibrations = sanitizeCalibrationsBySlide(obj.calibrationsBySlide);
   const sanitizedCase = sanitizeTeachingCase(obj.teachingCase);
+  const sanitizedMultiPane = sanitizeMultiPaneWorkspaceState(obj.multiPane);
+  const sanitizedPaneAnns = sanitizePersistentAnnotations(obj.paneAnnotationsByScope, warnings);
 
   const session: TeachingSessionV1 = {
     schemaVersion: TEACHING_SESSION_SCHEMA_VERSION,
@@ -510,6 +542,7 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
         : {}),
       ...(typeof rawSc.patientSpaceLock === 'boolean' ? { patientSpaceLock: rawSc.patientSpaceLock } : {}),
     },
+    ...(sanitizedMultiPane ? { multiPane: sanitizedMultiPane } : {}),
     whiteboard: {
       active: Boolean(rawWb.active),
       theme: rawWb.theme === 'light' ? 'light' : 'dark',
@@ -519,6 +552,7 @@ export function migrateTeachingSession(raw: unknown): TeachingSessionMigrationRe
     activeLayerId,
     layers: sanitizeAnnotationLayers(obj.layers, warnings),
     annotationsBySlide,
+    ...(Object.keys(sanitizedPaneAnns).length > 0 ? { paneAnnotationsByScope: sanitizedPaneAnns } : {}),
   };
 
   return { session, migratedFromVersion, warnings };
@@ -538,7 +572,7 @@ export function parseTeachingSessionJson(json: string): TeachingSessionMigration
 
 export function remapSessionAnnotationsToDocument(
   session: TeachingSessionV1,
-  targetDoc: Pick<SlideFlowDocument, 'slides'>
+  targetDoc: Pick<SlideFlowDocument, 'slides'> & { id?: string }
 ): RemappedTeachingSessionData {
   const targetSlideIdSet = new Set(targetDoc.slides.map((s) => s.id));
   const sessionIdxBySlideId = new Map<string, number>();
@@ -602,9 +636,38 @@ export function remapSessionAnnotationsToDocument(
     }
   }
 
+  const paneAnnotationsByScope: Record<string, AnnotationItem[]> = {};
+  if (session.paneAnnotationsByScope) {
+    const linkAnns = Boolean(session.multiPane?.sync.linkAnnotations);
+    const compActive = session.multiPane ? session.multiPane.layout !== '1x1' : true;
+    for (const [scopeKey, items] of Object.entries(session.paneAnnotationsByScope)) {
+      const parsedScope = parsePaneAnnotationScopeKey(scopeKey);
+      if (parsedScope.isPaneScoped && parsedScope.paneId && parsedScope.documentId) {
+        const matchesDoc = parsedScope.documentId === session.document.docId;
+        const resolvedSlideId = matchesDoc
+          ? resolveTargetSlideId(parsedScope.slideId)
+          : parsedScope.slideId;
+        if (!resolvedSlideId) continue;
+        const targetDocId = matchesDoc && targetDoc.id ? targetDoc.id : parsedScope.documentId;
+        const nextScopeKey = buildPaneAnnotationScopeKey(
+          parsedScope.paneId,
+          targetDocId,
+          resolvedSlideId,
+          { comparisonActive: compActive, linkAnnotations: linkAnns }
+        );
+        const existing = paneAnnotationsByScope[nextScopeKey] ?? [];
+        for (const it of items) {
+          existing.push({ ...it, slideId: nextScopeKey, temporary: false });
+        }
+        paneAnnotationsByScope[nextScopeKey] = existing;
+      }
+    }
+  }
+
   const maxTargetIdx = Math.max(0, targetDoc.slides.length - 1);
   return {
     annotationsBySlide,
+    ...(Object.keys(paneAnnotationsByScope).length > 0 ? { paneAnnotationsByScope } : {}),
     bookmarks: [...bookmarkSet],
     cameraBookmarks,
     calibrationsBySlide,

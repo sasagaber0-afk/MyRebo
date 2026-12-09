@@ -1,6 +1,7 @@
 import type { DicomWindowLevel } from './dicomModel';
 import type { AnnotationItem, SlideFlowDocument } from './documentModel';
 import type { MediaControlCommand, MediaPlaybackState } from './mediaPlayback';
+import type { MultiPaneWorkspaceState } from './multiPane';
 import type { ResourceProfileTier } from './resourcePolicy';
 import type {
   DiagnosticExportResult,
@@ -148,6 +149,7 @@ export interface LivePresenterState {
   annotationsVisible?: boolean;
   whiteboard?: WhiteboardState;
   splitCompare?: SplitCompareState;
+  multiPane?: MultiPaneWorkspaceState | null;
   mmPerPt?: number | null;
   laserPoint: { x: number; y: number; active: boolean } | null;
   spotlightPoint: { x: number; y: number; radius: number; dimOpacity?: number; active: boolean } | null;
@@ -179,24 +181,25 @@ export interface AudienceMetrics {
 }
 
 export type AudienceInputPayload =
-  | { type: 'annotation-add'; item: AnnotationItem }
-  | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number }
-  | { type: 'annotation-replace-slide'; slideId: string; items: AnnotationItem[] }
-  | { type: 'annotation-undo' }
-  | { type: 'annotation-redo' }
-  | { type: 'annotation-clear'; slideId: string }
-  | { type: 'pin-toggle'; slideId: string; itemId: string }
-  | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport }
-  | { type: 'slide-nav'; delta: 1 | -1 }
-  | { type: 'slide-jump'; index: number }
+  | { type: 'annotation-add'; item: AnnotationItem; paneId?: string }
+  | { type: 'annotation-erase'; slideId: string; pt: { x: number; y: number }; radiusPt: number; paneId?: string }
+  | { type: 'annotation-replace-slide'; slideId: string; items: AnnotationItem[]; paneId?: string }
+  | { type: 'annotation-undo'; paneId?: string; scopeKey?: string }
+  | { type: 'annotation-redo'; paneId?: string; scopeKey?: string }
+  | { type: 'annotation-clear'; slideId: string; paneId?: string }
+  | { type: 'pin-toggle'; slideId: string; itemId: string; paneId?: string }
+  | { type: 'viewport'; normalizedViewport: NormalizedAudienceViewport; paneId?: string }
+  | { type: 'slide-nav'; delta: 1 | -1; paneId?: string }
+  | { type: 'slide-jump'; index: number; paneId?: string }
+  | { type: 'pane-focus'; paneId: string }
   | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null }
-  | { type: 'radiology-filter'; filter: RadiologyFilter }
+  | { type: 'radiology-filter'; filter: RadiologyFilter; paneId?: string }
   | { type: 'annotations-visible'; visible: boolean }
   | { type: 'whiteboard-toggle'; active?: boolean }
   | { type: 'split-toggle'; active?: boolean }
   | { type: 'pins-reveal-all'; revealed: boolean }
-  | { type: 'media-command'; command: MediaControlCommand }
-  | { type: 'dicom-window-level'; windowLevel: DicomWindowLevel }
+  | { type: 'media-command'; command: MediaControlCommand; paneId?: string }
+  | { type: 'dicom-window-level'; windowLevel: DicomWindowLevel; paneId?: string }
   | { type: 'dicom-privacy'; maskPatientOverlay: boolean };
 
 export type AudienceInputEvent = AudienceInputPayload & {
@@ -317,6 +320,9 @@ export interface DicomRelayManifestCheckResponsePayload {
 
 export interface AudienceSyncPayload {
   document?: SlideFlowDocument | null;
+  additionalDocuments?: Record<string, SlideFlowDocument>;
+  additionalPdfBytesBase64?: Record<string, string>;
+  additionalDicomSyncs?: Record<string, DicomAudienceSyncDescriptor>;
   annotations?: Record<string, AnnotationItem[]>;
   annotationDelta?: AnnotationDeltaOp;
   syncSeq?: number;
