@@ -1,5 +1,5 @@
 {
-  "executedAt": "2026-12-09T17:56:14.895Z",
+  "executedAt": "2026-12-12T22:38:34.934Z",
   "appVersion": "2.1.1-beta.1",
   "summary": {
     "passed": 5,
@@ -7,6 +7,19 @@
     "allPassed": true
   },
   "videoFixtures": [
+    {
+      "fileName": "cine_cfr_23_976fps.webm",
+      "filePath": "cine_cfr_23_976fps.webm",
+      "fps": 23.976,
+      "durationSec": 1.5,
+      "sizeBytes": 10884,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "24000/1001",
+      "avgFrameRate": "24000/1001",
+      "packetCount": 36
+    },
     {
       "fileName": "cine_cfr_24fps.webm",
       "filePath": "cine_cfr_24fps.webm",
@@ -21,6 +34,32 @@
       "packetCount": 48
     },
     {
+      "fileName": "cine_cfr_25fps.webm",
+      "filePath": "cine_cfr_25fps.webm",
+      "fps": 25,
+      "durationSec": 1.5,
+      "sizeBytes": 11435,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "25/1",
+      "avgFrameRate": "25/1",
+      "packetCount": 38
+    },
+    {
+      "fileName": "cine_cfr_29_97fps.webm",
+      "filePath": "cine_cfr_29_97fps.webm",
+      "fps": 29.97,
+      "durationSec": 1.5,
+      "sizeBytes": 13493,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "30000/1001",
+      "avgFrameRate": "30000/1001",
+      "packetCount": 45
+    },
+    {
       "fileName": "cine_cfr_30fps.webm",
       "filePath": "cine_cfr_30fps.webm",
       "fps": 30,
@@ -31,6 +70,32 @@
       "height": 240,
       "rFrameRate": "30/1",
       "avgFrameRate": "30/1",
+      "packetCount": 60
+    },
+    {
+      "fileName": "cine_cfr_50fps.webm",
+      "filePath": "cine_cfr_50fps.webm",
+      "fps": 50,
+      "durationSec": 1,
+      "sizeBytes": 14851,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "50/1",
+      "avgFrameRate": "50/1",
+      "packetCount": 50
+    },
+    {
+      "fileName": "cine_cfr_59_94fps.webm",
+      "filePath": "cine_cfr_59_94fps.webm",
+      "fps": 59.94,
+      "durationSec": 1,
+      "sizeBytes": 17614,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "19001/317",
+      "avgFrameRate": "19001/317",
       "packetCount": 60
     },
     {
@@ -50,16 +115,16 @@
   "workflows": {
     "W1_MultiPane_Indep_Linked_Swap_Retained": {
       "status": "PASS",
-      "p1ZoomIndep": 1.287,
+      "p1ZoomIndep": 1.655,
       "p3ZoomRetained": 1.287,
-      "pane3DocId": "doc_mxgfiw6d_29_ohbg",
+      "pane3DocId": "doc_mxkzxgd4_29_dmok",
       "shot": "qa-reports/evidence/screenshots/multipane_w1_2x2_crossdoc.png"
     },
     "W2_DuplicateSlide_Annotation_Eraser_Undo_Isolation": {
       "status": "PASS",
-      "scope1": "pane::pane-1::doc_mxgfiw3k_1s_e8st::slide_mxgfiw3h_17_hd9u",
-      "scope2": "pane::pane-2::doc_mxgfiw3k_1s_e8st::slide_mxgfiw3h_17_hd9u",
-      "linkedCanonicalScope": "slide_mxgfiw3h_17_hd9u"
+      "scope1": "pane::pane-1::doc_mxkzxgaj_1s_5ja0::slide_mxkzxga5_17_bqzb",
+      "scope2": "pane::pane-2::doc_mxkzxgaj_1s_5ja0::slide_mxkzxga5_17_bqzb",
+      "linkedCanonicalScope": "slide_mxkzxga5_17_bqzb"
     },
     "W3_Audience_MultiPane_Mirror_And_Reconnect": {
       "status": "PASS",
@@ -68,7 +133,7 @@
       "reconnectInfo": {
         "layoutAttr": "2x2",
         "paneCount": 4,
-        "p3DocId": "doc_mxgfiw6d_29_ohbg"
+        "p3DocId": "doc_mxkzxgd4_29_dmok"
       },
       "shot": "qa-reports/evidence/screenshots/multipane_w3_audience_2x2.png"
     },
@@ -79,7 +144,8 @@
       "t2": 0.066666,
       "tBack": 0.033333,
       "t5": 0.199999,
-      "delta24": 0.0404,
+      "delta24": 0.0434,
+      "delta60": 0.0167,
       "hashChangedEveryStep": true,
       "shot": "qa-reports/evidence/screenshots/multipane_w4_video_cine.png"
     },
@@ -87,8 +153,8 @@
       "status": "PASS",
       "initialSharedBlobCount": 1,
       "sharedSameSrc": true,
-      "unlinkedT2Preserved": 0.452333,
-      "linkedT2AdvancedTo": 0.619,
+      "unlinkedT2Preserved": 0.451333,
+      "linkedT2AdvancedTo": 0.618,
       "afterCloseBlobCount": 0
     }
   },

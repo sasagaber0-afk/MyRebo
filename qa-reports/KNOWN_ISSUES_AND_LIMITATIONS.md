@@ -37,7 +37,9 @@ Generated from run `QA-FINAL-20261209T151328Z`.
 - **PHI Warning:** Burned-in pixel annotations on Ultrasound / Secondary Capture images are flagged with a warning badge and are not altered when hiding DICOM header tags.
 
 ## Workstream B (multi-pane & cine) additions
-- VFR / unknown-FPS video: FPS is a user preset; frame stepping on VFR clips is not qualified.
-- Four-pane DICOM/video load, low/mid resource tiers and long multi-pane soak were not measured.
-- Physical Smart Board touch/palm/HID behavior in panes is hardware-gated (injected pointer events only).
-- Export of pane-scoped annotations is unit-tested (merge) but not exercised through a real export run.
+- **FPS Presets & VFR Limitation:** Browsers do not reliably expose container CFR metadata across formats; FPS defaults to `30*` until selected by the user. Electron UI pixel verification exercised `30`, `24`, and `60` fps (`delta24 = 0.0434 s`, `delta60 = 0.0167 s`), while `23.976`, `25`, `29.97`, `50`, and `59.94` fps are verified via unit frame math (`tests/multiPaneAnnotationIsolation.test.ts`) and `ffprobe` fixture checks (`scripts/qa/generate_video_fixtures.cjs`). Variable-frame-rate (VFR) video frame-stepping is **NOT QUALIFIED**.
+- **Untested Heavy 4-Pane Loads:** Simultaneous 4-pane 16-bit DICOM/MPR decoding, 4-pane simultaneous video decoding, and >30-minute multi-pane soak sessions were not measured; only 22.1s `SHORT_CI_SMOKE` soak was executed on `feat/multipane-independence-and-medical-cine`.
+- **Hardware & Native OS Multi-Pane Execution:** Workstream B checks ran on Apple M1 macOS with CDP synthetic pointer/wheel dispatch; physical Smart Board touch, palm rejection, stylus tail, external mixed-DPI projectors, and native Windows execution of Workstream B (beyond CI) remain **HARDWARE-BLOCKED / ENVIRONMENT-GATED**.
+- **Multi-Pane Export Rasterization:** `mergePaneAnnotationsForExport()` folds pane-scoped annotations back onto slide IDs in unit tests (`tests/multiPaneAnnotationIsolation.test.ts`) and `App.tsx` export paths, but end-to-end multi-pane raster export output was not asserted in UI E2E.
+- **Bundle Entry Chunk Size:** Multi-pane UI wiring increased `dist/assets/index-*.js` to `546.19 kB` (`141.88 kB` gzip), triggering Rollup/Vite's `>500 kB` informational chunk-size notice (`npm run build` exit `0`).
+- **PR Stack & CI Status:** PR #3 (`feat/multipane-independence-and-medical-cine`) is stacked on open PR #2 (`fix/smartboard-freeze-and-performance`) and must not merge before PR #2; live PR #3 CI checks are inspected after push without claiming cancelled or pending macOS runner jobs as passing.

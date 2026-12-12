@@ -1,12 +1,47 @@
 # Bug Hunt & Fix Ledger — Workstream B
 
-Targeted review only; not exhaustive.
+- **Product / Version:** SlideFlow Studio `2.1.1-beta.1`
+- **Branch:** `feat/multipane-independence-and-medical-cine`
+- **Review Scope:** Combined Initial Workstream B Hunt (`B-01`..`B-04`), Full Independent Read-Only Code Review (`R-01`..`R-20`), and Step 1 Typecheck Fix (`T-01`). **Targeted engineering review; not an exhaustive formal verification of the entire application.**
 
-| ID | Severity | Area | Finding | Evidence | Fix | Regression test | Status |
-|---|---|---|---|---|---|---|---|
-| B-01 | Medium | Annotations | "Reveal all pins" targeted `activeSlide.id`, ignoring the active pane's annotation scope when Link Annotations is OFF | `App.tsx` `handleRevealAllPins` | Uses `activeAnnotationScopeKeyRef` | covered by E2E scope tests (no dedicated unit test) | CONFIRMED AND FIXED |
-| B-02 | Medium | Export | PDF/image export read only canonical slide ids, so pane-scoped ink was dropped | `App.tsx` export handlers | `mergePaneAnnotationsForExport` folds pane scopes of the exported doc onto slide ids | `multiPaneAnnotationIsolation.test.ts` "export merge" | CONFIRMED AND FIXED (code-level; no end-to-end export run) |
-| B-03 | Low | E2E | Test assumed `pane-1` is the left pane after swap | QA script failure | Test selects by `data-split-pane` | E2E W2/W4 | TEST DEFECT FIXED |
-| B-04 | Low | Pin toggle | Suspected scope mismatch | `SlideCanvas` passes `gestureScopeKeyRef` to `onTogglePin` | none needed | — | NOT REPRODUCED |
+---
 
-Not hunted / unverified: settings migration edge cases, mixed-DPI and display disconnect for multi-pane, four-pane DICOM worker scheduling, long-session memory in 4-pane mode, physical touch input.
+## 1. Fixed Findings Ledger (Confirmed Defects & Fixes)
+
+| ID | Severity | Area | Finding & Root Cause | Files Fixed | Regression Verification | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| **B-01** | Medium | Annotations | `handleRevealAllPins` read `activeSlide.id` instead of active pane scope when `Link Annotations` was OFF | `src/renderer/App.tsx` | Covered by `W2` & `AnnotationStore` scope tests | **CONFIRMED & FIXED** |
+| **B-02** | Medium | Export | PDF/PNG/JPEG exports read canonical slide IDs only, dropping pane-scoped ink | `src/shared/multiPane.ts`, `src/renderer/App.tsx` | `tests/multiPaneAnnotationIsolation.test.ts` (`export merge`); code-level only (no E2E raster export run of pane ink) | **CONFIRMED & FIXED** |
+| **B-03** | Low | E2E Script | Early E2E assumed `pane-1` remained left slot after `Swap Panes` | `scripts/qa/qa_multipane_and_cine_ui.cjs` | `W2`/`W4` (`data-split-pane`) | **TEST DEFECT FIXED** |
+| **B-04** | Low | Pin Toggle | Suspected scope mismatch on `onTogglePin` during pointer drag | `SlideCanvas.tsx` (verified `gestureScopeKeyRef`) | Checked in review; no code bug present | **NOT REPRODUCED** |
+| **R-01** | High | Multi-Pane Viewport | `handlePaneLiveViewportChange` mutated `multiPaneRef.current = updated` on rAF before the 80ms debounced `handlePaneViewportChange`, causing `normChanged === false`, skipped `setMultiPane`, unlinked sibling commits, and snap-back on re-render | `src/renderer/App.tsx` (`committedMultiPaneRef`, `pendingAudienceMpRef`, `overrideMultiPane` param) | `qa_multipane_and_cine_ui.cjs` `W1` linked zoom React state + zero snap-back assertion (`PASS`) | **CONFIRMED & FIXED** |
+| **R-02** | High | Presenter Panes | `<PresenterDashboard>` received neither per-pane `paneId` nor `annotationScopeKey` props for primary/compare canvases or dock undo/redo/clear | `src/renderer/components/PresenterDashboard.tsx`, `src/renderer/App.tsx` | `npm run typecheck` + Presenter UI inspection | **CONFIRMED & FIXED** |
+| **R-03** | Medium | Audience Frozen Initial Sync | Initial frozen Audience mount (`prevDoc === null && pStateRef.current === null`) snapshotted empty `additionalDocs`/`annotations` before applying incoming payload | `src/renderer/components/AudienceView.tsx` | Review & `npm run typecheck` / Audience E2E | **CONFIRMED & FIXED** |
+| **R-04** | Medium | Audience Secondary Resource Cleanup | Removing a secondary pane could invalidate primary PDF thumbnails or release DICOM slice store when primary pane still used that doc; non-descriptor syncs skipped updating secondary `AudienceDicomSyncController.activeSlideIndex` | `src/renderer/components/AudienceView.tsx` | Review & `npm run typecheck` | **CONFIRMED & FIXED** |
+| **R-05** | Medium | DICOM Broker Relay Cancel | `audience:sync` cancelled all below-generation relays without sparing active secondary pane DICOM studyTokens | `src/main/dicomStudyBroker.ts` (`excludeStudyTokens`), `src/main/index.ts` | `tests/dicomScalabilityAndAudienceSync.test.ts` Test `7b` (`PASS`) | **CONFIRMED & FIXED** |
+| **R-06** | Medium | Whiteboard Scope Leak | `clearWhiteboard` only cleared `'__whiteboard__'` instead of scoped `pane::...::__whiteboard__`, and `AudienceView` read `'__whiteboard__'` directly while in multi-pane | `src/renderer/App.tsx`, `src/renderer/components/AudienceView.tsx` | `tests/multiPaneAnnotationIsolation.test.ts` L185–197 | **CONFIRMED & FIXED** |
+| **R-07** | Medium | Session Remap Scope Loss | `remapSessionAnnotationsToDocument` reconstructed scopes from current session layout/link flags instead of preserving explicit `pane::` scopes | `src/shared/teachingSession.ts` | `tests/multiPaneArchitecture.test.ts` Test `8` (`PASS`) | **CONFIRMED & FIXED** |
+| **R-08** | Medium | Shared Media Blob URL Pool | Two documents reusing the same `asset.id` with different binaries could collide/clobber on `asset.id`; malformed base64 lacked `try/catch` safety | `src/renderer/components/MediaOverlayPlayer.tsx` (`buildPoolKey`, `try/catch`) | `tests/medicalVideoCine.test.ts` Test `6` (`PASS`) | **CONFIRMED & FIXED** |
+| **R-09** | Medium | Transaction Redo Cross-Pane Wipe | `AnnotationStore.commitTransaction()` cleared redo items from ALL panes belonging to the same owner rather than matching `pane::` scope isolation | `src/engine/annotations/annotationEngine.ts` | `tests/multiPaneAnnotationIsolation.test.ts` Test `2b` (`PASS`) | **CONFIRMED & FIXED** |
+| **R-10** | Medium | Synchronous `activePaneRef` Sync | `applyMultiPaneUpdate` updated `multiPaneRef.current` synchronously without updating `activePaneRef.current` / `activeAnnotationScopeKeyRef`, leaving immediate handlers stale | `src/renderer/App.tsx` | `npm run typecheck` + `qa_multipane_and_cine_ui.cjs` `W1`/`W2` | **CONFIRMED & FIXED** |
+| **R-11** | Medium | Closed Doc in `retainedPanes` | `pruneClosedDocumentFromPanes` returned early if closed doc wasn't currently visible (`1x1`), and didn't reset pruned viewports to fallback slide dims | `src/shared/multiPane.ts` | `tests/multiPaneArchitecture.test.ts` Test `7` (`PASS`) | **CONFIRMED & FIXED** |
+| **R-12** | Low | Autosave Snapshot Cross-Doc Filter | `buildTeachingSessionSnapshot` matched `slideIds.has(rawSid)` across different docs sharing generic slide IDs under `pane::` scopes | `src/renderer/App.tsx` | Review & `npm run typecheck` | **CONFIRMED & FIXED** |
+| **R-13** | Medium | Video Swipe UI Option Mismatch | `Dialogs.tsx` video swipe `<select>` emitted `'nextSlide'`/`'prevSlide'` instead of `settings.ts` `'nextFrame'`/`'prevFrame'`/`'none'` values | `src/renderer/components/Dialogs.tsx` | `tests/medicalVideoCine.test.ts` Test `5` + `npm run typecheck` | **CONFIRMED & FIXED** |
+| **R-14** | Low | Audience Anti-Echo Pane Clobber | `recentlyDraggedLocally` patched only root `normalizedViewport`, allowing incoming echoes to overwrite dragged `multiPane.panes` | `src/renderer/components/AudienceView.tsx` (`lastLocalDraggedPaneRef`) | Review & `npm run typecheck` | **CONFIRMED & FIXED** |
+| **R-15** | Medium | Reading/Board/Shortcut Radiology Leakage | Reading dock, `radNormal`..`radReset` shortcuts, and Audience `radiology-filter`/`dicom-window-level`/`dicom-privacy` wrote global state instead of active/target pane radiology | `src/renderer/App.tsx`, `src/renderer/components/AudienceView.tsx` (`handlePaneRadiologyChangeRef`) | `npm run typecheck` + manual trace | **CONFIRMED & FIXED** |
+| **R-16** | Low | Z-Lock & Collapse Session Desync | Z-Lock jumps on `panes[0]` and `handleClosePane` collapse `1x1` onto another open doc did not update `activeDocId` / session / presenter index | `src/renderer/App.tsx` | `npm run typecheck` + `qa_full_product_ui.cjs` `F1` | **CONFIRMED & FIXED** |
+| **R-17** | Low | Calibration Prop on Non-Active Panes | `calibratingRuler` / `onCompleteCalibrationLine` props leaked to inactive panes | `src/renderer/App.tsx` | `npm run typecheck` | **CONFIRMED & FIXED** |
+| **R-18** | Low | QA Script Schema/Z-Lock Stale Selectors | `qa_full_product_ui.cjs` expected `schemaVersion === 1` and top-level `Z-Lock` button (moved into `[data-testid="multipane-sync-menu-btn"]` popover in Workstream B) | `scripts/qa/qa_full_product_ui.cjs` | `qa_full_product_ui.cjs` `C1` & `F1` (`PASS`) | **TEST DEFECT FIXED** |
+| **R-19** | Low | Media Transport `Space` Key Capture | Focused `[data-media-transport="1"]` let `Space` bubble to slide navigation instead of toggling Play/Pause | `src/renderer/components/MediaOverlayPlayer.tsx`, `src/renderer/App.tsx` | `qa_multipane_and_cine_ui.cjs` `W4` | **CONFIRMED & FIXED** |
+| **R-20** | Low | Media Element Error Visibility | Corrupt/unsupported `<video>`/`<audio>` assets failed silently without an inline player error message | `src/renderer/components/MediaOverlayPlayer.tsx` | `qa_full_product_ui.cjs` `E1` corrupt MP4 check | **CONFIRMED & FIXED** |
+| **R-21** | Low | Keyboard Zoom Active Pane Dims | `App.tsx` `applyViewportAndMirror` used `activeDoc.slideWidth`/`slideHeight` instead of `activePane`'s doc dimensions on `zoom100`/`zoomFit`/`TopBar`/`BottomBar` | `src/renderer/App.tsx` (`applyActivePaneZoom`) | `npm run typecheck` | **CONFIRMED & FIXED** |
+| **T-01** | Low | `dicom-privacy` IPC Payload Typing | `AudienceInputPayload` omitted `paneId?: string` on `'dicom-privacy'` (unlike `'dicom-window-level'`) caught by `App.tsx:2451` typecheck | `src/shared/ipc.ts` | `npm run typecheck` (`0` errors) | **CONFIRMED & FIXED** |
+
+---
+
+## 2. Explicit Scope NOT Exhaustively Hunted / Unverified
+
+1. **Four-Pane Simultaneous 16-bit DICOM & 4-Pane Simultaneous Video Decoding:** Worker scheduling (`dicomWorkerPool.ts`) and decoded/raw LRU eviction under 4 independent large DICOM panes were not stressed simultaneously in Electron.
+2. **Physical Smart Board Touch, Palm Rejection & Mixed-DPI Displays:** All multi-pane touch/mouse tests used CDP synthetic dispatch on a single Apple M1 macOS display.
+3. **Settings Migration Edge Cases Beyond `.sfsession` v0/v1/v2 & `gestures` v2:** Exhaustive fuzzing of malformed legacy configs in `2x2` mode was not performed.
+4. **Long-Duration (>30 min) Multi-Pane Lecture Soak:** Only 22.1s `SHORT_CI_SMOKE` soak was executed on this branch (`qa_smartboard_soak.cjs --mode=smoke`); multi-hour physical venue soak requires on-site Windows Smart Board logging.

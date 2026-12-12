@@ -1,11 +1,11 @@
 {
-  "executedAt": "2026-12-09T15:11:32.445Z",
-  "mode": "stress",
-  "modeClassification": "CONTROLLED_STRESS",
+  "executedAt": "2026-12-12T22:39:06.288Z",
+  "mode": "smoke",
+  "modeClassification": "SHORT_CI_SMOKE",
   "binaryMode": "dev-electron",
-  "targetDurationMs": 60000,
-  "actualDurationMs": 69913,
-  "elapsedMs": 69913,
+  "targetDurationMs": 30000,
+  "actualDurationMs": 22135,
+  "elapsedMs": 22135,
   "regressionThresholds": {
     "maxAllowedStallMs": 2500,
     "maxStallsOver5s": 0,
@@ -27,57 +27,56 @@
     "maxEnsureConcurrency": 2,
     "cpuCores": 8,
     "totalMemoryGb": 8,
-    "freeMemoryGb": 0.11
+    "freeMemoryGb": 0.17
   },
   "openedFixtures": [
     "arabic_medical_deck.pptx",
     "large_60page.pdf",
     "test_video_clip.mp4",
     "tcia_sts_mr_axial_48",
-    "tcia_sts_ct_large_267",
-    "large_ct_540_eviction"
+    "tcia_sts_ct_large_267"
   ],
-  "rounds": 12,
+  "rounds": 3,
   "audienceOpened": true,
-  "audienceToggleCount": 4,
-  "audienceHeartbeatsObserved": 27,
-  "annotationChecksCount": 12,
+  "audienceToggleCount": 2,
+  "audienceHeartbeatsObserved": 5,
+  "annotationChecksCount": 3,
   "videoControlChecksCount": 0,
-  "touchNavChecksCount": 12,
+  "touchNavChecksCount": 3,
   "slideNavLatencyMs": {
-    "count": 168,
-    "minMs": 18.4,
+    "count": 42,
+    "minMs": 21.7,
     "p50Ms": 32.3,
     "p95Ms": 32.7,
-    "maxMs": 34.6,
-    "meanMs": 31.16
+    "maxMs": 32.7,
+    "meanMs": 31.4
   },
   "rafFrameTimeMs": {
-    "count": 4045,
-    "minMs": 14.2,
+    "count": 1043,
+    "minMs": 15.6,
     "p50Ms": 16.7,
-    "p95Ms": 18.1,
-    "maxMs": 150.1,
-    "meanMs": 16.82
+    "p95Ms": 17.6,
+    "maxMs": 949.1,
+    "meanMs": 18.82
   },
-  "droppedFrames33ms": 10,
+  "droppedFrames33ms": 11,
   "droppedFrames50ms": 6,
   "flightRecorder": {
     "enabled": true,
-    "sampleCount": 34,
+    "sampleCount": 10,
     "incidentCount": 0,
     "stallsOver2s": 0,
     "stallsOver5s": 0,
     "stallsOver20s": 0,
-    "maxMainLoopMs": 887.62,
+    "maxMainLoopMs": 444.86,
     "maxLongTasks1000": 0,
-    "slowIpcCount": 4,
+    "slowIpcCount": 5,
     "exportedBundleRedacted": true,
     "rawBundleCheckHasUserLeak": false,
-    "audienceHeartbeatsObserved": 27
+    "audienceHeartbeatsObserved": 5
   },
   "exceptions": [],
   "screenshot": "qa-reports/evidence/screenshots/smartboard_soak_final.png",
-  "limitationNote": "Automated CDP Electron run (CONTROLLED_STRESS, 69913 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
+  "limitationNote": "Automated CDP Electron run (SHORT_CI_SMOKE, 22135 ms elapsed); NOT a replacement for a 2-hour physical Windows + Smart Board HID venue capture.",
   "status": "PASS"
 }
