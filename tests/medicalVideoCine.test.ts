@@ -302,4 +302,69 @@ describe('Workstream B — Medical Video Cine Precision, Multi-Pane Clocks & Con
     );
     expect(slideKind).toBe('slide');
   });
+
+  it('6. isolates shared Blob URL pool keys when distinct documents share an asset.id and safely rejects malformed base64 (Bug #8)', () => {
+    clearSharedMediaBlobUrlsForTest();
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    let seq = 0;
+    const revoked: string[] = [];
+    URL.createObjectURL = () => `blob:slideflow-collision-${++seq}`;
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+
+    try {
+      const assetDoc1 = {
+        id: 'shared_media_id',
+        mimeType: 'video/mp4',
+        fileName: 'clip1.mp4',
+        dataBase64: btoa('CLIP_ONE_BINARY_PAYLOAD_AAA'),
+      };
+      const assetDoc2 = {
+        id: 'shared_media_id',
+        mimeType: 'video/mp4',
+        fileName: 'clip2.mp4',
+        dataBase64: btoa('CLIP_TWO_DIFFERENT_PAYLOAD_BBB_EXTRA'),
+      };
+      const sig1 = `${assetDoc1.mimeType}|${assetDoc1.dataBase64.length}|${assetDoc1.dataBase64.slice(0, 24)}|${assetDoc1.dataBase64.slice(-24)}`;
+      const sig2 = `${assetDoc2.mimeType}|${assetDoc2.dataBase64.length}|${assetDoc2.dataBase64.slice(0, 24)}|${assetDoc2.dataBase64.slice(-24)}`;
+
+      const url1 = acquireSharedMediaBlobUrl(assetDoc1);
+      const url2 = acquireSharedMediaBlobUrl(assetDoc2);
+      expect(url1).toBeTruthy();
+      expect(url2).toBeTruthy();
+      expect(url2).not.toBe(url1);
+      expect(getActiveMediaBlobUrlCount()).toBe(2);
+
+      // Releasing assetDoc1 must NOT revoke or overwrite assetDoc2's Blob URL
+      releaseSharedMediaBlobUrl(assetDoc1.id, sig1);
+      expect(getActiveMediaBlobUrlCount()).toBe(1);
+      expect(revoked).toEqual([url1!]);
+
+      releaseSharedMediaBlobUrl(assetDoc2.id, sig2);
+      expect(getActiveMediaBlobUrlCount()).toBe(0);
+      expect(revoked).toEqual([url1!, url2!]);
+
+      // Malformed base64 in sandboxed renderer (no Node Buffer, atob throws) returns null cleanly without crashing
+      const origBuffer = (globalThis as { Buffer?: unknown }).Buffer;
+      (globalThis as { Buffer?: unknown }).Buffer = undefined;
+      try {
+        const badAsset = {
+          id: 'bad_media',
+          mimeType: 'video/mp4',
+          fileName: 'corrupt.mp4',
+          dataBase64: '!!!not-valid-base64!!!',
+        };
+        expect(acquireSharedMediaBlobUrl(badAsset)).toBeNull();
+        expect(getActiveMediaBlobUrlCount()).toBe(0);
+      } finally {
+        (globalThis as { Buffer?: unknown }).Buffer = origBuffer;
+      }
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      clearSharedMediaBlobUrlsForTest();
+    }
+  });
 });

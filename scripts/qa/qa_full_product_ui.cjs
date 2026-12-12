@@ -670,15 +670,18 @@ async function main() {
     const digestAfterLockedAttempt = await getPrimaryCanvasPixelDigest(cdp);
 
     // Unlock Pathology & test Hide/Show Anatomy visibility
+    await cdp.call('Page.bringToFront').catch(() => {});
     await cdp.evalJs(`document.querySelector('button[title^="Active Layer:"]')?.click()`);
     await sleep(120);
     await cdp.evalJs(`document.querySelector('button[aria-label="Unlock Pathology"]')?.click()`);
     await cdp.evalJs(`document.querySelector('button[aria-label="Hide Anatomy"]')?.click()`);
-    await sleep(180);
+    await cdp.evalJs(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    await sleep(80);
     const anatomyHiddenToggle = await cdp.evalJs(`Boolean(document.querySelector('button[aria-label="Show Anatomy"]'))`);
     const digestWhileHidden = await getPrimaryCanvasPixelDigest(cdp);
     await cdp.evalJs(`document.querySelector('button[aria-label="Show Anatomy"]')?.click()`);
-    await sleep(180);
+    await cdp.evalJs(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    await sleep(80);
     const digestAfterShow = await getPrimaryCanvasPixelDigest(cdp);
 
     // Place Anatomical Quiz Pin on Quiz Answers layer
@@ -816,17 +819,25 @@ async function main() {
         fileMenuResult.hasLoadSession &&
         recoveryRoundTrip.foundAfterWrite &&
         recoveryRoundTrip.clearedCleanly &&
-        sessionParserInfo.schemaVersion === 1 &&
+        sessionParserInfo.schemaVersion === 2 &&
         sessionParserInfo.corruptRejected &&
-        sessionParserInfo.v0MigratedTo === 1,
+        sessionParserInfo.v0MigratedTo === 2,
       { fileMenuResult, recoveryRoundTrip, sessionParserInfo }
     );
 
     // =========================================================================
     // GROUP D: Smart Board (5 Medical Modes), Reach Dock, Display Control Authority & Audience Reconnect
     // =========================================================================
-    await cdp.evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Smart Board')?.click()`);
-    await sleep(350);
+    await cdp.evalJs(`(() => {
+      for (const openBtn of document.querySelectorAll('button[aria-expanded="true"]')) openBtn.click();
+      [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Smart Board')?.click();
+    })()`);
+    for (let i = 0; i < 50; i += 1) {
+      const mounted = await cdp.evalJs(`Boolean(document.querySelector('button[title="Medical Touch Mode: navigate"]') && document.querySelector('select[aria-label="Reach dock position"]'))`);
+      if (mounted) break;
+      await sleep(100);
+    }
+    await sleep(100);
 
     const modeIds = ['navigate', 'ink', 'wl-drag', 'slice-scrub', 'touch-lock'];
     const medicalModesResult = {};
@@ -1120,12 +1131,22 @@ async function main() {
     await cdp.evalJs(`document.querySelector('button[title^="Toggle 1x2 Split View"]')?.click()`);
     await sleep(300);
     const splitZLockStats = await cdp.evalJs(`(async () => {
-      const zBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Z-Lock'));
       const swapBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Swap Panes'));
-      zBtn?.click();
+      const syncMenuBtn = document.querySelector('[data-testid="multipane-sync-menu-btn"]');
+      syncMenuBtn?.click();
       await new Promise((r) => setTimeout(r, 80));
-      const zPressed = zBtn?.getAttribute('aria-pressed');
-      return { hasZLock: Boolean(zBtn), hasSwap: Boolean(swapBtn), zPressed };
+      const zLabel = [...document.querySelectorAll('.sf-popover label')].find((l) => l.textContent?.includes('Z-Lock'));
+      const zInput = zLabel?.querySelector('input[type="checkbox"]');
+      zInput?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const zPressed = zInput?.checked ? 'true' : 'false';
+      if (zInput?.checked) {
+        zInput.click();
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      syncMenuBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      return { hasZLock: Boolean(zInput), hasSwap: Boolean(swapBtn), zPressed };
     })()`);
 
     // Teaching Case Organizer progressive stages + snapshot (React.lazy -> poll for mount)

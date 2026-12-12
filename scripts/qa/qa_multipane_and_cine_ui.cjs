@@ -147,7 +147,7 @@ async function launchElectron(userDataDir) {
   const child = spawn(electronBin, args, {
     cwd: APP_ROOT,
     env: { ...process.env, SLIDEFLOW_CI_SMOKE: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
   child.stderr.on('data', (d) => (stderr += d.toString()));
@@ -398,6 +398,8 @@ async function main() {
     // W1: 1x2 & 2x2 Independent / Linked / Unlink / Swap / Retained / Cross-Doc
     // =========================================================================
     try {
+      await cdp.call('Page.bringToFront');
+      await sleep(100);
       await cdp.evalJs(`document.querySelector('button[title="Toggle 1x2 Split View"]')?.click()`);
       await sleep(250);
       let mp = await cdp.evalJs(`window.__slideflowReadMultiPaneState().multiPane`);
@@ -414,6 +416,7 @@ async function main() {
 
       // Independent zoom on pane-1 only
       await wheelAt(cdp, p1Center.x, p1Center.y, -240);
+      await sleep(80);
       await wheelAt(cdp, p1Center.x, p1Center.y, -240);
       await sleep(180);
       mp = await cdp.evalJs(`window.__slideflowReadMultiPaneState().multiPane`);
@@ -421,20 +424,30 @@ async function main() {
       const p2ZoomAfterP1 = mp.panes[1].normalizedViewport.relativeZoom;
       assert(p1ZoomIndep > 1.15 && Math.abs(p2ZoomAfterP1 - 1) < 0.05, `Independent zoom leaked: p1=${p1ZoomIndep}, p2=${p2ZoomAfterP1}`);
 
-      // Link ON -> zoom pane-1 -> pane-2 must match
+      // Link ON -> zoom pane-1 -> BOTH pane-1 and pane-2 must commit zoomed viewport in React state
       await cdp.evalJs(`document.querySelector('[data-testid="multipane-link-toggle"]')?.click()`);
       await sleep(150);
       await wheelAt(cdp, p1Center.x, p1Center.y, -180);
-      await sleep(180);
+      await sleep(220);
       mp = await cdp.evalJs(`window.__slideflowReadMultiPaneState().multiPane`);
+      const linkedZ0 = mp.panes[0].normalizedViewport.relativeZoom;
+      const linkedZ1 = mp.panes[1].normalizedViewport.relativeZoom;
       assert(
-        Math.abs(mp.panes[0].normalizedViewport.relativeZoom - mp.panes[1].normalizedViewport.relativeZoom) < 0.05,
-        `Linked zoom diverged: ${mp.panes[0].normalizedViewport.relativeZoom} vs ${mp.panes[1].normalizedViewport.relativeZoom}`
+        linkedZ0 > p1ZoomIndep + 0.03 &&
+          linkedZ1 > p1ZoomIndep + 0.03 &&
+          Math.abs(linkedZ0 - linkedZ1) < 0.05,
+        `Linked zoom diverged or did not commit: p1Indep=${p1ZoomIndep}, p1=${linkedZ0}, p2=${linkedZ1}`
       );
 
-      // Unlink again -> zoom pane-2 -> pane-1 unchanged
+      // Unlink again -> verify React re-render preserves linkedZ0/linkedZ1 (Bug #1 no snap-back!), then zoom pane-2
       await cdp.evalJs(`document.querySelector('[data-testid="multipane-link-toggle"]')?.click()`);
       await sleep(120);
+      mp = await cdp.evalJs(`window.__slideflowReadMultiPaneState().multiPane`);
+      assert(
+        Math.abs(mp.panes[0].normalizedViewport.relativeZoom - linkedZ0) < 0.01 &&
+          Math.abs(mp.panes[1].normalizedViewport.relativeZoom - linkedZ1) < 0.01,
+        `Linked zoom snapped back after React update: p1=${mp.panes[0].normalizedViewport.relativeZoom} vs ${linkedZ0}, p2=${mp.panes[1].normalizedViewport.relativeZoom} vs ${linkedZ1}`
+      );
       const p1BeforeUnlinkP2 = mp.panes[0].normalizedViewport.relativeZoom;
       await wheelAt(cdp, p2Center.x, p2Center.y, -240);
       await sleep(180);
@@ -562,7 +575,9 @@ async function main() {
         'Erasing on pane-1 affected pane-2 annotation!'
       );
 
-      // Focus pane-1 and click Undo -> pane-2 must stay untouched
+      // Switch back to Pan tool and focus pane-1 cleanly, then click Undo -> pane-2 must stay untouched
+      await cdp.evalJs(`document.querySelector('button[title^="Pan / Navigate"]')?.click()`);
+      await sleep(60);
       await cdp.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: p1Center.x, y: p1Center.y, button: 'left', buttons: 1, clickCount: 1 });
       await cdp.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p1Center.x, y: p1Center.y, button: 'left', buttons: 0, clickCount: 1 });
       await sleep(80);
@@ -836,6 +851,46 @@ async function main() {
       assert(afterArrow.t > beforeArrowT + 0.02 && afterArrow.slideIdx === 0, `Focused ArrowRight check failed: ${JSON.stringify(afterArrow)}`);
 
       const shot4 = await cdp.shot('multipane_w4_video_cine.png');
+
+      // Also verify 60fps CFR +1f stepping (~1/60s) on real decoded frames in Electron
+      const clip60 = videoManifest.find((m) => m.fileName === 'cine_cfr_60fps.webm');
+      let delta60 = null;
+      if (clip60) {
+        try {
+          await dispatchDropFile(cdp, clip60.filePath);
+          for (let i = 0; i < 40; i++) {
+            const ok = await cdp.evalJs(`window.__slideflowReadTelemetry().openDocs.some(d => d.title.includes('cine_cfr_60fps')) && Boolean(document.querySelector('[data-split-pane="primary"] video') && document.querySelector('[data-split-pane="primary"] video').readyState >= 2)`);
+            if (ok) break;
+            await sleep(100);
+          }
+          await sleep(100);
+          await cdp.evalJs(`(() => {
+            const sel = document.querySelector('[data-split-pane="primary"] select[aria-label="Video FPS preset"]');
+            const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+            setter.call(sel, '60');
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          })()`);
+          await sleep(100);
+          const s60_0 = await cdp.evalJs(sampleVideoExpr);
+          await cdp.evalJs(`document.querySelector('[data-split-pane="primary"] button[aria-label="Step forward 1 frame"]')?.click()`);
+          await waitVideoSettle();
+          const s60_1 = await cdp.evalJs(sampleVideoExpr);
+          delta60 = Number((s60_1.t - s60_0.t).toFixed(4));
+          assert(s60_1.hash !== s60_0.hash, `60fps +1f produced identical frame pixels (${s60_0.hash})`);
+          assert(Math.abs(delta60 - 1 / 60) <= 0.012, `60fps +1f delta expected ~0.0167s, got ${delta60}`);
+        } finally {
+          await cdp.evalJs(`document.querySelector('button[aria-label="Close cine_cfr_60fps"]')?.click()`);
+          await sleep(180);
+          await cdp.evalJs(`[...document.querySelectorAll('.sf-doc-tab')].find(el => el.textContent?.includes('cine_cfr_30fps'))?.click()`);
+          await sleep(180);
+          for (let i = 0; i < 30; i++) {
+            const ready = await cdp.evalJs(`Boolean(document.querySelector('[data-split-pane="primary"] video') && document.querySelector('[data-split-pane="primary"] video').readyState >= 2)`);
+            if (ready) break;
+            await sleep(80);
+          }
+        }
+      }
+
       recordWorkflow('W4_RealVideo_PixelVerified_Frame_Cine', 'PASS', {
         t0: s0.t,
         t1: s1.t,
@@ -843,6 +898,7 @@ async function main() {
         tBack: sBack.t,
         t5: s5.t,
         delta24: Number(delta24.toFixed(4)),
+        delta60,
         hashChangedEveryStep: true,
         shot: shot4,
       });
@@ -854,6 +910,8 @@ async function main() {
     // W5: Shared Blob URL Pool & Linked vs Unlinked Multi-Pane Video + Release
     // =========================================================================
     try {
+      await cdp.call('Page.bringToFront');
+      await sleep(100);
       await cdp.evalJs(`document.querySelector('button[title="Toggle 1x2 Split View"]')?.click()`);
       await sleep(350);
 
@@ -866,7 +924,15 @@ async function main() {
         setter.call(sel, vidDocId);
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      await sleep(300);
+      for (let i = 0; i < 30; i++) {
+        const bothReady = await cdp.evalJs(`(() => {
+          const v1 = document.querySelector('[data-pane-id="pane-1"] video');
+          const v2 = document.querySelector('[data-pane-id="pane-2"] video');
+          return Boolean(v1 && v1.readyState >= 1 && v2 && v2.readyState >= 1 && v1.currentSrc && v2.currentSrc);
+        })()`);
+        if (bothReady) break;
+        await sleep(100);
+      }
 
       const poolState = await cdp.evalJs(`(() => {
         const v1 = document.querySelector('[data-pane-id="pane-1"] video');

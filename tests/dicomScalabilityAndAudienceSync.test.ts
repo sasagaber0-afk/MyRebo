@@ -806,6 +806,87 @@ describe('DICOM Scalability, Cache Restoration, & Authorized Audience Streaming 
     audCtrl.dispose();
   });
 
+  it('7b. cancelPendingRelayRequests excludeStudyTokens preserves active secondary pane relay requests while cancelling stale primary requests (Bug #5)', async () => {
+    const broker = new DicomStudyBroker({ relayTimeoutMs: 2000 });
+    const buildStudy = (tag: string, syncGeneration: number) => {
+      const b = buildTestDicomCT({ sopUid: `1.2.8.sec.${tag}`, instanceNumber: 1 });
+      const doc = loadDicomFilesIntoDocument([{ fileName: `${tag}.dcm`, bytes: b }], {
+        store: new DicomSliceStore(),
+      });
+      const tok = broker.registerRelayStudy({
+        ownerWindowId: 10,
+        docId: doc.id,
+        fileManifest: [{ fileName: `${tag}.dcm`, sizeBytes: b.byteLength }],
+      });
+      const desc = {
+        docId: doc.id,
+        syncGeneration,
+        studyToken: tok,
+        sourceKind: 'studio-relay' as const,
+        expectedSliceCount: 1,
+        expectedFileCount: 1,
+        totalBytes: b.byteLength,
+        fileManifest: [
+          { fileName: `${tag}.dcm`, sizeBytes: b.byteLength, sliceKeys: [doc.slides[0].dicomMeta!.sliceKey] },
+        ],
+      };
+      return { doc, tok, desc, bytes: b };
+    };
+
+    const primaryOld = buildStudy('P1', 1);
+    const secondaryActive = buildStudy('S2', 1);
+
+    const pendingRequests: Array<{ requestId: string; docId: string }> = [];
+    broker.setRelayCallbacks({
+      onRelayManifestCheckRequest: () => true,
+      onRelaySliceRequest: (_w, req) => {
+        pendingRequests.push({ requestId: req.requestId, docId: req.docId });
+        return true;
+      },
+    });
+
+    const pPrimary = broker.readFile({
+      studyToken: primaryOld.tok,
+      fileName: 'P1.dcm',
+      syncGeneration: 1,
+      role: 'audience',
+      senderWebContentsId: 20,
+      getActiveAudienceSync: () => primaryOld.desc,
+    });
+    const pSecondary = broker.readFile({
+      studyToken: secondaryActive.tok,
+      fileName: 'S2.dcm',
+      syncGeneration: 1,
+      role: 'audience',
+      senderWebContentsId: 20,
+      getActiveAudienceSync: () => secondaryActive.desc,
+    });
+
+    await viWaitUntil(() => pendingRequests.length === 2);
+
+    // Cancel stale syncGeneration < 2 EXCEPT active secondary pane studyToken
+    const cancelledCount = broker.cancelPendingRelayRequests({
+      belowSyncGeneration: 2,
+      excludeStudyTokens: new Set([secondaryActive.tok]),
+    });
+    expect(cancelledCount).toBe(1);
+
+    const primaryRes = await pPrimary;
+    expect(primaryRes.ok).toBe(false);
+    expect(primaryRes.code).toBe('CANCELLED');
+
+    // Secondary pane relay request was preserved and resolves cleanly when Studio sends bytes
+    const secReq = pendingRequests.find((r) => r.docId === secondaryActive.doc.id)!;
+    broker.resolveRelaySliceResponse(10, {
+      requestId: secReq.requestId,
+      ok: true,
+      bytes: secondaryActive.bytes,
+    });
+    const secRes = await pSecondary;
+    expect(secRes.ok).toBe(true);
+    expect(secRes.bytes?.byteLength).toBe(secondaryActive.bytes.byteLength);
+  });
+
   it('8. enforces strict role separation, capability scoping, path traversal blocking, and symlink escape rejection', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-broker-sec-'));
     const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-broker-out-'));

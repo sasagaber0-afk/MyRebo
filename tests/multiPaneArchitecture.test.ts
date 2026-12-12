@@ -440,4 +440,99 @@ describe('Workstream B — Unified Multi-Pane State Architecture', () => {
     expect(vp.panX).toBeCloseTo(0, 5);
     expect(vp.panY).toBeCloseTo(0, 5);
   });
+
+  it('7. prunes closed documents from retainedPanes even in 1x1 and resets viewport for fallback doc (Bug #11)', () => {
+    const docA = makeDoc('docA', 4, 1000, 500);
+    const docB = makeDoc('docB', 4, 800, 600);
+    const resolveDoc = (id: string) => (id === 'docB' ? docB : id === 'docA' ? docA : undefined);
+
+    // Build 2x2 state with docB + custom zoom in pane-3, then switch back to 1x1 showing only docA
+    let mp = createInitialMultiPaneState(docA, 0);
+    mp = setMultiPaneLayout(mp, '2x2', resolveDoc, docA);
+    mp = setPaneDocument(mp, 'pane-3', docB, 2);
+    mp = updatePaneViewport(mp, 'pane-3', {
+      centerSlideX: 250,
+      centerSlideY: 160,
+      relativeZoom: 2.5,
+    });
+    mp = setMultiPaneLayout(mp, '1x1', resolveDoc, docA);
+    expect(mp.panes.every((p) => p.documentId === docA.id)).toBe(true);
+    expect(mp.retainedPanes['pane-3']?.documentId).toBe(docB.id);
+
+    // Close docB while in 1x1 -> retainedPanes['pane-3'] must be pruned and reset to docA default viewport
+    const pruned = pruneClosedDocumentFromPanes(mp, docB.id, docA);
+    expect(pruned).not.toBe(mp);
+    expect(pruned.retainedPanes['pane-3']?.documentId).toBe(docA.id);
+    expect(pruned.retainedPanes['pane-3']?.normalizedViewport).toEqual(
+      createDefaultNormalizedViewport(docA.slideWidth, docA.slideHeight)
+    );
+  });
+
+  it('8. preserves pane:: scopes during remapSessionAnnotationsToDocument even when saved from 1x1 or linkAnnotations=true (Bug #7)', () => {
+    let doc = createBlankDocument('Session Remap Test');
+    doc = addSlideAt(doc, 'blank', 1).doc;
+    const savedState = createInitialMultiPaneState(
+      {
+        id: doc.id,
+        slideWidth: doc.slideWidth,
+        slideHeight: doc.slideHeight,
+        slides: doc.slides,
+      },
+      0
+    );
+    // Force linkAnnotations=true on 1x1 workspace while serialized paneAnnotationsByScope still holds isolated pane strokes
+    const savedMp = updatePaneSyncOptions(savedState, { linkAnnotations: true });
+    const paneScope1 = `pane::pane-1::${doc.id}::${doc.slides[0].id}`;
+    const paneScope2 = `pane::pane-2::${doc.id}::${doc.slides[0].id}`;
+
+    const serialized = serializeTeachingSession({
+      doc,
+      activeSlideIndex: 0,
+      multiPane: savedMp,
+      annotationsBySlide: {
+        [paneScope1]: [
+          {
+            id: 'keep_p1',
+            slideId: paneScope1,
+            layerId: 'anatomy',
+            kind: 'pen',
+            color: '#38BDF8',
+            thickness: 3,
+            opacity: 1,
+            temporary: false,
+            points: [{ x: 10, y: 10 }],
+            createdAt: 1,
+          },
+        ],
+        [paneScope2]: [
+          {
+            id: 'keep_p2',
+            slideId: paneScope2,
+            layerId: 'pathology',
+            kind: 'pen',
+            color: '#EF4444',
+            thickness: 3,
+            opacity: 1,
+            temporary: false,
+            points: [{ x: 30, y: 30 }],
+            createdAt: 2,
+          },
+        ],
+      },
+    });
+    const parsed = parseTeachingSessionJson(serialized);
+
+    let targetDoc = createBlankDocument('Target Doc');
+    targetDoc = addSlideAt(targetDoc, 'blank', 1).doc;
+    targetDoc.slides[0].id = 'target_s1';
+
+    const remapped = remapSessionAnnotationsToDocument(parsed.session, targetDoc);
+    const outScope1 = `pane::pane-1::${targetDoc.id}::target_s1`;
+    const outScope2 = `pane::pane-2::${targetDoc.id}::target_s1`;
+    expect(remapped.paneAnnotationsByScope?.[outScope1]?.[0].id).toBe('keep_p1');
+    expect(remapped.paneAnnotationsByScope?.[outScope1]?.[0].slideId).toBe(outScope1);
+    expect(remapped.paneAnnotationsByScope?.[outScope2]?.[0].id).toBe('keep_p2');
+    expect(remapped.paneAnnotationsByScope?.[outScope2]?.[0].slideId).toBe(outScope2);
+    expect(remapped.paneAnnotationsByScope?.['target_s1']).toBeUndefined();
+  });
 });

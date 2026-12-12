@@ -139,6 +139,39 @@ describe('Workstream B — Strict Per-Pane Annotation & Undo/Redo Isolation', ()
     expect(store.getForSlide(s1).map((x) => x.id)).toEqual([p1a.id, p1b.id]);
   });
 
+  it('2b. commitTransaction in Pane 1 preserves peer Pane 2 redo stack (Bug #9)', () => {
+    const store = new AnnotationStore();
+    const s1 = buildPaneAnnotationScopeKey('pane-1', 'doc1', 's1', {
+      comparisonActive: true,
+      linkAnnotations: false,
+    });
+    const s2 = buildPaneAnnotationScopeKey('pane-2', 'doc1', 's1', {
+      comparisonActive: true,
+      linkAnnotations: false,
+    });
+
+    const p1a = createAnnotationItem(s1, 'pen', DEFAULT_ANNOTATION_SETTINGS, [{ x: 10, y: 10 }, { x: 80, y: 10 }], undefined, { author: 'operator' });
+    const p2a = createAnnotationItem(s2, 'pen', DEFAULT_ANNOTATION_SETTINGS, [{ x: 10, y: 40 }, { x: 80, y: 40 }], undefined, { author: 'operator' });
+    store.addItem(p1a);
+    store.addItem(p2a);
+
+    // Undo Pane 2 -> puts p2a addition onto redoStack for s2 / operator
+    store.undo(s2);
+    expect(store.getForSlide(s2)).toHaveLength(0);
+    expect(store.canRedo(s2)).toBe(true);
+
+    // Perform an erase transaction commit in Pane 1 with the SAME owner ('operator')
+    expect(store.beginTransaction(s1, 'operator')).toBe(true);
+    expect(store.eraseAlongSegment(s1, { x: 40, y: 0 }, { x: 40, y: 20 }, 15, 'object')).toBe(true);
+    expect(store.commitTransaction()).toBe(true);
+    expect(store.getForSlide(s1)).toHaveLength(0);
+
+    // Pane 2 redo stack must still be intact and redo() must restore p2a!
+    expect(store.canRedo(s2)).toBe(true);
+    store.redo(s2);
+    expect(store.getForSlide(s2).map((x) => x.id)).toEqual([p2a.id]);
+  });
+
   it('3. maintains temporaryCount invariant across multi-pane quick/temporary ink and transaction rollback', () => {
     const store = new AnnotationStore();
     const s1 = buildPaneAnnotationScopeKey('pane-1', 'doc1', 's1', {

@@ -29,13 +29,18 @@ function resolveBinary(name) {
 
 function buildClipsSpec() {
   return [
-    { name: 'cine_cfr_24fps.webm', fps: 24, durationSec: 2.0 },
-    { name: 'cine_cfr_30fps.webm', fps: 30, durationSec: 2.0 },
-    { name: 'cine_cfr_60fps.webm', fps: 60, durationSec: 1.0 },
+    { name: 'cine_cfr_23_976fps.webm', fps: 23.976, ffmpegRate: '24000/1001', durationSec: 1.5 },
+    { name: 'cine_cfr_24fps.webm', fps: 24, ffmpegRate: '24', durationSec: 2.0 },
+    { name: 'cine_cfr_25fps.webm', fps: 25, ffmpegRate: '25', durationSec: 1.5 },
+    { name: 'cine_cfr_29_97fps.webm', fps: 29.97, ffmpegRate: '30000/1001', durationSec: 1.5 },
+    { name: 'cine_cfr_30fps.webm', fps: 30, ffmpegRate: '30', durationSec: 2.0 },
+    { name: 'cine_cfr_50fps.webm', fps: 50, ffmpegRate: '50', durationSec: 1.0 },
+    { name: 'cine_cfr_59_94fps.webm', fps: 59.94, ffmpegRate: '60000/1001', durationSec: 1.0 },
+    { name: 'cine_cfr_60fps.webm', fps: 60, ffmpegRate: '60', durationSec: 1.0 },
   ];
 }
 
-function generateFixtures(outDir = path.join(os.tmpdir(), 'slideflow_qa_video_fixtures')) {
+function generateFixtures(outDir = path.join(os.tmpdir(), 'slideflow_qa_video_fixtures'), { force = false } = {}) {
   const ffmpeg = resolveBinary('ffmpeg');
   const ffprobe = resolveBinary('ffprobe');
   fs.mkdirSync(outDir, { recursive: true });
@@ -43,39 +48,41 @@ function generateFixtures(outDir = path.join(os.tmpdir(), 'slideflow_qa_video_fi
   const manifest = [];
   for (const spec of buildClipsSpec()) {
     const outPath = path.join(outDir, spec.name);
-    const vf = [
-      'format=rgb24',
-      "geq=r='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(32+mod(N*47\\,192)\\,0\\,255))':g='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(24+mod(N*97\\,192)\\,0\\,255))':b='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(40+mod(N*151\\,192)\\,0\\,255))'",
-      'format=yuv420p',
-    ].join(',');
+    if (force || !fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
+      const vf = [
+        'format=rgb24',
+        "geq=r='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(32+mod(N*47\\,192)\\,0\\,255))':g='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(24+mod(N*97\\,192)\\,0\\,255))':b='if(between(X\\,mod(N*16\\,W-24)\\,mod(N*16\\,W-24)+24)\\,255\\,clip(40+mod(N*151\\,192)\\,0\\,255))'",
+        'format=yuv420p',
+      ].join(',');
 
-    const gen = spawnSync(
-      ffmpeg,
-      [
-        '-y',
-        '-f',
-        'lavfi',
-        '-i',
-        `color=c=black:s=320x240:r=${spec.fps}:d=${spec.durationSec}`,
-        '-vf',
-        vf,
-        '-c:v',
-        'libvpx',
-        '-g',
-        '1',
-        '-keyint_min',
-        '1',
-        '-b:v',
-        '1500k',
-        '-r',
-        String(spec.fps),
-        '-an',
-        outPath,
-      ],
-      { encoding: 'utf8', timeout: 60000 }
-    );
-    if (gen.status !== 0) {
-      throw new Error(`ffmpeg failed for ${spec.name}: ${gen.stderr}`);
+      const gen = spawnSync(
+        ffmpeg,
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=c=black:s=320x240:r=${spec.ffmpegRate || spec.fps}:d=${spec.durationSec}`,
+          '-vf',
+          vf,
+          '-c:v',
+          'libvpx',
+          '-g',
+          '1',
+          '-keyint_min',
+          '1',
+          '-b:v',
+          '1500k',
+          '-r',
+          String(spec.ffmpegRate || spec.fps),
+          '-an',
+          outPath,
+        ],
+        { encoding: 'utf8', timeout: 60000 }
+      );
+      if (gen.status !== 0) {
+        throw new Error(`ffmpeg failed for ${spec.name}: ${gen.stderr}`);
+      }
     }
 
     const probe = spawnSync(
@@ -118,8 +125,10 @@ function generateFixtures(outDir = path.join(os.tmpdir(), 'slideflow_qa_video_fi
 }
 
 if (require.main === module) {
-  const targetDir = process.argv[2] ? path.resolve(process.argv[2]) : undefined;
-  const result = generateFixtures(targetDir);
+  const force = process.argv.includes('--force');
+  const posArg = process.argv.slice(2).find((a) => !a.startsWith('-'));
+  const targetDir = posArg ? path.resolve(posArg) : undefined;
+  const result = generateFixtures(targetDir, { force });
   console.log(JSON.stringify(result, null, 2));
 }
 
