@@ -4,6 +4,10 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  EyeOff,
+  Film,
+  GripHorizontal,
+  MoveHorizontal,
   Pause,
   Play,
   Repeat,
@@ -129,12 +133,22 @@ type VideoWithRvfc = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void;
 };
 
+export function computeMediaSurfaceTransform(
+  viewport: ViewportState,
+  element: Pick<MediaElement, 'x' | 'y' | 'rotation'>
+): string {
+  const topLeft = slideToScreen(viewport, element.x, element.y);
+  const rot = element.rotation ? ` rotate(${element.rotation}deg)` : '';
+  return `translate3d(${topLeft.x}px, ${topLeft.y}px, 0) scale(${viewport.zoom})${rot}`;
+}
+
 interface MediaOverlaySurfaceProps {
   element: MediaElement;
   slideId: string;
   paneId?: string;
   asset: MediaAsset;
   viewport: ViewportState;
+  surfaceRef?: (el: HTMLDivElement | null) => void;
   playbackState?: MediaPlaybackState;
   onReportDuration?: (durationSec: number) => void;
   onLocalTimeUpdate?: (timeSec: number) => void;
@@ -147,6 +161,7 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
   paneId,
   asset,
   viewport,
+  surfaceRef,
   playbackState,
   onReportDuration,
   onLocalTimeUpdate,
@@ -376,14 +391,16 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
 
   return (
     <div
+      ref={surfaceRef}
       style={{
         position: 'absolute',
-        left: topLeft.x,
-        top: topLeft.y,
-        width: widthPx,
-        height: heightPx,
-        transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
-        transformOrigin: 'center center',
+        left: 0,
+        top: 0,
+        width: Math.max(12, element.width),
+        height: Math.max(12, element.height),
+        transform: computeMediaSurfaceTransform(viewport, element),
+        transformOrigin: '0 0',
+        willChange: 'transform',
         opacity: element.opacity,
         pointerEvents: 'none',
         overflow: 'hidden',
@@ -455,6 +472,8 @@ interface MediaOverlayTransportProps {
   durationSec: number;
   detectedFps?: number;
   isVfrSuspected?: boolean;
+  videoScrubMode?: boolean;
+  onToggleVideoScrubMode?: () => void;
   onCommand: (cmd: MediaControlCommand) => void;
 }
 
@@ -471,8 +490,21 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
   durationSec,
   detectedFps,
   isVfrSuspected,
+  videoScrubMode,
+  onToggleVideoScrubMode,
   onCommand,
 }) => {
+  const [hidden, setHidden] = useState(false);
+  const [customPos, setCustomPos] = useState<{ x: number; y: number } | null>(null);
+  const [draggingBar, setDraggingBar] = useState(false);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
   const playing = Boolean(playbackState?.playing && !playbackState?.frozen);
   const frozen = Boolean(playbackState?.frozen);
   const loop = playbackState?.loop ?? (element.loop ?? element.mediaKind === 'video');
@@ -490,15 +522,57 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
 
   const frameInfo = computeMediaFrameInfo(displayTime, effDuration, resolvedFps);
 
-  const topLeft = slideToScreen(viewport, element.x, element.y);
-  const widthPx = element.width * viewport.zoom;
-  const heightPx = element.height * viewport.zoom;
-  const barWidth = Math.max(340, Math.min(600, Math.max(widthPx, 360)));
-  const barLeft = Math.max(
-    8,
-    Math.min(viewport.viewportWidth - barWidth - 8, topLeft.x + (widthPx - barWidth) / 2)
-  );
-  const barTop = Math.max(10, Math.min(viewport.viewportHeight - 60, topLeft.y + heightPx - 52));
+  const paneW = Math.max(380, viewport.viewportWidth || 800);
+  const paneH = Math.max(200, viewport.viewportHeight || 600);
+  const barWidth = Math.max(360, Math.min(620, paneW - 16));
+  const barHeight = 64;
+  const clampBarPos = (x: number, y: number) => ({
+    x: Math.max(8, Math.min(Math.max(8, paneW - barWidth - 8), x)),
+    y: Math.max(8, Math.min(Math.max(8, paneH - barHeight - 8), y)),
+  });
+  const defaultLeft = Math.max(8, Math.round((paneW - barWidth) / 2));
+  const defaultTop = Math.max(10, paneH - 74);
+  const resolvedPos = customPos ? clampBarPos(customPos.x, customPos.y) : { x: defaultLeft, y: defaultTop };
+  const barLeft = resolvedPos.x;
+  const barTop = resolvedPos.y;
+
+  if (hidden) {
+    return (
+      <button
+        type="button"
+        className="sf-btn sf-dock"
+        data-media-transport-restore="1"
+        data-pane-id={paneId ?? 'pane-1'}
+        data-media-element-id={element.id}
+        aria-label="Show video controls"
+        title="Show video controls"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          setHidden(false);
+        }}
+        style={{
+          position: 'absolute',
+          right: 12,
+          bottom: 12,
+          zIndex: 34,
+          padding: '4px 10px',
+          fontSize: 11,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+          borderRadius: 999,
+          opacity: 0.9,
+        }}
+      >
+        <Film size={13} aria-hidden="true" />
+        <span>Controls</span>
+      </button>
+    );
+  }
 
   const nextRate = () => {
     const idx = RATE_STEPS.findIndex((r) => Math.abs(r - rate) < 0.05);
@@ -591,6 +665,74 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div
+          data-media-transport-drag="1"
+          title="Drag to move video controls · Double-click to reset position"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (e.button !== 0) return;
+            e.preventDefault();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            dragStartRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: barLeft,
+              origY: barTop,
+            };
+            setDraggingBar(true);
+          }}
+          onPointerMove={(e) => {
+            const st = dragStartRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            e.stopPropagation();
+            const nextPos = clampBarPos(
+              st.origX + (e.clientX - st.startX),
+              st.origY + (e.clientY - st.startY)
+            );
+            setCustomPos(nextPos);
+          }}
+          onPointerUp={(e) => {
+            if (dragStartRef.current?.pointerId === e.pointerId) {
+              e.stopPropagation();
+              dragStartRef.current = null;
+              setDraggingBar(false);
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }}
+          onLostPointerCapture={() => {
+            dragStartRef.current = null;
+            setDraggingBar(false);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            setCustomPos(null);
+          }}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 18,
+            height: 26,
+            cursor: draggingBar ? 'grabbing' : 'grab',
+            color: 'var(--text-muted)',
+            flexShrink: 0,
+            touchAction: 'none',
+          }}
+        >
+          <GripHorizontal size={13} aria-hidden="true" />
+        </div>
+
         <button
           type="button"
           className="sf-btn sf-icon-btn"
@@ -726,6 +868,31 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
           aria-label={muted ? 'Unmute media' : 'Mute media'}
         >
           {muted ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
+        </button>
+
+        {onToggleVideoScrubMode && (
+          <button
+            type="button"
+            className={`sf-btn sf-icon-btn ${videoScrubMode ? 'sf-btn-primary' : ''}`}
+            style={{ minWidth: 26, minHeight: 26 }}
+            aria-pressed={Boolean(videoScrubMode)}
+            onClick={onToggleVideoScrubMode}
+            title="Gesture Scrub Mode: drag left/right on video to scrub frames · Also works with 2-finger horizontal swipe or Alt+Scroll"
+            aria-label="Toggle video gesture scrub mode"
+          >
+            <MoveHorizontal size={12} aria-hidden="true" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="sf-btn sf-icon-btn"
+          style={{ minWidth: 26, minHeight: 26 }}
+          onClick={() => setHidden(true)}
+          title="Hide video controls"
+          aria-label="Hide video controls"
+        >
+          <EyeOff size={12} aria-hidden="true" />
         </button>
       </div>
 

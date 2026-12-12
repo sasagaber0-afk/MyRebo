@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   acquireSharedMediaBlobUrl,
   clearSharedMediaBlobUrlsForTest,
+  computeMediaSurfaceTransform,
   getActiveMediaBlobUrlCount,
   releaseSharedMediaBlobUrl,
 } from '@renderer/components/MediaOverlayPlayer';
@@ -366,5 +367,20 @@ describe('Workstream B — Medical Video Cine Precision, Multi-Pane Clocks & Con
       URL.revokeObjectURL = origRevoke;
       clearSharedMediaBlobUrlsForTest();
     }
+  });
+
+  it('7. computes GPU-composited translate3d + scale + rotate transforms for smooth video pan/zoom', () => {
+    const vp = {
+      zoom: 2.5,
+      panX: 120,
+      panY: -40,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    };
+    const tf0 = computeMediaSurfaceTransform(vp, { x: 100, y: 80, rotation: 0 });
+    expect(tf0).toBe('translate3d(370px, 160px, 0) scale(2.5)');
+
+    const tfRot = computeMediaSurfaceTransform(vp, { x: 100, y: 80, rotation: 15 });
+    expect(tfRot).toBe('translate3d(370px, 160px, 0) scale(2.5) rotate(15deg)');
   });
 });

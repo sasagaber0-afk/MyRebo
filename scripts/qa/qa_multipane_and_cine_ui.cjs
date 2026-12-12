@@ -143,7 +143,14 @@ async function connectTargetCdp(wsUrl) {
 async function launchElectron(userDataDir) {
   const electronBin = require(path.join(APP_ROOT, 'node_modules/electron'));
   const port = await getFreePort();
-  const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`, APP_ROOT];
+  const args = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${userDataDir}`,
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    APP_ROOT,
+  ];
   const child = spawn(electronBin, args, {
     cwd: APP_ROOT,
     env: { ...process.env, SLIDEFLOW_CI_SMOKE: '1' },

@@ -32,7 +32,11 @@ import {
   dicomRuntimeStore,
   renderDicomSliceToRgba,
 } from '@engine/dicom/dicomPixelPipeline';
-import { MediaOverlayPlayerSurface, MediaOverlayTransport } from './MediaOverlayPlayer';
+import {
+  MediaOverlayPlayerSurface,
+  MediaOverlayTransport,
+  computeMediaSurfaceTransform,
+} from './MediaOverlayPlayer';
 import type {
   GestureActionId,
   GestureSettings,
@@ -384,6 +388,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [wlHud, setWlHud] = useState<{ brightness: number; contrast: number } | null>(null);
   const [dicomWlHud, setDicomWlHud] = useState<{ windowWidth: number; windowCenter: number } | null>(null);
   const [sliceScrubHud, setSliceScrubHud] = useState(false);
+  const [videoScrubMode, setVideoScrubMode] = useState(false);
+  const [videoScrubHud, setVideoScrubHud] = useState<string | null>(null);
   const [mediaDurations, setMediaDurations] = useState<Record<string, number>>({});
   const [mediaLocalTimes, setMediaLocalTimes] = useState<Record<string, number>>({});
   const [detectedVideoFps, setDetectedVideoFps] = useState<Record<string, { fps: number; vfr: boolean }>>({});
@@ -443,6 +449,16 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onPaneFocusRef.current = onPaneFocus;
   const onCompleteCalibrationLineRef = useRef(onCompleteCalibrationLine);
   onCompleteCalibrationLineRef.current = onCompleteCalibrationLine;
+  const onMediaCommandRef = useRef(onMediaCommand);
+  onMediaCommandRef.current = onMediaCommand;
+  const mediaStatesRef = useRef(mediaStates);
+  mediaStatesRef.current = mediaStates;
+  const paneIdRef = useRef(paneId);
+  paneIdRef.current = paneId;
+  const gestureSettingsRef = useRef(gestureSettings);
+  gestureSettingsRef.current = gestureSettings;
+  const mediaWrapperNodesRef = useRef<Map<string, { el: HTMLDivElement; element: MediaElement }>>(new Map());
+  const videoWheelAccRef = useRef<{ acc: number; lastAt: number }>({ acc: 0, lastAt: 0 });
   const marqueeRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const lastDiagAtRef = useRef(0);
   const rafHandleRef = useRef<number | null>(null);
@@ -598,6 +614,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     const inp = renderInputsRef.current;
     const vp = liveViewportRef.current;
+    if (mediaWrapperNodesRef.current.size > 0) {
+      for (const entry of mediaWrapperNodesRef.current.values()) {
+        entry.el.style.transform = computeMediaSurfaceTransform(vp, entry.element);
+      }
+    }
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     const w = Math.max(1, vp.viewportWidth);
     const h = Math.max(1, vp.viewportHeight);
@@ -790,6 +811,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     const inp = renderInputsRef.current;
     const vp = liveViewportRef.current;
+    if (mediaWrapperNodesRef.current.size > 0) {
+      for (const entry of mediaWrapperNodesRef.current.values()) {
+        entry.el.style.transform = computeMediaSurfaceTransform(vp, entry.element);
+      }
+    }
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     const w = Math.max(1, vp.viewportWidth);
     const h = Math.max(1, vp.viewportHeight);
@@ -1147,6 +1173,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     polyDraftRef.current = null;
     setSelectedAnnIds([]);
     setTextAnnotationPrompt(null);
+    setVideoScrubMode(false);
+    setVideoScrubHud(null);
   }, [effectiveSlideId]);
 
   // Subscribe to async DICOM slice restoration / Audience sync readiness & trigger on-demand reload on cache miss
@@ -1241,6 +1269,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     setWlHud(null);
     setDicomWlHud(null);
     setSliceScrubHud(false);
+    setVideoScrubHud(null);
     setEraserHoverPt(null);
     setGuides([]);
 
@@ -1465,19 +1494,80 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
 
-      // Cine Stack Scroll (Option+Scroll outside loupe, OR when Cine Scroll Mode is toggled on)
+      const primaryVideo =
+        mode !== 'edit' && resolvePaneContentKind(inp.doc, inp.slide, inp.whiteboard) === 'video'
+          ? findPrimaryVideoElement(inp.doc, inp.slide)
+          : null;
+      const emitVideoWheelStep = (deltaFrames: number) => {
+        if (!primaryVideo || !onMediaCommandRef.current || deltaFrames === 0) return;
+        const curPaneId = paneIdRef.current;
+        const pState = resolveMediaStateForPane(mediaStatesRef.current, {
+          paneId: curPaneId,
+          documentId: inp.doc.id,
+          slideId: inp.slide.id,
+          elementId: primaryVideo.id,
+        });
+        onMediaCommandRef.current({
+          kind: 'step-frame',
+          slideId: inp.slide.id,
+          elementId: primaryVideo.id,
+          paneId: curPaneId,
+          documentId: inp.doc.id,
+          deltaFrames,
+          fps: pState?.fps ?? 30,
+        });
+      };
+
+      // Cine Stack / Video Frame Scroll (Option+Scroll outside loupe, OR when Cine Scroll Mode is toggled on)
       if (mode !== 'edit' && (inp.cineScrollMode || e.altKey) && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
         const now = performance.now();
-        if (now - lastCineStepAtRef.current >= 90 && Math.abs(e.deltaY) > 4) {
+        const cooldownMs = primaryVideo ? 70 : 90;
+        if (now - lastCineStepAtRef.current >= cooldownMs && Math.abs(e.deltaY) > 4) {
           lastCineStepAtRef.current = now;
-          if (e.deltaY > 0) onNextSlideRef.current?.();
-          else onPrevSlideRef.current?.();
+          if (primaryVideo && onMediaCommandRef.current) {
+            emitVideoWheelStep(e.deltaY > 0 ? 1 : -1);
+          } else if (e.deltaY > 0) {
+            onNextSlideRef.current?.();
+          } else {
+            onPrevSlideRef.current?.();
+          }
         }
         return;
       }
 
       const pt = getLocalScreenCoords(e.clientX, e.clientY);
       const cur = liveViewportRef.current;
+
+      // Trackpad 2-finger horizontal swipe -> step video frames when pane is at fit zoom
+      if (
+        primaryVideo &&
+        onMediaCommandRef.current &&
+        (gestureSettingsRef.current?.videoScrubEnabled ?? true) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        !e.altKey
+      ) {
+        const fitZoom = fitSlide(cur.viewportWidth, cur.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
+        const isZoomedIn = cur.zoom > fitZoom * 1.05;
+        if (!isZoomedIn && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.35 && Math.abs(e.deltaX) >= 3) {
+          const now = performance.now();
+          const sens = Math.max(0.25, gestureSettingsRef.current?.videoScrubSensitivity ?? 1.0);
+          const acc = videoWheelAccRef.current;
+          if (now - acc.lastAt > 350 || (acc.acc !== 0 && Math.sign(acc.acc) !== Math.sign(e.deltaX))) {
+            acc.acc = 0;
+          }
+          acc.lastAt = now;
+          acc.acc += e.deltaX * sens;
+          const stepPx = 24;
+          const frames = Math.trunc(acc.acc / stepPx);
+          if (frames !== 0) {
+            acc.acc -= frames * stepPx;
+            emitVideoWheelStep(frames);
+          }
+          return;
+        }
+      }
 
       if (inp.controlsModes) {
         const fitZoom = fitSlide(cur.viewportWidth, cur.viewportHeight, doc.slideWidth, doc.slideHeight, 32).zoom;
@@ -1886,12 +1976,23 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         setWlHud({ brightness: curFilter.brightness, contrast: curFilter.contrast });
         return;
       }
+      if (mode !== 'edit' && !readOnly && videoScrubMode && e.button === 0) {
+        const contentKind = resolvePaneContentKind(doc, slide, whiteboard);
+        const primaryVideo = contentKind === 'video' ? findPrimaryVideoElement(doc, slide) : null;
+        if (primaryVideo && onMediaCommandRef.current) {
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
+          dragRef.current = { kind: 'videoScrub', elementId: primaryVideo.id, lastX: screen.x, accDx: 0 };
+          setVideoScrubHud('Scrubbing video frames · Drag left / right');
+          return;
+        }
+      }
       if (mode !== 'edit' && !readOnly && pointerBehavior?.action === 'sliceScrub') {
         safeSetPointerCapture(e.currentTarget, e.pointerId);
         const contentKind = resolvePaneContentKind(doc, slide, whiteboard);
         const primaryVideo = contentKind === 'video' ? findPrimaryVideoElement(doc, slide) : null;
-        if (primaryVideo && onMediaCommand && (effGestureSettings.videoContinuousScrubEnabled ?? true)) {
+        if (primaryVideo && onMediaCommandRef.current && (effGestureSettings.videoContinuousScrubEnabled ?? true)) {
           dragRef.current = { kind: 'videoScrub', elementId: primaryVideo.id, lastX: screen.x, accDx: 0 };
+          setVideoScrubHud('Scrubbing video frames · Drag left / right');
         } else {
           dragRef.current = { kind: 'sliceScrub', lastY: screen.y, accDy: 0 };
           setSliceScrubHud(true);
@@ -2277,6 +2378,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       gestureSettings,
       kickLaserLoop,
       drawOverlayOnly,
+      videoScrubMode,
+      doc.id,
+      whiteboard,
+      paneId,
+      dicomWindowLevel,
+      onDicomWindowLevelChange,
     ]
   );
 
@@ -2326,7 +2433,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const primaryVideo = contentKind === 'video' ? findPrimaryVideoElement(doc, slide) : null;
           if (
             primaryVideo &&
-            onMediaCommand &&
+            onMediaCommandRef.current &&
             (effGestureSettings.videoScrubEnabled ?? true) &&
             (gestRes.direction === 'left' || gestRes.direction === 'right')
           ) {
@@ -2335,7 +2442,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 ? effGestureSettings.videoSwipeLeftAction ?? 'nextFrame'
                 : effGestureSettings.videoSwipeRightAction ?? 'prevFrame';
             if (videoAct !== 'none') {
-              const pState = resolveMediaStateForPane(mediaStates, {
+              const pState = resolveMediaStateForPane(mediaStatesRef.current, {
                 paneId,
                 documentId: doc.id,
                 slideId: slide.id,
@@ -2343,7 +2450,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               });
               const frames = Math.max(1, Math.round(effGestureSettings.videoFramesPerGesture ?? 1));
               const deltaFrames = videoAct === 'nextFrame' ? frames : -frames;
-              onMediaCommand({
+              onMediaCommandRef.current({
                 kind: 'step-frame',
                 slideId: slide.id,
                 elementId: primaryVideo.id,
@@ -2517,13 +2624,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const deltaFrames = Math.trunc(d.accDx / stepPx);
         if (deltaFrames !== 0) {
           d.accDx -= deltaFrames * stepPx;
-          const pState = resolveMediaStateForPane(mediaStates, {
+          const pState = resolveMediaStateForPane(mediaStatesRef.current, {
             paneId,
             documentId: doc.id,
             slideId: slide.id,
             elementId: d.elementId,
           });
-          onMediaCommand?.({
+          onMediaCommandRef.current?.({
             kind: 'step-frame',
             slideId: slide.id,
             elementId: d.elementId,
@@ -2734,6 +2841,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       drawOverlayOnly,
       eraserHoverPt,
       schedulePointerUiFlush,
+      doc.id,
+      slide,
+      paneId,
+      whiteboard,
     ]
   );
 
@@ -2752,6 +2863,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const d = dragRef.current;
       dragRef.current = { kind: 'none' };
       setIsPanningUi(false);
+
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
       if (d.kind === 'windowLevel') {
         setWlHud(null);
         setDicomWlHud(null);
@@ -2762,15 +2882,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         return;
       }
       if (d.kind === 'videoScrub') {
+        setVideoScrubHud(null);
         return;
-      }
-
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
       }
 
       if (d.kind === 'eraseDrag' || d.kind === 'annMove' || d.kind === 'annResize') {
@@ -3161,6 +3274,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 paneId={paneId}
                 asset={doc.assets[med.mediaAssetId!]}
                 viewport={viewport}
+                surfaceRef={(node) => {
+                  const key = `${paneId ?? 'pane-1'}::${doc.id}::${med.id}`;
+                  if (node) {
+                    mediaWrapperNodesRef.current.set(key, { el: node, element: med });
+                  } else {
+                    mediaWrapperNodesRef.current.delete(key);
+                  }
+                }}
                 playbackState={resolveMediaStateForPane(mediaStates, {
                   paneId,
                   documentId: doc.id,
@@ -3236,6 +3357,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               durationSec={mediaDurations[med.id] ?? 0}
               detectedFps={detectedVideoFps[med.id]?.fps}
               isVfrSuspected={detectedVideoFps[med.id]?.vfr}
+              videoScrubMode={videoScrubMode}
+              onToggleVideoScrubMode={() => setVideoScrubMode((v) => !v)}
               onCommand={(cmd) =>
                 onMediaCommand({
                   ...cmd,
@@ -3515,6 +3638,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           Slice Scrub · Drag vertically to step frames
         </div>
       )}
+
+      {mode !== 'edit' &&
+        !readOnly &&
+        (videoScrubHud || videoScrubMode) &&
+        resolvePaneContentKind(doc, slide, whiteboard) === 'video' && (
+          <div
+            className="sf-hud-pill sf-tabular"
+            style={{
+              position: 'absolute',
+              top: sliceScrubHud ? 46 : 14,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              fontSize: 11.5,
+              pointerEvents: 'none',
+              zIndex: 35,
+            }}
+          >
+            {videoScrubHud ?? 'Video Gesture Scrub ON · Drag left / right on video, 2-finger swipe, or Alt+Scroll'}
+          </div>
+        )}
 
       {/* Coordinate & Dimension Live HUD in Edit Mode */}
       {mode === 'edit' && selectionBounds && !readOnly && (

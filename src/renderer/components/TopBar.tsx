@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Grid,
   Hand,
+  HelpCircle,
   Image,
   Keyboard,
   LayoutGrid,
@@ -127,6 +128,7 @@ interface TopBarProps {
   onToggleZoomOverview?: () => void;
   onClearQuickOverlay?: () => void;
   onNotify?: (msg: string) => void;
+  onOpenHelp?: (section?: 'onboarding' | 'documents' | 'navigation' | 'multipane' | 'annotations' | 'video' | 'dicom' | 'smartboard' | 'videos-roadmap') => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -210,6 +212,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleZoomOverview,
   onClearQuickOverlay,
   onNotify,
+  onOpenHelp,
 }) => {
   const isMac = isMacPlatform();
 
@@ -377,6 +380,59 @@ export const TopBar: React.FC<TopBarProps> = ({
       ? [{ id: 'keys', label: 'Keyboard Shortcuts & Gestures', shortcut: '?', onSelect: onOpenShortcuts }]
       : []),
     { id: 'theme', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, onSelect: onToggleTheme },
+  ];
+
+  const helpMenuItems: MenuEntry[] = [
+    {
+      id: 'help-onboarding',
+      label: 'Quick Start & Onboarding Checklist',
+      shortcut: 'F1',
+      onSelect: () => onOpenHelp?.('onboarding'),
+    },
+    {
+      id: 'help-documents',
+      label: 'Complete Feature Guide (Documents, Export & Search)',
+      onSelect: () => onOpenHelp?.('documents'),
+    },
+    {
+      id: 'help-navigation',
+      label: 'Smooth Zoom, Pan & Slide Browser',
+      onSelect: () => onOpenHelp?.('navigation'),
+    },
+    {
+      id: 'help-multipane',
+      label: 'Multi-Pane Comparison (1×2 / 2×2 & Sync)',
+      onSelect: () => onOpenHelp?.('multipane'),
+    },
+    {
+      id: 'help-annotations',
+      label: 'Annotations, 5 Medical Layers & Eraser',
+      onSelect: () => onOpenHelp?.('annotations'),
+    },
+    {
+      id: 'help-video',
+      label: 'Medical Video Cine, Movable Bar & Gestures',
+      onSelect: () => onOpenHelp?.('video'),
+    },
+    {
+      id: 'help-dicom',
+      label: 'DICOM Series, W/L, Measurements & 3D MPR',
+      onSelect: () => onOpenHelp?.('dicom'),
+    },
+    {
+      id: 'help-smartboard',
+      label: 'Smart Board Modes, Presenter & Audience',
+      onSelect: () => onOpenHelp?.('smartboard'),
+    },
+    { id: 'help-div1', label: '', divider: true },
+    ...(onOpenShortcuts
+      ? [{ id: 'help-keys', label: 'Keyboard Shortcuts & Gestures', shortcut: '?', onSelect: onOpenShortcuts }]
+      : []),
+    {
+      id: 'help-videos',
+      label: 'Interactive Onboarding Videos (Planned)',
+      onSelect: () => onOpenHelp?.('videos-roadmap'),
+    },
   ];
 
   return (
@@ -557,6 +613,19 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
+          {onOpenHelp && (
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ minHeight: 26, padding: '0 8px', fontSize: 11.5, gap: 4, display: 'inline-flex', alignItems: 'center' }}
+              onClick={() => onOpenHelp('onboarding')}
+              title="Help & Onboarding Center (F1)"
+              aria-label="Open Help and Onboarding Center"
+            >
+              <HelpCircle size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Help</span>
+            </button>
+          )}
           <button
             type="button"
             className="sf-btn sf-icon-btn"
@@ -597,6 +666,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </>
         )}
         <DropdownMenu label="View" items={viewMenuItems} />
+        {onOpenHelp && <DropdownMenu label="Help" items={helpMenuItems} />}
 
         <span role="separator" aria-orientation="vertical" className="sf-divider-v" />
 

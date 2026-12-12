@@ -202,6 +202,7 @@ import {
   useDicomClinicalState,
 } from './hooks/useDicomClinicalState';
 import { getActiveMediaBlobUrlCount } from './components/MediaOverlayPlayer';
+import type { HelpSectionId } from './components/HelpOnboardingDialog';
 
 function toPaneDocDescriptor(doc: SlideFlowDocument): PaneDocumentDescriptor {
   return {
@@ -220,6 +221,9 @@ const SmartBoardWorkspace = React.lazy(() =>
 );
 const TeachingCasePanel = React.lazy(() =>
   import('./components/TeachingCasePanel').then((m) => ({ default: m.TeachingCasePanel }))
+);
+const HelpOnboardingDialog = React.lazy(() =>
+  import('./components/HelpOnboardingDialog').then((m) => ({ default: m.HelpOnboardingDialog }))
 );
 
 export const App: React.FC = () => {
@@ -316,6 +320,8 @@ export const App: React.FC = () => {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('general');
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpSection, setHelpSection] = useState<HelpSectionId>('onboarding');
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [searchBarOpen, setSearchBarOpen] = useState(false);
   const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
@@ -3719,6 +3725,12 @@ export const App: React.FC = () => {
         }
         return;
       }
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setHelpSection('onboarding');
+        setHelpOpen((prev) => !prev);
+        return;
+      }
       if (hit(e, 'newDeck')) {
         e.preventDefault();
         handleNewBlankDoc();
@@ -4903,6 +4915,10 @@ export const App: React.FC = () => {
         onToggleZoomOverview={handleToggleZoomOverview}
         onClearQuickOverlay={handleClearQuickOverlay}
         onNotify={showToast}
+        onOpenHelp={(sec) => {
+          setHelpSection(sec ?? 'onboarding');
+          setHelpOpen(true);
+        }}
       />
 
       {/* PRESENTER MODE FULL WORKSPACE */}
@@ -6526,6 +6542,17 @@ export const App: React.FC = () => {
         }}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      {helpOpen && (
+        <React.Suspense fallback={null}>
+          <HelpOnboardingDialog
+            open={helpOpen}
+            initialSection={helpSection}
+            onClose={() => setHelpOpen(false)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
       <RecoveryDialog
         entries={recoveryEntries}
