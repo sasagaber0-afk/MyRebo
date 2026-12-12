@@ -1109,13 +1109,27 @@ function registerIpcHandlers(): void {
 
   onAuthorized('audience:sync', (_auth, _e, payload: unknown) => {
     const validPayload = assertValidAudienceSyncPayload(payload);
+    const { outboundPayload } = syncCoordinator.processStudioSync(validPayload);
+    const activeSnap = syncCoordinator.buildHydrationSnapshot();
+    const activeSecondaryTokens = new Set<string>();
+    if (activeSnap?.additionalDicomSyncs) {
+      for (const secDesc of Object.values(activeSnap.additionalDicomSyncs)) {
+        if (secDesc?.studyToken) {
+          activeSecondaryTokens.add(secDesc.studyToken);
+        }
+      }
+    }
     if (validPayload.dicomSync !== undefined) {
       const gen = validPayload.dicomSync ? validPayload.dicomSync.syncGeneration : Number.MAX_SAFE_INTEGER;
-      dicomStudyBroker.cancelPendingRelayRequests({ belowSyncGeneration: gen });
+      dicomStudyBroker.cancelPendingRelayRequests({
+        belowSyncGeneration: gen,
+        excludeStudyTokens: activeSecondaryTokens,
+      });
     } else if (validPayload.document && validPayload.document.sourceFormat !== 'dicom') {
-      dicomStudyBroker.cancelPendingRelayRequests();
+      dicomStudyBroker.cancelPendingRelayRequests({
+        excludeStudyTokens: activeSecondaryTokens,
+      });
     }
-    const { outboundPayload } = syncCoordinator.processStudioSync(validPayload);
     for (const entry of audienceWindows.values()) {
       if (!entry.replacing && !entry.win.isDestroyed()) {
         entry.win.webContents.send('audience:state', outboundPayload);

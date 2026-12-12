@@ -341,7 +341,12 @@ export class AnnotationStore {
     if (!tx || !dirty) return false;
     this.undoStack.push(tx);
     if (this.undoStack.length > 80) this.undoStack.shift();
-    this.redoStack = this.redoStack.filter((r) => r.owner !== tx.owner);
+    this.redoStack = this.redoStack.filter(
+      (r) =>
+        r.owner !== tx.owner ||
+        ((tx.slideId.startsWith('pane::') || r.slideId.startsWith('pane::')) &&
+          r.slideId !== tx.slideId)
+    );
     return true;
   }
 

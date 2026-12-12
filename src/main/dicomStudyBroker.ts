@@ -825,9 +825,11 @@ export class DicomStudyBroker {
     studyToken?: string;
     belowSyncGeneration?: number;
     ownerWindowId?: number;
+    excludeStudyTokens?: ReadonlySet<string>;
   }): number {
     let cancelled = 0;
     for (const [reqId, pending] of [...this.pendingRelayReads.entries()]) {
+      if (filter?.excludeStudyTokens?.has(pending.studyToken)) continue;
       const matchStudy = !filter?.studyToken || pending.studyToken === filter.studyToken;
       const matchGen =
         filter?.belowSyncGeneration === undefined || pending.syncGeneration < filter.belowSyncGeneration;
@@ -846,6 +848,7 @@ export class DicomStudyBroker {
       }
     }
     for (const [reqId, pending] of [...this.pendingRelayChecks.entries()]) {
+      if (filter?.excludeStudyTokens?.has(pending.studyToken)) continue;
       const matchStudy = !filter?.studyToken || pending.studyToken === filter.studyToken;
       const matchGen =
         filter?.belowSyncGeneration === undefined || pending.syncGeneration < filter.belowSyncGeneration;

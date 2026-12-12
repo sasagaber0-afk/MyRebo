@@ -36,31 +36,20 @@ function computeAssetSignature(asset: MediaAsset): string {
   return `${asset.mimeType}|${b64.length}|${b64.slice(0, 24)}|${b64.slice(-24)}`;
 }
 
+function buildPoolKey(assetId: string, sig: string): string {
+  return `${assetId}::${sig}`;
+}
+
 export function acquireSharedMediaBlobUrl(asset?: MediaAsset): string | null {
   if (!asset?.dataBase64 || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return null;
   }
   const sig = computeAssetSignature(asset);
-  const existing = sharedMediaBlobUrlPool.get(asset.id);
-  if (existing && existing.sig === sig) {
+  const poolKey = buildPoolKey(asset.id, sig);
+  const existing = sharedMediaBlobUrlPool.get(poolKey);
+  if (existing) {
     existing.refCount += 1;
     return existing.url;
-  }
-  if (existing && existing.sig !== sig) {
-    // Different payload under same asset ID: replace after old consumers release; store keyed by id:sig collision-safe
-    const fallbackKey = `${asset.id}::${sig}`;
-    const collisionEntry = sharedMediaBlobUrlPool.get(fallbackKey);
-    if (collisionEntry) {
-      collisionEntry.refCount += 1;
-      return collisionEntry.url;
-    }
-    const bytes = base64ToUint8Array(asset.dataBase64);
-    const blob = new Blob([bytes as unknown as BlobPart], {
-      type: asset.mimeType || 'application/octet-stream',
-    });
-    const url = URL.createObjectURL(blob);
-    sharedMediaBlobUrlPool.set(fallbackKey, { url, refCount: 1, sig });
-    return url;
   }
   try {
     const bytes = base64ToUint8Array(asset.dataBase64);
@@ -68,7 +57,7 @@ export function acquireSharedMediaBlobUrl(asset?: MediaAsset): string | null {
       type: asset.mimeType || 'application/octet-stream',
     });
     const url = URL.createObjectURL(blob);
-    sharedMediaBlobUrlPool.set(asset.id, { url, refCount: 1, sig });
+    sharedMediaBlobUrlPool.set(poolKey, { url, refCount: 1, sig });
     return url;
   } catch {
     return null;
@@ -76,20 +65,15 @@ export function acquireSharedMediaBlobUrl(asset?: MediaAsset): string | null {
 }
 
 export function releaseSharedMediaBlobUrl(assetId: string, sig: string): void {
-  const tryKey = (poolKey: string): boolean => {
-    const entry = sharedMediaBlobUrlPool.get(poolKey);
-    if (!entry || entry.sig !== sig) return false;
-    entry.refCount -= 1;
-    if (entry.refCount <= 0) {
-      sharedMediaBlobUrlPool.delete(poolKey);
-      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(entry.url);
-      }
+  const poolKey = buildPoolKey(assetId, sig);
+  const entry = sharedMediaBlobUrlPool.get(poolKey);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    sharedMediaBlobUrlPool.delete(poolKey);
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(entry.url);
     }
-    return true;
-  };
-  if (!tryKey(assetId)) {
-    tryKey(`${assetId}::${sig}`);
   }
 }
 
@@ -175,6 +159,7 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
   const pendingSeekTimeRef = useRef<number | null>(null);
   const seekGenRef = useRef<number>(0);
   const [presentedFrameSeq, setPresentedFrameSeq] = useState<number>(0);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const presentedFrameSeqRef = useRef<number>(0);
   const rvfcLastMediaTimeRef = useRef<number | null>(null);
   const rvfcDeltasRef = useRef<number[]>([]);
@@ -186,6 +171,7 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
     pendingSeekTimeRef.current = null;
     rvfcLastMediaTimeRef.current = null;
     rvfcDeltasRef.current = [];
+    setMediaError(null);
   }, [blobUrl, element.id, paneId]);
 
   useEffect(() => {
@@ -349,15 +335,42 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
 
   if (element.mediaKind === 'audio') {
     return (
-      <audio
-        ref={mediaRef as React.RefObject<HTMLAudioElement>}
-        src={blobUrl}
-        preload="metadata"
-        onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget)}
-        onSeeked={(e) => handleMediaSeeked(e.currentTarget)}
-        onTimeUpdate={(e) => onLocalTimeUpdate?.(e.currentTarget.currentTime)}
-        style={{ display: 'none' }}
-      />
+      <>
+        <audio
+          ref={mediaRef as React.RefObject<HTMLAudioElement>}
+          src={blobUrl}
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            setMediaError(null);
+            handleLoadedMetadata(e.currentTarget);
+          }}
+          onSeeked={(e) => handleMediaSeeked(e.currentTarget)}
+          onTimeUpdate={(e) => onLocalTimeUpdate?.(e.currentTarget.currentTime)}
+          onError={() =>
+            setMediaError(`Unsupported or corrupt audio (${asset.fileName || asset.mimeType})`)
+          }
+          style={{ display: 'none' }}
+        />
+        {mediaError && (
+          <div
+            role="status"
+            data-media-error="1"
+            style={{
+              position: 'absolute',
+              left: topLeft.x,
+              top: topLeft.y,
+              padding: '4px 8px',
+              background: 'rgba(127, 29, 29, 0.9)',
+              color: '#fef2f2',
+              fontSize: 11,
+              borderRadius: 4,
+              pointerEvents: 'none',
+            }}
+          >
+            {mediaError}
+          </div>
+        )}
+      </>
     );
   }
 
@@ -388,9 +401,15 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
         data-video-current-time={(playbackState?.currentTimeSec ?? 0).toFixed(4)}
         data-video-fps={String(playbackState?.fps ?? 30)}
         data-video-fps-source={playbackState?.fpsSource ?? 'assumed'}
-        onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget)}
+        onLoadedMetadata={(e) => {
+          setMediaError(null);
+          handleLoadedMetadata(e.currentTarget);
+        }}
         onSeeked={(e) => handleMediaSeeked(e.currentTarget)}
         onTimeUpdate={(e) => onLocalTimeUpdate?.(e.currentTarget.currentTime)}
+        onError={() =>
+          setMediaError(`Unsupported or corrupt video (${asset.fileName || asset.mimeType})`)
+        }
         style={{
           width: '100%',
           height: '100%',
@@ -400,6 +419,27 @@ export const MediaOverlayPlayerSurface: React.FC<MediaOverlaySurfaceProps> = ({
           pointerEvents: 'none',
         }}
       />
+      {mediaError && (
+        <div
+          role="status"
+          data-media-error="1"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: 'rgba(15, 23, 42, 0.92)',
+            color: '#fca5a5',
+            fontSize: 12,
+            fontWeight: 600,
+            padding: 12,
+            textAlign: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          {mediaError}
+        </div>
+      )}
     </div>
   );
 };
@@ -516,14 +556,25 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
             deltaFrames: stepSize,
             fps: resolvedFps,
           });
-        } else if (e.key === ' ' && e.target === e.currentTarget) {
-          e.preventDefault();
+        } else if (e.key === ' ') {
+          const tgt = e.target as HTMLElement | null;
+          if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'SELECT' || tgt.tagName === 'TEXTAREA')) {
+            return;
+          }
           e.stopPropagation();
-          emit(
-            playing
-              ? { kind: 'pause', slideId, elementId: element.id, currentTimeSec: displayTime, durationSec: effDuration }
-              : { kind: 'play', slideId, elementId: element.id, currentTimeSec: displayTime, durationSec: effDuration }
-          );
+          if (tgt?.tagName !== 'BUTTON') {
+            e.preventDefault();
+            emit(
+              playing
+                ? { kind: 'pause', slideId, elementId: element.id, currentTimeSec: displayTime, durationSec: effDuration }
+                : { kind: 'play', slideId, elementId: element.id, currentTimeSec: displayTime, durationSec: effDuration }
+            );
+          }
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === ' ') {
+          e.stopPropagation();
         }
       }}
       style={{

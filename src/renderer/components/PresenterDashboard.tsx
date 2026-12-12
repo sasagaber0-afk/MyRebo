@@ -158,6 +158,11 @@ interface PresenterDashboardProps {
   onAddQuickOverlayStroke?: (slideId: string, stroke: QuickInkStroke) => void;
   activeSplitPane?: 'primary' | 'compare';
   onPaneFocus?: (pane: 'primary' | 'compare') => void;
+  primaryPaneId?: string;
+  primaryAnnotationScopeKey?: string;
+  comparePaneId?: string;
+  compareAnnotationScopeKey?: string;
+  activeAnnotationScopeKey?: string;
   annotationLayers?: AnnotationLayerState[];
   onSelectLayer?: (id: AnnotationLayerId) => void;
   onToggleLayerVisible?: (id: AnnotationLayerId) => void;
@@ -276,6 +281,11 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   compareQuickOverlayStrokes,
   onAddQuickOverlayStroke,
   onPaneFocus,
+  primaryPaneId,
+  primaryAnnotationScopeKey,
+  comparePaneId,
+  compareAnnotationScopeKey,
+  activeAnnotationScopeKey,
   annotationLayers,
   onSelectLayer,
   onToggleLayerVisible,
@@ -1067,19 +1077,25 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
           )}
 
           <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
+            {(() => {
+              const primaryScope = primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id);
+              return (
             <div
               data-split-pane="primary"
+              data-pane-id={primaryPaneId ?? 'pane-1'}
               style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}
             >
               <SlideCanvas
                 doc={doc}
                 slide={curSlide}
                 mode="presenter"
+                paneId={primaryPaneId ?? 'pane-1'}
+                annotationScopeKey={primaryScope}
                 renderer={renderer}
                 viewport={viewport}
                 onViewportChange={onViewportChange}
                 onLiveViewportChange={onLiveViewportChange}
-                annotations={whiteboard.active ? (annotationsBySlide['__whiteboard__'] ?? []) : (annotationsBySlide[curSlide.id] ?? [])}
+                annotations={annotationsBySlide[primaryScope] ?? []}
                 annotationStore={annotationStore}
                 annotationSettings={annotationSettings}
                 onAnnotationsChanged={onAnnotationsChanged}
@@ -1118,7 +1134,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 quickOverlayStrokes={quickOverlayStrokes}
                 onAddQuickOverlayStroke={
                   onAddQuickOverlayStroke
-                    ? (stroke) => onAddQuickOverlayStroke(whiteboard.active ? '__whiteboard__' : curSlide.id, stroke)
+                    ? (stroke) => onAddQuickOverlayStroke(primaryScope, stroke)
                     : undefined
                 }
                 canPrevSlide={presenterState.currentSlideIndex > 0}
@@ -1127,23 +1143,29 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onMediaCommand={onMediaCommand}
               />
             </div>
+              );
+            })()}
 
             {splitCompare.active && !whiteboard.active && (() => {
               const cmpSlide = doc.slides[splitCompare.compareSlideIndex] ?? curSlide;
               const cmpVp = compareViewport ?? viewport;
+              const cmpScope = compareAnnotationScopeKey ?? cmpSlide.id;
               return (
                 <div
                   data-split-pane="compare"
+                  data-pane-id={comparePaneId ?? 'pane-2'}
                   style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderLeft: '1px solid var(--border-subtle)' }}
                 >
                   <SlideCanvas
                     doc={doc}
                     slide={cmpSlide}
                     mode="presenter"
+                    paneId={comparePaneId ?? 'pane-2'}
+                    annotationScopeKey={cmpScope}
                     renderer={renderer}
                     viewport={cmpVp}
                     onViewportChange={(nvp) => (onCompareViewportChange ?? onViewportChange)(nvp)}
-                    annotations={annotationsBySlide[cmpSlide.id] ?? []}
+                    annotations={annotationsBySlide[cmpScope] ?? []}
                     annotationStore={annotationStore}
                     annotationSettings={annotationSettings}
                     onAnnotationsChanged={onAnnotationsChanged}
@@ -1173,7 +1195,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                     onPaneFocus={() => onPaneFocus?.('compare')}
                     quickOverlayStrokes={compareQuickOverlayStrokes}
                     onAddQuickOverlayStroke={
-                      onAddQuickOverlayStroke ? (stroke) => onAddQuickOverlayStroke(cmpSlide.id, stroke) : undefined
+                      onAddQuickOverlayStroke ? (stroke) => onAddQuickOverlayStroke(cmpScope, stroke) : undefined
                     }
                     canPrevSlide={splitCompare.compareSlideIndex > 0}
                     canNextSlide={splitCompare.compareSlideIndex < doc.slides.length - 1}
@@ -1193,32 +1215,48 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               onChange={onChangeAnnotationSettings}
               canUndo={
                 presenterState.audienceConnected
-                  ? annotationStore.canUndoForOwner('operator')
-                  : annotationStore.canUndo()
+                  ? annotationStore.canUndoForOwner(
+                      'operator',
+                      activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id)
+                    )
+                  : annotationStore.canUndo(
+                      activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id)
+                    )
               }
               canRedo={
                 presenterState.audienceConnected
-                  ? annotationStore.canRedoForOwner('operator')
-                  : annotationStore.canRedo()
+                  ? annotationStore.canRedoForOwner(
+                      'operator',
+                      activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id)
+                    )
+                  : annotationStore.canRedo(
+                      activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id)
+                    )
               }
               onUndo={() => {
+                const scope =
+                  activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id);
                 if (presenterState.audienceConnected) {
-                  annotationStore.undoForOwner('operator');
+                  annotationStore.undoForOwner('operator', scope);
                 } else {
-                  annotationStore.undo();
+                  annotationStore.undo(scope);
                 }
                 onAnnotationsChanged();
               }}
               onRedo={() => {
+                const scope =
+                  activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id);
                 if (presenterState.audienceConnected) {
-                  annotationStore.redoForOwner('operator');
+                  annotationStore.redoForOwner('operator', scope);
                 } else {
-                  annotationStore.redo();
+                  annotationStore.redo(scope);
                 }
                 onAnnotationsChanged();
               }}
               onClearSlide={() => {
-                annotationStore.clearSlide(whiteboard.active ? '__whiteboard__' : curSlide.id);
+                const scope =
+                  activeAnnotationScopeKey ?? primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id);
+                annotationStore.clearSlide(scope);
                 onAnnotationsChanged();
               }}
               smartBoardSettings={smartBoardSettings}

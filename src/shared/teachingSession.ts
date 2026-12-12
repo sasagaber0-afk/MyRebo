@@ -638,8 +638,6 @@ export function remapSessionAnnotationsToDocument(
 
   const paneAnnotationsByScope: Record<string, AnnotationItem[]> = {};
   if (session.paneAnnotationsByScope) {
-    const linkAnns = Boolean(session.multiPane?.sync.linkAnnotations);
-    const compActive = session.multiPane ? session.multiPane.layout !== '1x1' : true;
     for (const [scopeKey, items] of Object.entries(session.paneAnnotationsByScope)) {
       const parsedScope = parsePaneAnnotationScopeKey(scopeKey);
       if (parsedScope.isPaneScoped && parsedScope.paneId && parsedScope.documentId) {
@@ -653,7 +651,7 @@ export function remapSessionAnnotationsToDocument(
           parsedScope.paneId,
           targetDocId,
           resolvedSlideId,
-          { comparisonActive: compActive, linkAnnotations: linkAnns }
+          { comparisonActive: true, linkAnnotations: false }
         );
         const existing = paneAnnotationsByScope[nextScopeKey] ?? [];
         for (const it of items) {

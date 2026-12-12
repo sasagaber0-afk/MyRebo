@@ -764,7 +764,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   <span>Two-finger swipe left action</span>
                   <select
                     className="sf-select"
-                    value={settings.gestures.videoSwipeLeftAction ?? 'stepForward'}
+                    value={settings.gestures.videoSwipeLeftAction ?? 'nextFrame'}
                     onChange={(e) =>
                       onUpdateSettings({
                         ...settings,
@@ -775,9 +775,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                       })
                     }
                   >
-                    <option value="stepForward">Step Forward (+frames)</option>
-                    <option value="stepBackward">Step Backward (-frames)</option>
-                    <option value="togglePlay">Play / Pause</option>
+                    <option value="nextFrame">Next Frame (+frames)</option>
+                    <option value="prevFrame">Previous Frame (-frames)</option>
                     <option value="none">Do Nothing</option>
                   </select>
                 </label>
@@ -785,7 +784,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   <span>Two-finger swipe right action</span>
                   <select
                     className="sf-select"
-                    value={settings.gestures.videoSwipeRightAction ?? 'stepBackward'}
+                    value={settings.gestures.videoSwipeRightAction ?? 'prevFrame'}
                     onChange={(e) =>
                       onUpdateSettings({
                         ...settings,
@@ -796,9 +795,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                       })
                     }
                   >
-                    <option value="stepBackward">Step Backward (-frames)</option>
-                    <option value="stepForward">Step Forward (+frames)</option>
-                    <option value="togglePlay">Play / Pause</option>
+                    <option value="prevFrame">Previous Frame (-frames)</option>
+                    <option value="nextFrame">Next Frame (+frames)</option>
                     <option value="none">Do Nothing</option>
                   </select>
                 </label>

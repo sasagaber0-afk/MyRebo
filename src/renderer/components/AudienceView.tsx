@@ -13,6 +13,7 @@ import type {
   AudienceOutputState,
   AudienceSyncPayload,
   LivePresenterState,
+  NormalizedAudienceViewport,
 } from '@shared/ipc';
 import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
 import { applyAnnotationDeltaToMap } from '@shared/ipc';
@@ -187,6 +188,11 @@ export const AudienceView: React.FC = () => {
   const annotationsRef = useRef<Record<string, AnnotationItem[]>>({});
   const pStateRef = useRef<LivePresenterState | null>(null);
   const lastLocalViewportSentAtRef = useRef<number>(0);
+  const lastLocalDraggedPaneRef = useRef<{
+    paneId: string;
+    normalizedViewport: NormalizedAudienceViewport;
+    at: number;
+  } | null>(null);
   const prevOutputRef = useRef<AudienceOutputState>('normal');
   const resourcePolicyRef = useRef<AdaptiveResourcePolicy | null>(null);
   const frozenSnapshotRef = useRef<{
@@ -310,12 +316,21 @@ export const AudienceView: React.FC = () => {
       const nextOut = nextPayload.presenterState.outputState;
       const prevOut = prevOutputRef.current;
 
+      if (nextPayload.additionalDocuments !== undefined) {
+        const nextAddMap: Record<string, SlideFlowDocument> = { ...nextPayload.additionalDocuments };
+        additionalDocsRef.current = nextAddMap;
+        setAdditionalDocs(nextAddMap);
+      }
+
       if (nextOut === 'frozen') {
         if (prevOut !== 'frozen' || !frozenSnapshotRef.current) {
+          const isInitialSync = prevDoc === null && pStateRef.current === null;
           const snap = {
             doc: prevDoc ?? nextDoc,
-            additionalDocs: { ...additionalDocsRef.current },
-            annotations: annotationsRef.current ?? nextAnns,
+            additionalDocs: {
+              ...(isInitialSync ? nextPayload.additionalDocuments ?? {} : additionalDocsRef.current),
+            },
+            annotations: isInitialSync ? nextAnns : annotationsRef.current ?? nextAnns,
             pState: pStateRef.current ?? nextPayload.presenterState,
           };
           frozenSnapshotRef.current = snap;
@@ -324,12 +339,6 @@ export const AudienceView: React.FC = () => {
       } else {
         frozenSnapshotRef.current = null;
         setFrozenSnapshot(null);
-      }
-
-      if (nextPayload.additionalDocuments !== undefined) {
-        const nextAddMap: Record<string, SlideFlowDocument> = { ...nextPayload.additionalDocuments };
-        additionalDocsRef.current = nextAddMap;
-        setAdditionalDocs(nextAddMap);
       }
 
       pdfController.handleSync({
@@ -361,7 +370,9 @@ export const AudienceView: React.FC = () => {
         if (!neededPdfDocs.has(secDocId)) {
           secondaryPdfLeasesRef.current.delete(secDocId);
           void lease.release();
-          sharedThumbnailService.invalidateDoc(secDocId);
+          if (secDocId !== liveDocId) {
+            sharedThumbnailService.invalidateDoc(secDocId);
+          }
         }
       }
       for (const [secDocId, ac] of secondaryPdfLoadingRef.current.entries()) {
@@ -479,7 +490,9 @@ export const AudienceView: React.FC = () => {
         if (!neededDicomDocIds.has(secDocId)) {
           ctrl.dispose();
           secondaryDicomControllersRef.current.delete(secDocId);
-          dicomRuntimeStore.releaseDocument(secDocId);
+          if (secDocId !== effectiveDoc?.id && secDocId !== frozenDocId) {
+            dicomRuntimeStore.releaseDocument(secDocId);
+          }
         }
       }
       if (nextPayload.additionalDicomSyncs) {
@@ -526,6 +539,22 @@ export const AudienceView: React.FC = () => {
           });
         }
       }
+      if (nextOut !== 'frozen') {
+        for (const [secDocId, ctrl] of secondaryDicomControllersRef.current.entries()) {
+          if (nextPayload.additionalDicomSyncs?.[secDocId]) continue;
+          const secDoc = additionalDocsRef.current[secDocId];
+          if (!secDoc) continue;
+          const matchingPane = nextPayload.presenterState.multiPane?.panes.find(
+            (p) => p.documentId === secDocId
+          );
+          if (matchingPane) {
+            ctrl.handleSync({
+              doc: secDoc,
+              activeSlideIndex: matchingPane.slideIndex,
+            });
+          }
+        }
+      }
       if (nextPayload.annotations !== undefined) {
         const nextAnns = structuredClone(nextPayload.annotations);
         const existingSlideIds = Object.keys(mirrorStore.getAll());
@@ -562,13 +591,27 @@ export const AudienceView: React.FC = () => {
           nextPayload.presenterState.controlAuthority === 'operator-priority' &&
           nextPayload.viewportOwner === 'operator'
         );
-      const effectiveIncomingState =
-        recentlyDraggedLocally && pStateRef.current?.normalizedViewport
-          ? {
-              ...nextPayload.presenterState,
-              normalizedViewport: pStateRef.current.normalizedViewport,
-            }
-          : nextPayload.presenterState;
+      let effectiveIncomingState = nextPayload.presenterState;
+      if (recentlyDraggedLocally && pStateRef.current?.normalizedViewport) {
+        const localDrag = lastLocalDraggedPaneRef.current;
+        const incomingMp = nextPayload.presenterState.multiPane;
+        const patchedMp =
+          incomingMp && localDrag && Date.now() - localDrag.at < 350
+            ? {
+                ...incomingMp,
+                panes: incomingMp.panes.map((p) =>
+                  p.paneId === localDrag.paneId
+                    ? { ...p, normalizedViewport: localDrag.normalizedViewport }
+                    : p
+                ),
+              }
+            : incomingMp;
+        effectiveIncomingState = {
+          ...nextPayload.presenterState,
+          normalizedViewport: pStateRef.current.normalizedViewport,
+          ...(patchedMp ? { multiPane: patchedMp } : {}),
+        };
+      }
       pStateRef.current = effectiveIncomingState;
       setPState(effectiveIncomingState);
     });
@@ -759,15 +802,22 @@ export const AudienceView: React.FC = () => {
       const targetDoc = paneDocOverride ?? effDoc;
       if (!caps.canInteract || !targetDoc) return;
       if (effPState?.controlAuthority === 'operator-priority') return;
-      lastLocalViewportSentAtRef.current = Date.now();
+      const norm = toNormalizedViewport(nextVp, targetDoc.slideWidth, targetDoc.slideHeight, 0);
+      const now = Date.now();
+      lastLocalViewportSentAtRef.current = now;
+      lastLocalDraggedPaneRef.current = {
+        paneId: paneId ?? effPState?.multiPane?.activePaneId ?? 'pane-1',
+        normalizedViewport: norm,
+        at: now,
+      };
       window.slideflow?.sendAudienceInput({
         type: 'viewport',
         paneId,
-        normalizedViewport: toNormalizedViewport(nextVp, targetDoc.slideWidth, targetDoc.slideHeight, 0),
+        normalizedViewport: norm,
         source: 'board',
       });
     },
-    [caps.canInteract, effDoc, effPState?.controlAuthority]
+    [caps.canInteract, effDoc, effPState?.controlAuthority, effPState?.multiPane?.activePaneId]
   );
 
   const handleAudienceGesture = useCallback(
@@ -844,7 +894,7 @@ export const AudienceView: React.FC = () => {
           normalizedViewport:
             effPState.normalizedViewport ??
             toNormalizedViewport(audienceViewport, effDoc.slideWidth, effDoc.slideHeight, 0),
-          annotationScopeKey: '__whiteboard__',
+          annotationScopeKey: incomingMp?.panes[0]?.annotationScopeKey ?? '__whiteboard__',
         },
       ];
     }
@@ -1385,7 +1435,11 @@ export const AudienceView: React.FC = () => {
           }
           radiologyFilter={effPState.radiologyFilter}
           onRadiologyFilterChange={(nextFilter) =>
-            window.slideflow?.sendAudienceInput({ type: 'radiology-filter', filter: nextFilter })
+            window.slideflow?.sendAudienceInput({
+              type: 'radiology-filter',
+              filter: nextFilter,
+              paneId: activeAudiencePane.paneId,
+            })
           }
           annotationsVisible={effPState.annotationsVisible !== false}
           onToggleAnnotationsVisible={() =>

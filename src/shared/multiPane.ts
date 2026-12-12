@@ -784,13 +784,16 @@ export function pruneClosedDocumentFromPanes(
   const fallbackSlideId = fallbackDoc.slides[0]?.id ?? 'slide-1';
   const nextRetained: Record<string, PaneState> = {};
 
+  let retainedChanged = false;
   for (const [k, rp] of Object.entries(state.retainedPanes)) {
     if (rp.documentId === closedDocId) {
+      retainedChanged = true;
       nextRetained[k] = {
         ...clonePaneState(rp),
         documentId: fallbackDoc.id,
         slideIndex: 0,
         slideId: fallbackSlideId,
+        normalizedViewport: createDefaultNormalizedViewport(fallbackDoc.slideWidth, fallbackDoc.slideHeight),
         savedZoomOverview: null,
         annotationScopeKey: buildPaneAnnotationScopeKey(rp.paneId, fallbackDoc.id, fallbackSlideId, {
           comparisonActive,
@@ -824,7 +827,7 @@ export function pruneClosedDocumentFromPanes(
     return updated;
   });
 
-  if (!changed && Object.keys(nextRetained).length === Object.keys(state.retainedPanes).length) {
+  if (!changed && !retainedChanged) {
     return state;
   }
 

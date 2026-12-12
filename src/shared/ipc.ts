@@ -200,7 +200,7 @@ export type AudienceInputPayload =
   | { type: 'pins-reveal-all'; revealed: boolean }
   | { type: 'media-command'; command: MediaControlCommand; paneId?: string }
   | { type: 'dicom-window-level'; windowLevel: DicomWindowLevel; paneId?: string }
-  | { type: 'dicom-privacy'; maskPatientOverlay: boolean };
+  | { type: 'dicom-privacy'; maskPatientOverlay: boolean; paneId?: string };
 
 export type AudienceInputEvent = AudienceInputPayload & {
   source?: ControlSourceRole;
