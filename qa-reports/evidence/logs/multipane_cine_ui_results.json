@@ -1,5 +1,5 @@
 {
-  "executedAt": "2026-12-12T22:38:34.934Z",
+  "executedAt": "2026-12-13T12:44:25.367Z",
   "appVersion": "2.1.1-beta.1",
   "summary": {
     "passed": 5,
@@ -117,14 +117,14 @@
       "status": "PASS",
       "p1ZoomIndep": 1.655,
       "p3ZoomRetained": 1.287,
-      "pane3DocId": "doc_mxkzxgd4_29_dmok",
+      "pane3DocId": "doc_mxlu5a5l_29_71r6",
       "shot": "qa-reports/evidence/screenshots/multipane_w1_2x2_crossdoc.png"
     },
     "W2_DuplicateSlide_Annotation_Eraser_Undo_Isolation": {
       "status": "PASS",
-      "scope1": "pane::pane-1::doc_mxkzxgaj_1s_5ja0::slide_mxkzxga5_17_bqzb",
-      "scope2": "pane::pane-2::doc_mxkzxgaj_1s_5ja0::slide_mxkzxga5_17_bqzb",
-      "linkedCanonicalScope": "slide_mxkzxga5_17_bqzb"
+      "scope1": "pane::pane-1::doc_mxlu5a2z_1s_vdb9::slide_mxlu5a2v_17_ida4",
+      "scope2": "pane::pane-2::doc_mxlu5a2z_1s_vdb9::slide_mxlu5a2v_17_ida4",
+      "linkedCanonicalScope": "slide_mxlu5a2v_17_ida4"
     },
     "W3_Audience_MultiPane_Mirror_And_Reconnect": {
       "status": "PASS",
@@ -133,7 +133,7 @@
       "reconnectInfo": {
         "layoutAttr": "2x2",
         "paneCount": 4,
-        "p3DocId": "doc_mxkzxgd4_29_dmok"
+        "p3DocId": "doc_mxlu5a5l_29_71r6"
       },
       "shot": "qa-reports/evidence/screenshots/multipane_w3_audience_2x2.png"
     },
@@ -144,7 +144,7 @@
       "t2": 0.066666,
       "tBack": 0.033333,
       "t5": 0.199999,
-      "delta24": 0.0434,
+      "delta24": 0.042,
       "delta60": 0.0167,
       "hashChangedEveryStep": true,
       "shot": "qa-reports/evidence/screenshots/multipane_w4_video_cine.png"
@@ -153,8 +153,8 @@
       "status": "PASS",
       "initialSharedBlobCount": 1,
       "sharedSameSrc": true,
-      "unlinkedT2Preserved": 0.451333,
-      "linkedT2AdvancedTo": 0.618,
+      "unlinkedT2Preserved": 0.449333,
+      "linkedT2AdvancedTo": 0.616,
       "afterCloseBlobCount": 0
     }
   },

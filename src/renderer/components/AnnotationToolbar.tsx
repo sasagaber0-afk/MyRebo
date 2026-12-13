@@ -266,7 +266,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     settings.tool === 'eraser';
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} data-tour-id="tour-annotation-dock">
       {/* Slim, Dismissible Contextual Mini-Bar */}
       {hasContextTool && !contextDismissed && (
         <div

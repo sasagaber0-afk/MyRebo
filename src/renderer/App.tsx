@@ -203,6 +203,7 @@ import {
 } from './hooks/useDicomClinicalState';
 import { getActiveMediaBlobUrlCount } from './components/MediaOverlayPlayer';
 import type { HelpSectionId } from './components/HelpOnboardingDialog';
+import type { TourId } from './onboarding/tourDefinitions';
 
 function toPaneDocDescriptor(doc: SlideFlowDocument): PaneDocumentDescriptor {
   return {
@@ -224,6 +225,9 @@ const TeachingCasePanel = React.lazy(() =>
 );
 const HelpOnboardingDialog = React.lazy(() =>
   import('./components/HelpOnboardingDialog').then((m) => ({ default: m.HelpOnboardingDialog }))
+);
+const SpotlightTourOverlay = React.lazy(() =>
+  import('./components/SpotlightTourOverlay').then((m) => ({ default: m.SpotlightTourOverlay }))
 );
 
 export const App: React.FC = () => {
@@ -322,6 +326,7 @@ export const App: React.FC = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<HelpSectionId>('onboarding');
+  const [activeTourId, setActiveTourId] = useState<TourId | null>(null);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [searchBarOpen, setSearchBarOpen] = useState(false);
   const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
@@ -4919,6 +4924,10 @@ export const App: React.FC = () => {
           setHelpSection(sec ?? 'onboarding');
           setHelpOpen(true);
         }}
+        onStartTour={(tourId) => {
+          setHelpOpen(false);
+          setActiveTourId(tourId);
+        }}
       />
 
       {/* PRESENTER MODE FULL WORKSPACE */}
@@ -6550,6 +6559,21 @@ export const App: React.FC = () => {
             initialSection={helpSection}
             onClose={() => setHelpOpen(false)}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            onStartTour={(tourId) => {
+              setHelpOpen(false);
+              setActiveTourId(tourId);
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {activeTourId && (
+        <React.Suspense fallback={null}>
+          <SpotlightTourOverlay
+            tourId={activeTourId}
+            currentMode={mode}
+            onSwitchMode={setMode}
+            onClose={() => setActiveTourId(null)}
           />
         </React.Suspense>
       )}

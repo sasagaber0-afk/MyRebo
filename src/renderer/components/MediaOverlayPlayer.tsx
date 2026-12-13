@@ -601,6 +601,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
     <div
       className="sf-dock"
       data-media-transport="1"
+      data-tour-id="tour-video-bar"
       data-pane-id={paneId ?? 'pane-1'}
       data-media-element-id={element.id}
       tabIndex={0}
@@ -667,6 +668,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
         <div
           data-media-transport-drag="1"
+          data-tour-id="tour-video-drag"
           title="Drag to move video controls · Double-click to reset position"
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -849,6 +851,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
         <button
           type="button"
           className="sf-btn sf-icon-btn"
+          data-tour-id="tour-video-hide"
           style={{ minWidth: 26, minHeight: 26 }}
           aria-pressed={loop}
           onClick={() => emit({ kind: 'set-loop', slideId, elementId: element.id, loop: !loop })}
@@ -861,6 +864,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
         <button
           type="button"
           className="sf-btn sf-icon-btn"
+          data-tour-id="tour-video-hide"
           style={{ minWidth: 26, minHeight: 26 }}
           aria-pressed={muted}
           onClick={() => emit({ kind: 'set-muted', slideId, elementId: element.id, muted: !muted })}
@@ -874,6 +878,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
           <button
             type="button"
             className={`sf-btn sf-icon-btn ${videoScrubMode ? 'sf-btn-primary' : ''}`}
+            data-tour-id="tour-video-scrub"
             style={{ minWidth: 26, minHeight: 26 }}
             aria-pressed={Boolean(videoScrubMode)}
             onClick={onToggleVideoScrubMode}
@@ -887,6 +892,7 @@ export const MediaOverlayTransport: React.FC<MediaOverlayTransportProps> = ({
         <button
           type="button"
           className="sf-btn sf-icon-btn"
+          data-tour-id="tour-video-hide"
           style={{ minWidth: 26, minHeight: 26 }}
           onClick={() => setHidden(true)}
           title="Hide video controls"

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -7,16 +7,30 @@ import {
   Compass,
   FileText,
   Film,
+  FolderUp,
   HelpCircle,
   Keyboard,
   Layers,
   Monitor,
+  Play,
   PlayCircle,
   Search,
   Sparkles,
   Stethoscope,
+  Trash2,
   X,
 } from 'lucide-react';
+import { getTourForHelpSection, type TourId } from '../onboarding/tourDefinitions';
+import {
+  clearAllCachedVideos,
+  deleteCachedVideo,
+  DEMO_VIDEO_CATALOG,
+  listCachedVideoMeta,
+  loadCachedVideoBlob,
+  saveCachedVideo,
+  type CachedVideoMeta,
+  type DemoVideoSpec,
+} from '../onboarding/demoVideoCatalog';
 
 export type HelpSectionId =
   | 'onboarding'
@@ -34,6 +48,7 @@ interface HelpOnboardingDialogProps {
   initialSection?: HelpSectionId;
   onClose: () => void;
   onOpenShortcuts?: () => void;
+  onStartTour?: (tourId: TourId) => void;
 }
 
 type HelpLang = 'en' | 'ar';
@@ -353,29 +368,21 @@ const HELP_SECTIONS: HelpSectionSpec[] = [
   },
   {
     id: 'videos-roadmap',
-    labelEn: 'Onboarding Videos (Planned)',
-    labelAr: 'فيديوهات الشرح التفاعلية (مخططة)',
-    subtitleEn: 'Upcoming short video walkthrough modules inside Help + quick keyboard reference.',
-    subtitleAr: 'خطة دمج فيديوهات تعليمية قصيرة داخل نافذة المساعدة مستقبلاً مع اختصارات الكيبورد.',
+    labelEn: 'Demo Videos & Interactive Tours',
+    labelAr: 'فيديوهات الشرح والجولات التفاعلية',
+    subtitleEn: 'On-demand cached demo video clips + instant Live Spotlight Tours with zero installer bloat.',
+    subtitleAr: 'فيديوهات شرح محفوظة محلياً عند الطلب مع جولات تفاعلية حية داخل البرنامج دون زيادة حجم التثبيت.',
     icon: <PlayCircle size={15} aria-hidden="true" />,
     cards: [
       {
-        titleEn: 'Planned Built-In Video Walkthrough Architecture',
-        titleAr: 'تصميم نظام الفيديوهات التعليمية داخل Help (المقترح)',
-        badgeEn: 'Roadmap / Planned',
-        badgeAr: 'خطة مستقبلية',
+        titleEn: 'Zero-Overhead Architecture',
+        titleAr: 'تصميم فائق الخفة بدون التأثير على سرعة البرنامج',
+        badgeEn: 'Lazy & Cached',
+        badgeAr: 'سريع وخفيف',
         bodyEn:
-          'Instead of bundling hundreds of MB inside the installer, SlideFlow can stream or optionally cache compact 45–90 second chapter walkthrough clips (Quick Start, Multi-Pane Compare, Medical Video Cine, DICOM & MPR, Smart Board Lecture) inside this Help Center — letting new doctors watch a silent annotated demo right next to the checklist.',
+          'Spotlight Tours load lazily only when started (zero listeners or CPU cost otherwise). Demo video clips stay out of the installer bundle and are stored cleanly in your local offline IndexedDB cache on demand.',
         bodyAr:
-          'يمكننا تنفيذ شروحات فيديو مدمجة بطريقتين عمليتين دون تضخيم حجم التثبيت:\n1) مقاطع WebM خفيفة مدمجة أو قابلة للتنزيل عند الطلب لكل فصل (البداية السريعة، المقارنة المتعددة، الفيديو الطبي، DICOM، السبورة).\n2) جولات تفاعلية حية (Guided Spotlight Tours) داخل التطبيق نفسه تشير مباشرة للأزرار وتدرب المستخدم عملياً.\nسنناقش معك الخيار الأنسب لتنفيذه في الخطوة القادمة.',
-      },
-      {
-        titleEn: 'Need Exact Keys or Custom Mapping?',
-        titleAr: 'تخصيص اختصارات لوحة المفاتيح',
-        bodyEn:
-          'Click "Keyboard Shortcuts & Gestures" below to view every shortcut key or remap keys and multi-finger gesture actions to match your lecture workflow.',
-        bodyAr:
-          'اضغط زر اختصارات لوحة المفاتيح بالأسفل لاستعراض جميع الاختصارات أو تعديل أزرار التحكم والإيماءات بما يناسب أسلوبك.',
+          'تعمل الجولات التفاعلية عند الطلب فقط ولا تستهلك أي ذاكرة أو معالج أثناء المحاضرة، بينما تُحفظ مقاطع الفيديو التعليمية محلياً عند الحاجة بدون تضخيم حجم ملف التثبيت.',
       },
     ],
   },
@@ -386,6 +393,7 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
   initialSection = 'onboarding',
   onClose,
   onOpenShortcuts,
+  onStartTour,
 }) => {
   const [lang, setLang] = useState<HelpLang>(() => {
     try {
@@ -410,6 +418,44 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
     }
     return {};
   });
+  const [cachedVideos, setCachedVideos] = useState<Record<string, CachedVideoMeta>>({});
+  const [videoNotice, setVideoNotice] = useState<string | null>(null);
+  const [playingDemo, setPlayingDemo] = useState<{ spec: DemoVideoSpec; blobUrl: string } | null>(null);
+  const playingBlobUrlRef = useRef<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadVideoIdRef = useRef<string | null>(null);
+
+  const revokeActiveDemoUrl = () => {
+    if (playingBlobUrlRef.current) {
+      URL.revokeObjectURL(playingBlobUrlRef.current);
+      playingBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokeActiveDemoUrl();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      revokeActiveDemoUrl();
+      setPlayingDemo(null);
+      setVideoNotice(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || activeSection !== 'videos-roadmap') return;
+    let cancelled = false;
+    void listCachedVideoMeta().then((meta) => {
+      if (!cancelled) setCachedVideos(meta);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeSection]);
 
   useEffect(() => {
     if (open) {
@@ -487,6 +533,63 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
   const displayedSection =
     filteredSections.find((s) => s.id === activeSection) ?? filteredSections[0] ?? null;
   const completedCount = ONBOARDING_TASKS.filter((t) => Boolean(completedTasks[t.id])).length;
+  const chapterTour = displayedSection ? getTourForHelpSection(displayedSection.id) : null;
+  const cachedCount = Object.keys(cachedVideos).length;
+
+  const handlePlayCachedVideo = async (spec: DemoVideoSpec) => {
+    setVideoNotice(null);
+    const blob = await loadCachedVideoBlob(spec.id);
+    if (!blob) {
+      setVideoNotice(isAr ? 'هذا المقطع غير محفوظ محلياً بعد.' : 'This demo clip is not cached locally yet.');
+      return;
+    }
+    revokeActiveDemoUrl();
+    const url = URL.createObjectURL(blob);
+    playingBlobUrlRef.current = url;
+    setPlayingDemo({ spec, blobUrl: url });
+  };
+
+  const handleCacheUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = pendingUploadVideoIdRef.current;
+    e.target.value = '';
+    pendingUploadVideoIdRef.current = null;
+    if (!file || !targetId) return;
+    setVideoNotice(null);
+    const res = await saveCachedVideo(targetId, file, file.name);
+    if (!res.ok) {
+      setVideoNotice(res.error);
+      return;
+    }
+    setCachedVideos((prev) => ({ ...prev, [targetId]: res.meta }));
+    const spec = DEMO_VIDEO_CATALOG.find((item) => item.id === targetId);
+    if (spec) {
+      revokeActiveDemoUrl();
+      const url = URL.createObjectURL(file);
+      playingBlobUrlRef.current = url;
+      setPlayingDemo({ spec, blobUrl: url });
+    }
+  };
+
+  const handleRemoveCachedVideo = async (videoId: string) => {
+    await deleteCachedVideo(videoId);
+    setCachedVideos((prev) => {
+      const next = { ...prev };
+      delete next[videoId];
+      return next;
+    });
+    if (playingDemo?.spec.id === videoId) {
+      revokeActiveDemoUrl();
+      setPlayingDemo(null);
+    }
+  };
+
+  const handleClearAllVideos = async () => {
+    await clearAllCachedVideos();
+    setCachedVideos({});
+    revokeActiveDemoUrl();
+    setPlayingDemo(null);
+  };
 
   return (
     <div
@@ -685,15 +788,218 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
               </div>
             ) : (
               <>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {displayedSection.icon}
-                    <span>{isAr ? displayedSection.labelAr : displayedSection.labelEn}</span>
-                  </h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                    {isAr ? displayedSection.subtitleAr : displayedSection.subtitleEn}
-                  </p>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {displayedSection.icon}
+                      <span>{isAr ? displayedSection.labelAr : displayedSection.labelEn}</span>
+                    </h2>
+                    <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      {isAr ? displayedSection.subtitleAr : displayedSection.subtitleEn}
+                    </p>
+                  </div>
+                  {chapterTour && onStartTour && (
+                    <button
+                      type="button"
+                      className="sf-btn sf-btn-primary"
+                      data-testid="start-chapter-tour-btn"
+                      onClick={() => onStartTour(chapterTour.id)}
+                      style={{ gap: 6, fontSize: 12, padding: '6px 12px', flexShrink: 0 }}
+                    >
+                      <Sparkles size={14} aria-hidden="true" />
+                      <span>{isAr ? 'ابدأ الجولة التفاعلية لهذا الفصل' : 'Start Interactive Tour'}</span>
+                    </button>
+                  )}
                 </div>
+
+                {/* Hidden local clip file picker for on-demand demo video caching */}
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept=".webm,.mp4,.mov,.m4v,video/webm,video/mp4,video/quicktime"
+                  style={{ display: 'none' }}
+                  onChange={handleCacheUploadFile}
+                />
+
+                {/* On-Demand Cached Demo Videos Hub */}
+                {displayedSection.id === 'videos-roadmap' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {playingDemo && (
+                      <div
+                        data-testid="demo-video-player-panel"
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          border: '1px solid var(--accent-primary)',
+                          background: 'var(--bg-app)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                            {isAr ? playingDemo.spec.titleAr : playingDemo.spec.titleEn}
+                          </div>
+                          <button
+                            type="button"
+                            className="sf-btn sf-icon-btn"
+                            aria-label={isAr ? 'إغلاق الفيديو' : 'Close Demo Video'}
+                            onClick={() => {
+                              revokeActiveDemoUrl();
+                              setPlayingDemo(null);
+                            }}
+                          >
+                            <X size={14} aria-hidden="true" />
+                          </button>
+                        </div>
+                        <video
+                          src={playingDemo.blobUrl}
+                          controls
+                          autoPlay
+                          playsInline
+                          style={{
+                            width: '100%',
+                            maxHeight: 280,
+                            borderRadius: 8,
+                            background: '#020617',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {videoNotice && (
+                      <div
+                        role="status"
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          color: 'var(--text-primary)',
+                          fontSize: 12,
+                        }}
+                      >
+                        {videoNotice}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        {isAr
+                          ? `كتالوج الشرح (${cachedCount} / ${DEMO_VIDEO_CATALOG.length} مقاطع محفوظة أوفلاين)`
+                          : `Training Catalog (${cachedCount} / ${DEMO_VIDEO_CATALOG.length} clips cached offline)`}
+                      </div>
+                      {cachedCount > 0 && (
+                        <button
+                          type="button"
+                          className="sf-btn"
+                          style={{ fontSize: 11, minHeight: 26, gap: 5 }}
+                          onClick={handleClearAllVideos}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          <span>{isAr ? 'مسح كل الفيديوهات المحفوظة' : 'Clear All Cached Clips'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 10 }}>
+                      {DEMO_VIDEO_CATALOG.map((item) => {
+                        const meta = cachedVideos[item.id];
+                        const mbLabel = meta ? `${(meta.byteLength / (1024 * 1024)).toFixed(1)} MB` : null;
+                        return (
+                          <div
+                            key={item.id}
+                            data-testid={`demo-video-card-${item.tourId}`}
+                            style={{
+                              padding: 12,
+                              borderRadius: 10,
+                              border: '1px solid var(--border-hairline)',
+                              background: 'var(--bg-app)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {isAr ? item.titleAr : item.titleEn}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 600,
+                                  padding: '1px 6px',
+                                  borderRadius: 999,
+                                  background: meta ? 'rgba(16, 185, 129, 0.16)' : 'rgba(148, 163, 184, 0.16)',
+                                  color: meta ? '#10b981' : 'var(--text-secondary)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {meta
+                                  ? `${isAr ? 'محفوظ أوفلاين' : 'Cached'} · ${mbLabel}`
+                                  : `${item.durationLabel} · ${isAr ? 'غير محفوظ' : 'Not Cached'}`}
+                              </span>
+                            </div>
+
+                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5, flex: 1 }}>
+                              {isAr ? item.summaryAr : item.summaryEn}
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                              {onStartTour && (
+                                <button
+                                  type="button"
+                                  className="sf-btn sf-btn-primary"
+                                  style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
+                                  onClick={() => onStartTour(item.tourId)}
+                                >
+                                  <Sparkles size={11} aria-hidden="true" />
+                                  <span>{isAr ? 'جولة حية' : 'Live Tour'}</span>
+                                </button>
+                              )}
+                              {meta ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="sf-btn"
+                                    style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
+                                    onClick={() => handlePlayCachedVideo(item)}
+                                  >
+                                    <Play size={11} aria-hidden="true" />
+                                    <span>{isAr ? 'تشغيل' : 'Play Video'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="sf-btn sf-icon-btn"
+                                    title={isAr ? 'حذف من الكاش' : 'Remove cached clip'}
+                                    onClick={() => handleRemoveCachedVideo(item.id)}
+                                    style={{ minWidth: 26, minHeight: 26 }}
+                                  >
+                                    <Trash2 size={11} aria-hidden="true" />
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="sf-btn"
+                                  style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
+                                  onClick={() => {
+                                    pendingUploadVideoIdRef.current = item.id;
+                                    uploadInputRef.current?.click();
+                                  }}
+                                >
+                                  <FolderUp size={11} aria-hidden="true" />
+                                  <span>{isAr ? 'تحميل مقطع محلي' : 'Load Local Clip'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Interactive Onboarding Checklist inside Quick Start chapter */}
                 {displayedSection.id === 'onboarding' && !normalizedQuery && (
