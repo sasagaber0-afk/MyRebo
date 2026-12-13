@@ -511,6 +511,7 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
         'file:open-session-dialog',
         'dialog:open-media',
         'dialog:open-dicom-folder',
+        'onboarding:download-demo-video',
         'app:print',
       ];
       for (const ch of studioAdminChannels) {

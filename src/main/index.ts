@@ -1076,6 +1076,121 @@ function registerIpcHandlers(): void {
     }
   });
 
+  handleAuthorized('onboarding:download-demo-video', async (_auth, _e, rawUrl: unknown) => {
+    const MAX_BYTES = 50 * 1024 * 1024;
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048) {
+      return { ok: false, error: 'Invalid onboarding video URL.' };
+    }
+
+    const isAllowedEntryUrl = (u: URL) =>
+      u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'github.com' &&
+      u.pathname.startsWith('/sasagaber0-afk/MyRebo/releases/download/onboarding-videos-v1/');
+
+    const isAllowedRedirectHost = (u: URL) => {
+      if (u.protocol !== 'https:') return false;
+      const host = u.hostname.toLowerCase();
+      return (
+        host === 'github.com' ||
+        host === 'objects.githubusercontent.com' ||
+        host === 'release-assets.githubusercontent.com'
+      );
+    };
+
+    try {
+      let currentUrl = new URL(rawUrl.trim());
+      if (!isAllowedEntryUrl(currentUrl)) {
+        return { ok: false, error: 'Blocked untrusted onboarding video source.' };
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      try {
+        let response: Response | null = null;
+        for (let hop = 0; hop < 4; hop++) {
+          const res = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'SlideFlowStudio-Onboarding/1.0' },
+          });
+          if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get('location');
+            if (!loc) {
+              return { ok: false, error: 'Redirect missing Location header.' };
+            }
+            const nextUrl = new URL(loc, currentUrl);
+            if (!isAllowedRedirectHost(nextUrl)) {
+              return { ok: false, error: 'Redirect target is outside the allowlisted GitHub asset origins.' };
+            }
+            currentUrl = nextUrl;
+            continue;
+          }
+          response = res;
+          break;
+        }
+
+        if (!response || !response.ok) {
+          return {
+            ok: false,
+            error: `Demo clip not available yet (HTTP ${response?.status ?? 'no-response'}).`,
+          };
+        }
+
+        const contentLen = Number(response.headers.get('content-length') || '0');
+        if (Number.isFinite(contentLen) && contentLen > MAX_BYTES) {
+          return { ok: false, error: 'Remote demo clip exceeds the 50 MB size limit.' };
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          const ab = await response.arrayBuffer();
+          if (ab.byteLength > MAX_BYTES) {
+            return { ok: false, error: 'Remote demo clip exceeds the 50 MB size limit.' };
+          }
+          return {
+            ok: true,
+            bytes: new Uint8Array(ab),
+            mimeType: response.headers.get('content-type') || 'video/webm',
+          };
+        }
+
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_BYTES) {
+            controller.abort();
+            return { ok: false, error: 'Remote demo clip exceeded the 50 MB size limit.' };
+          }
+          chunks.push(value);
+        }
+
+        const combined = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return {
+          ok: true,
+          bytes: combined,
+          mimeType: response.headers.get('content-type') || 'video/webm',
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error downloading onboarding video.',
+      };
+    }
+  });
+
   handleAuthorized('samples:list', (): SampleFileDescriptor[] => {
     const dir = resolveSamplesDirectory();
     if (!dir) return [];

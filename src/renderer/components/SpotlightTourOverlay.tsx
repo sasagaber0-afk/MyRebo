@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Compass, Sparkles, X } from 'lucide-react';
 import type { AppMode } from '@shared/documentModel';
 import {
@@ -25,10 +25,37 @@ const MODE_LABELS: Record<AppMode, { en: string; ar: string }> = {
   edit: { en: 'Edit Mode', ar: 'Edit Mode (التعديل)' },
 };
 
-function measureTourTarget(targetTourId?: string): RectLike | null {
+function clampRectToViewport(rect: RectLike, viewport: { width: number; height: number }): RectLike | null {
+  const left = Math.max(2, Math.min(viewport.width - 10, rect.left - 5));
+  const top = Math.max(2, Math.min(viewport.height - 10, rect.top - 5));
+  const right = Math.min(viewport.width - 2, Math.max(left + 8, rect.right + 5));
+  const bottom = Math.min(viewport.height - 2, Math.max(top + 8, rect.bottom + 5));
+  if (right <= left || bottom <= top) return null;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function measureTourTarget(targetTourId?: string, scrollIntoViewOnHit = false): RectLike | null {
   if (!targetTourId || typeof document === 'undefined') return null;
   const el = document.querySelector(`[data-tour-id="${targetTourId}"]`) as HTMLElement | null;
   if (!el) return null;
+  if (scrollIntoViewOnHit && typeof el.scrollIntoView === 'function') {
+    const pre = el.getBoundingClientRect();
+    const outOfView =
+      pre.top < 0 ||
+      pre.left < 0 ||
+      pre.bottom > window.innerHeight ||
+      pre.right > window.innerWidth;
+    if (outOfView) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   return {
@@ -59,6 +86,8 @@ export const SpotlightTourOverlay: React.FC<SpotlightTourOverlayProps> = ({
     return 'en';
   });
   const [targetRect, setTargetRect] = useState<RectLike | null>(null);
+  const [cardSize, setCardSize] = useState<{ width: number; height: number }>({ width: 368, height: 235 });
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -70,32 +99,59 @@ export const SpotlightTourOverlay: React.FC<SpotlightTourOverlayProps> = ({
 
   const currentStep = tour?.steps[stepIndex] ?? null;
 
-  const refreshMeasurement = useCallback(() => {
-    setViewport({
-      width: window.innerWidth,
-      height: window.innerHeight,
-    });
-    setTargetRect(measureTourTarget(currentStep?.targetTourId));
-  }, [currentStep?.targetTourId]);
+  const refreshMeasurement = useCallback(
+    (scrollIntoView = false) => {
+      setViewport({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      setTargetRect(measureTourTarget(currentStep?.targetTourId, scrollIntoView));
+    },
+    [currentStep?.targetTourId]
+  );
 
   useLayoutEffect(() => {
-    refreshMeasurement();
+    refreshMeasurement(true);
     let rafId = 0;
     const scheduleRefresh = () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        refreshMeasurement();
+        refreshMeasurement(false);
       });
     };
+    const settleTimer = window.setTimeout(() => refreshMeasurement(false), 120);
     window.addEventListener('resize', scheduleRefresh);
     window.addEventListener('scroll', scheduleRefresh, true);
     return () => {
+      window.clearTimeout(settleTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', scheduleRefresh);
       window.removeEventListener('scroll', scheduleRefresh, true);
     };
-  }, [refreshMeasurement, currentMode]);
+  }, [refreshMeasurement, currentMode, stepIndex]);
+
+  useLayoutEffect(() => {
+    const cardEl = cardRef.current;
+    if (!cardEl) return;
+    const updateCardRect = () => {
+      const r = cardEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setCardSize((prev) =>
+          Math.abs(prev.width - r.width) < 1 && Math.abs(prev.height - r.height) < 1
+            ? prev
+            : { width: Math.round(r.width), height: Math.round(r.height) }
+        );
+      }
+    };
+    updateCardRect();
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(updateCardRect);
+      obs.observe(cardEl);
+      return () => obs.disconnect();
+    }
+    return undefined;
+  }, [stepIndex, lang, targetRect, currentMode]);
 
   useEffect(() => {
     if (!tour) {
@@ -107,6 +163,20 @@ export const SpotlightTourOverlay: React.FC<SpotlightTourOverlayProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key === 'Enter') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON') return;
+        e.preventDefault();
+        e.stopPropagation();
+        setStepIndex((idx) => {
+          if (idx >= tour.steps.length - 1) {
+            onClose();
+            return idx;
+          }
+          return idx + 1;
+        });
         return;
       }
       const rtl = lang === 'ar';
@@ -145,22 +215,14 @@ export const SpotlightTourOverlay: React.FC<SpotlightTourOverlayProps> = ({
   };
 
   const popoverW = 368;
-  const popoverH = targetRect ? 228 : 262;
   const paddedRect: RectLike | null = targetRect
-    ? {
-        left: Math.max(2, targetRect.left - 5),
-        top: Math.max(2, targetRect.top - 5),
-        width: targetRect.width + 10,
-        height: targetRect.height + 10,
-        right: targetRect.right + 5,
-        bottom: targetRect.bottom + 5,
-      }
+    ? clampRectToViewport(targetRect, viewport)
     : null;
 
   const pos = computeTourPopoverPosition(
     paddedRect,
     viewport,
-    { width: popoverW, height: popoverH },
+    { width: Math.min(popoverW, cardSize.width || popoverW), height: cardSize.height || 235 },
     currentStep.placement ?? 'bottom'
   );
 
@@ -221,6 +283,7 @@ export const SpotlightTourOverlay: React.FC<SpotlightTourOverlayProps> = ({
 
       {/* Spotlight Popover Card */}
       <div
+        ref={cardRef}
         className="sf-dialog-card"
         dir={isAr ? 'rtl' : 'ltr'}
         onPointerDown={(e) => e.stopPropagation()}

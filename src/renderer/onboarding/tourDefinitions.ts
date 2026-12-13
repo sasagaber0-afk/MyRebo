@@ -72,6 +72,9 @@ export const SPOTLIGHT_TOURS: SpotlightTourDefinition[] = [
         titleAr: '1. قائمة File وفتح المحتوى',
         bodyEn: 'Open PPTX, PDF, DICOM folders, Medical Videos, or load/save portable Teaching Sessions (.sfsession) from here.',
         bodyAr: 'افتح عروض PPTX أو PDF أو مجلدات DICOM أو الفيديو الطبي، أو احفظ/حمّل جلسات التدريس (.sfsession) من هنا.',
+        fallbackHintEn: 'Switch away from Presenter Mode to open the top File command menu.',
+        fallbackHintAr: 'انتقل من وضع Presenter إلى Reading أو Smart Board لإظهار قائمة File.',
+        recommendedMode: 'reading',
         placement: 'bottom',
       },
       {
@@ -337,6 +340,9 @@ export const SPOTLIGHT_TOURS: SpotlightTourDefinition[] = [
         titleAr: '2. المسطرة، الزوايا، ROI، وضبط W/L',
         bodyEn: 'Right-drag vertically/horizontally to adjust Window/Level, click the Radiology icon for presets & PHI mask, or pick Ruler/Cobb/ROI.',
         bodyAr: 'اسحب بالزر الأيمن لضبط W/L، أو استخدم زر Radiology للإعدادات وقناع الخصوصية، وأدوات القياس الطبي.',
+        fallbackHintEn: 'Show the Tools dock (press T) or switch to Reading/Smart Board mode to highlight the dock.',
+        fallbackHintAr: 'اضغط حرف T لإظهار شريط الأدوات العائم أو انتقل لوضع Reading/Smart Board.',
+        recommendedMode: 'reading',
         placement: 'top',
       },
       {

@@ -5,6 +5,7 @@ import {
   Circle,
   Columns2,
   Compass,
+  Download,
   FileText,
   Film,
   FolderUp,
@@ -419,6 +420,7 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
     return {};
   });
   const [cachedVideos, setCachedVideos] = useState<Record<string, CachedVideoMeta>>({});
+  const [downloadingVideoId, setDownloadingVideoId] = useState<string | null>(null);
   const [videoNotice, setVideoNotice] = useState<string | null>(null);
   const [playingDemo, setPlayingDemo] = useState<{ spec: DemoVideoSpec; blobUrl: string } | null>(null);
   const playingBlobUrlRef = useRef<string | null>(null);
@@ -547,6 +549,49 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
     const url = URL.createObjectURL(blob);
     playingBlobUrlRef.current = url;
     setPlayingDemo({ spec, blobUrl: url });
+  };
+
+  const handleDownloadDemoVideo = async (spec: DemoVideoSpec) => {
+    setVideoNotice(null);
+    if (!window.slideflow?.downloadOnboardingDemoVideo) {
+      setVideoNotice(
+        isAr
+          ? 'التنزيل المباشر متاح داخل تطبيق سطح المكتب فقط.'
+          : 'On-demand download is available in the desktop app.'
+      );
+      return;
+    }
+    setDownloadingVideoId(spec.id);
+    try {
+      const res = await window.slideflow.downloadOnboardingDemoVideo(spec.remoteUrl);
+      if (!res.ok) {
+        setVideoNotice(res.error);
+        return;
+      }
+      const copy = new Uint8Array(res.bytes.byteLength);
+      copy.set(res.bytes);
+      const blob = new Blob([copy.buffer], { type: res.mimeType || 'video/webm' });
+      const saved = await saveCachedVideo(spec.id, blob, spec.suggestedFileName);
+      if (!saved.ok) {
+        setVideoNotice(saved.error);
+        return;
+      }
+      setCachedVideos((prev) => ({ ...prev, [spec.id]: saved.meta }));
+      revokeActiveDemoUrl();
+      const url = URL.createObjectURL(blob);
+      playingBlobUrlRef.current = url;
+      setPlayingDemo({ spec, blobUrl: url });
+    } catch (err) {
+      setVideoNotice(
+        err instanceof Error
+          ? err.message
+          : isAr
+          ? 'تعذّر تنزيل الفيديو، تأكد من الاتصال بالإنترنت.'
+          : 'Failed to download demo clip. Check network connectivity.'
+      );
+    } finally {
+      setDownloadingVideoId(null);
+    }
   };
 
   const handleCacheUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -980,18 +1025,40 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
                                   </button>
                                 </>
                               ) : (
-                                <button
-                                  type="button"
-                                  className="sf-btn"
-                                  style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
-                                  onClick={() => {
-                                    pendingUploadVideoIdRef.current = item.id;
-                                    uploadInputRef.current?.click();
-                                  }}
-                                >
-                                  <FolderUp size={11} aria-hidden="true" />
-                                  <span>{isAr ? 'تحميل مقطع محلي' : 'Load Local Clip'}</span>
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="sf-btn"
+                                    data-testid={`download-demo-video-${item.tourId}`}
+                                    disabled={downloadingVideoId === item.id}
+                                    style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
+                                    onClick={() => handleDownloadDemoVideo(item)}
+                                  >
+                                    <Download size={11} aria-hidden="true" />
+                                    <span>
+                                      {downloadingVideoId === item.id
+                                        ? isAr
+                                          ? 'جاري التحميل…'
+                                          : 'Downloading…'
+                                        : isAr
+                                        ? 'تحميل وحفظ'
+                                        : 'Download & Cache'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="sf-btn"
+                                    style={{ fontSize: 11, minHeight: 26, padding: '2px 9px', gap: 4 }}
+                                    onClick={() => {
+                                      pendingUploadVideoIdRef.current = item.id;
+                                      uploadInputRef.current?.click();
+                                    }}
+                                    title={isAr ? 'أو اختر ملف فيديو من جهازك' : 'Or load a local video file'}
+                                  >
+                                    <FolderUp size={11} aria-hidden="true" />
+                                    <span>{isAr ? 'ملف محلي' : 'Local Clip'}</span>
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>

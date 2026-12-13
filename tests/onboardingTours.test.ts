@@ -13,6 +13,7 @@ import {
   MAX_TOTAL_CACHE_BYTES,
 } from '@renderer/onboarding/demoVideoCatalog';
 import type { HelpSectionId } from '@renderer/components/HelpOnboardingDialog';
+import { buildRendererCsp, CHANNEL_ROLE_POLICIES } from '../src/main/security/ipcAuthorization';
 
 describe('Onboarding Spotlight Tours & Demo Video Catalog', () => {
   it('1. provides 8 complete bilingual (EN + AR) tours mapped cleanly to Help chapters', () => {
@@ -116,5 +117,17 @@ describe('Onboarding Spotlight Tours & Demo Video Catalog', () => {
 
     expect(isSupportedOnboardingVideoBlob('walkthrough.mp4', 'video/mp4')).toBe(true);
     expect(isSupportedOnboardingVideoBlob('walkthrough.exe', 'application/x-msdownload')).toBe(false);
+  });
+
+  it('4. provides Presenter-mode fallback hints and keeps strict CSP + studio-only demo download IPC policy', () => {
+    const quickstart = getTourById('quickstart');
+    expect(quickstart?.steps[0].recommendedMode).toBe('reading');
+    expect(quickstart?.steps[0].fallbackHintEn?.length).toBeGreaterThan(0);
+    expect(quickstart?.steps[0].fallbackHintAr?.length).toBeGreaterThan(0);
+
+    expect(CHANNEL_ROLE_POLICIES['onboarding:download-demo-video']).toBe('studio');
+    const prodCsp = buildRendererCsp();
+    expect(prodCsp).toContain("media-src 'self' blob: data:");
+    expect(prodCsp).not.toContain('github.com');
   });
 });

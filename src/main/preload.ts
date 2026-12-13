@@ -99,6 +99,9 @@ export interface SlideFlowBridge {
   sendDiagnosticHeartbeat?: (payload: DiagnosticHeartbeatPayload) => void;
   markDiagnosticIncident?: (note?: string) => Promise<DiagnosticIncident | null>;
   exportDiagnosticsBundle?: () => Promise<DiagnosticExportResult>;
+  downloadOnboardingDemoVideo?: (
+    url: string
+  ) => Promise<{ ok: true; bytes: Uint8Array; mimeType: string } | { ok: false; error: string }>;
 }
 
 const api: SlideFlowBridge = {
@@ -219,6 +222,7 @@ const api: SlideFlowBridge = {
   sendDiagnosticHeartbeat: (payload) => ipcRenderer.send('diagnostics:heartbeat', payload),
   markDiagnosticIncident: (note) => ipcRenderer.invoke('diagnostics:mark-incident', note),
   exportDiagnosticsBundle: () => ipcRenderer.invoke('diagnostics:export-bundle'),
+  downloadOnboardingDemoVideo: (url) => ipcRenderer.invoke('onboarding:download-demo-video', url),
 };
 
 contextBridge.exposeInMainWorld('slideflow', api);

@@ -119,6 +119,7 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'diagnostics:heartbeat': 'any-authorized',
   'diagnostics:mark-incident': 'studio',
   'diagnostics:export-bundle': 'studio',
+  'onboarding:download-demo-video': 'studio',
 };
 
 export interface RendererOriginOptions {
