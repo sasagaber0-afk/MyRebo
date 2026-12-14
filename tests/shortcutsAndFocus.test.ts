@@ -629,7 +629,9 @@ describe('T4 Cross-Platform Shortcuts, Wheel Normalization & File Error Messagin
     expect(mprSrc).toContain('onPointerCancel=');
     expect(mprSrc).toContain('onLostPointerCapture=');
 
-    const canvasSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/components/SlideCanvas.tsx'), 'utf8');
+    const canvasSrc = fs
+      .readFileSync(path.resolve(__dirname, '../src/renderer/components/SlideCanvas.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
     expect(canvasSrc).toContain('safeSetPointerCapture(e.currentTarget, e.pointerId);\n        if (gestureRecognizerRef.current.getActiveTouchCount() >= 2)');
     expect(canvasSrc).toContain("e.pointerType !== 'touch' && activeTouchesRef.current.size === 0");
   });
