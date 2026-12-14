@@ -24,6 +24,7 @@ import type {
   FileOpenResult,
   InstallUpdateResult,
   RecoveryEntry,
+  RecoveryReopenResult,
   SampleFileDescriptor,
   SaveFileOptions,
   SaveFileResult,
@@ -82,6 +83,7 @@ export interface SlideFlowBridge {
   clearRecovery: (docId: string) => Promise<void>;
   listRecoveries: () => Promise<RecoveryEntry[]>;
   clearAllRecoveries: () => Promise<void>;
+  reopenRecoverySource?: (docId: string) => Promise<RecoveryReopenResult>;
   printCurrentWindow: () => Promise<void>;
   toggleWindowFullscreen?: () => Promise<boolean>;
   getWindowFullscreen?: () => Promise<boolean>;
@@ -99,6 +101,9 @@ export interface SlideFlowBridge {
   sendDiagnosticHeartbeat?: (payload: DiagnosticHeartbeatPayload) => void;
   markDiagnosticIncident?: (note?: string) => Promise<DiagnosticIncident | null>;
   exportDiagnosticsBundle?: () => Promise<DiagnosticExportResult>;
+  downloadOnboardingDemoVideo?: (
+    url: string
+  ) => Promise<{ ok: true; bytes: Uint8Array; mimeType: string } | { ok: false; error: string }>;
 }
 
 const api: SlideFlowBridge = {
@@ -197,6 +202,7 @@ const api: SlideFlowBridge = {
   clearRecovery: (docId) => ipcRenderer.invoke('recovery:clear', docId),
   listRecoveries: () => ipcRenderer.invoke('recovery:list'),
   clearAllRecoveries: () => ipcRenderer.invoke('recovery:clear-all'),
+  reopenRecoverySource: (docId) => ipcRenderer.invoke('recovery:reopen-source', docId),
   printCurrentWindow: () => ipcRenderer.invoke('app:print'),
   toggleWindowFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
   getWindowFullscreen: () => ipcRenderer.invoke('window:get-fullscreen'),
@@ -219,6 +225,7 @@ const api: SlideFlowBridge = {
   sendDiagnosticHeartbeat: (payload) => ipcRenderer.send('diagnostics:heartbeat', payload),
   markDiagnosticIncident: (note) => ipcRenderer.invoke('diagnostics:mark-incident', note),
   exportDiagnosticsBundle: () => ipcRenderer.invoke('diagnostics:export-bundle'),
+  downloadOnboardingDemoVideo: (url) => ipcRenderer.invoke('onboarding:download-demo-video', url),
 };
 
 contextBridge.exposeInMainWorld('slideflow', api);

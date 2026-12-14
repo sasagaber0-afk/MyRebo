@@ -12,10 +12,21 @@ import {
 } from './platform/safeFileWrite';
 import { isPathInsideRoot, resolvePathWithinRoot } from './security/fileCapabilities';
 
+export interface TrustedRecoverySource {
+  kind: 'file' | 'dicom-dir';
+  canonicalPath: string;
+}
+
+export interface StoredRecoveryEntry extends RecoveryEntry {
+  trustedSource?: TrustedRecoverySource;
+}
+
 export class StorageAndRecoveryManager {
   private readonly settingsFile: string;
   private readonly recoveryDir: string;
+  private cachedSettings: AppSettings | null = null;
   private settingsSaveChain: Promise<void> = Promise.resolve();
+  private settingsMutationChain: Promise<unknown> = Promise.resolve();
   private pendingSettingsWrites = 0;
   private recoveryWriteChains = new Map<string, Promise<void>>();
   private recoveryEpochs = new Map<string, number>();
@@ -39,20 +50,30 @@ export class StorageAndRecoveryManager {
   }
 
   public loadSettings(): AppSettings {
+    if (this.cachedSettings) {
+      return structuredClone(this.cachedSettings);
+    }
     try {
       if (!fs.existsSync(this.settingsFile)) {
-        return structuredClone(DEFAULT_APP_SETTINGS);
+        const defaults = structuredClone(DEFAULT_APP_SETTINGS);
+        this.cachedSettings = structuredClone(defaults);
+        return defaults;
       }
       const raw = fs.readFileSync(this.settingsFile, 'utf8');
       const parsed = JSON.parse(raw);
-      return migrateAndValidateSettings(parsed);
+      const validated = migrateAndValidateSettings(parsed);
+      this.cachedSettings = structuredClone(validated);
+      return validated;
     } catch {
-      return structuredClone(DEFAULT_APP_SETTINGS);
+      const defaults = structuredClone(DEFAULT_APP_SETTINGS);
+      this.cachedSettings = structuredClone(defaults);
+      return defaults;
     }
   }
 
   public async saveSettings(settings: AppSettings): Promise<void> {
     const snapshot = structuredClone(settings);
+    this.cachedSettings = structuredClone(snapshot);
     this.pendingSettingsWrites += 1;
     const next = this.settingsSaveChain
       .catch(() => {})
@@ -70,9 +91,24 @@ export class StorageAndRecoveryManager {
     return next;
   }
 
-  public async writeRecoverySnapshot(entry: RecoveryEntry): Promise<void> {
+  public async updateSettings(mutator: (current: AppSettings) => AppSettings): Promise<AppSettings> {
+    const nextRun = this.settingsMutationChain
+      .catch(() => {})
+      .then(async () => {
+        const current = this.loadSettings();
+        const updated = structuredClone(mutator(structuredClone(current)));
+        await this.saveSettings(updated);
+        return structuredClone(updated);
+      });
+    this.settingsMutationChain = nextRun;
+    return nextRun;
+  }
+
+  public async writeRecoverySnapshot(entry: StoredRecoveryEntry): Promise<void> {
     const targetPath = this.resolveSafeRecoveryPath(entry.docId);
-    const snapshot = { ...entry };
+    const snapshot: StoredRecoveryEntry = { ...entry };
+    delete snapshot.sourceFileToken;
+    delete snapshot.sourceStudyToken;
     const docEpochAtEnqueue = this.recoveryEpochs.get(targetPath) ?? 0;
     const globalEpochAtEnqueue = this.globalClearEpoch;
     const prev = this.recoveryWriteChains.get(targetPath) ?? Promise.resolve();
@@ -145,6 +181,24 @@ export class StorageAndRecoveryManager {
     return cleanup;
   }
 
+  public getRecoverySnapshot(docId: string): StoredRecoveryEntry | null {
+    try {
+      const targetPath = this.resolveSafeRecoveryPath(docId);
+      if (!fs.existsSync(targetPath)) return null;
+      if (fs.lstatSync(targetPath).isSymbolicLink()) return null;
+      const realRecoveryDir = fs.realpathSync(this.recoveryDir);
+      const realFile = fs.realpathSync(targetPath);
+      if (!isPathInsideRoot(realRecoveryDir, realFile)) return null;
+      const parsed = JSON.parse(fs.readFileSync(realFile, 'utf8')) as StoredRecoveryEntry;
+      if (parsed && parsed.docId && parsed.documentJson) {
+        return parsed;
+      }
+    } catch {
+      // Ignore unreadable/corrupt snapshot
+    }
+    return null;
+  }
+
   public listRecoverySnapshots(): RecoveryEntry[] {
     if (!fs.existsSync(this.recoveryDir)) return [];
     const realRecoveryDir = fs.realpathSync(this.recoveryDir);
@@ -157,9 +211,16 @@ export class StorageAndRecoveryManager {
         const realFile = fs.realpathSync(fullPath);
         if (!isPathInsideRoot(realRecoveryDir, realFile)) continue;
         const raw = fs.readFileSync(realFile, 'utf8');
-        const parsed = JSON.parse(raw) as RecoveryEntry;
+        const parsed = JSON.parse(raw) as StoredRecoveryEntry;
         if (parsed && parsed.docId && parsed.documentJson) {
-          entries.push(parsed);
+          entries.push({
+            docId: parsed.docId,
+            title: parsed.title,
+            ...(parsed.filePath ? { filePath: parsed.filePath } : {}),
+            savedAt: parsed.savedAt,
+            documentJson: parsed.documentJson,
+            ...(parsed.sessionJson ? { sessionJson: parsed.sessionJson } : {}),
+          });
         }
       } catch {
         // Ignore corrupted or unsafe recovery entry

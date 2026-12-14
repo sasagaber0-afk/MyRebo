@@ -14,6 +14,7 @@ import type {
   RecoveryEntry,
   SaveFileOptions,
 } from '../../shared/ipc';
+import { sanitizeMultiPaneWorkspaceState } from '../../shared/multiPane';
 import { DICOM_STUDY_TOKEN_RE, MAX_DICOM_SINGLE_FILE_BYTES } from '../dicomStudyBroker';
 import { sanitizeSuggestedFileName, validateSingleSegmentName } from './fileCapabilities';
 
@@ -97,6 +98,7 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'recovery:clear': 'studio',
   'recovery:list': 'studio',
   'recovery:clear-all': 'studio',
+  'recovery:reopen-source': 'studio',
   'app:print': 'studio',
   'app:consume-pending-file': 'studio',
   'app:consume-pending-dicom-folder': 'studio',
@@ -118,6 +120,7 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'diagnostics:heartbeat': 'any-authorized',
   'diagnostics:mark-incident': 'studio',
   'diagnostics:export-bundle': 'studio',
+  'onboarding:download-demo-video': 'studio',
 };
 
 export interface RendererOriginOptions {
@@ -389,10 +392,21 @@ export function assertValidRecoveryEntry(entry: unknown): RecoveryEntry {
     safeSessionJson = raw.sessionJson;
   }
 
+  let safeSourceFileToken: string | undefined;
+  if (typeof raw.sourceFileToken === 'string' && /^sfcap_[0-9a-f]{64}$/.test(raw.sourceFileToken)) {
+    safeSourceFileToken = raw.sourceFileToken;
+  }
+  let safeSourceStudyToken: string | undefined;
+  if (typeof raw.sourceStudyToken === 'string' && /^sfdcm_[0-9a-f]{48}$/.test(raw.sourceStudyToken)) {
+    safeSourceStudyToken = raw.sourceStudyToken;
+  }
+
   return {
     docId,
     title: raw.title.replace(/[\x00-\x1f]/g, '').slice(0, 300),
     ...(safeFilePath ? { filePath: safeFilePath } : {}),
+    ...(safeSourceFileToken ? { sourceFileToken: safeSourceFileToken } : {}),
+    ...(safeSourceStudyToken ? { sourceStudyToken: safeSourceStudyToken } : {}),
     savedAt: raw.savedAt,
     documentJson: raw.documentJson,
     ...(safeSessionJson ? { sessionJson: safeSessionJson } : {}),
@@ -461,6 +475,7 @@ const AUDIENCE_INPUT_TYPES = new Set([
   'viewport',
   'slide-nav',
   'slide-jump',
+  'pane-focus',
   'pointer',
   'radiology-filter',
   'annotations-visible',
@@ -476,9 +491,21 @@ export function assertValidAudienceInput(ev: unknown): AudienceInputEvent {
   if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience input event.');
   }
-  const raw = ev as { type?: unknown };
+  const raw = ev as { type?: unknown; paneId?: unknown };
   if (typeof raw.type !== 'string' || !AUDIENCE_INPUT_TYPES.has(raw.type)) {
     throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Unsupported audience input event type.');
+  }
+  if (
+    raw.type === 'pane-focus' &&
+    (typeof raw.paneId !== 'string' || raw.paneId.length === 0 || raw.paneId.length > 64)
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Audience pane-focus requires a valid paneId.');
+  }
+  if (
+    raw.paneId !== undefined &&
+    (typeof raw.paneId !== 'string' || raw.paneId.length === 0 || raw.paneId.length > 64)
+  ) {
+    throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience paneId.');
   }
   return ev as AudienceInputEvent;
 }
@@ -550,6 +577,24 @@ export function assertValidAudienceSyncPayload(payload: unknown): AudienceSyncPa
   }
   if (raw.dicomSync !== undefined && raw.dicomSync !== null) {
     assertValidDicomAudienceSyncDescriptor(raw.dicomSync);
+  }
+  if (raw.additionalDicomSyncs !== undefined) {
+    if (
+      !raw.additionalDicomSyncs ||
+      typeof raw.additionalDicomSyncs !== 'object' ||
+      Array.isArray(raw.additionalDicomSyncs)
+    ) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid audience sync additionalDicomSyncs.');
+    }
+    for (const desc of Object.values(raw.additionalDicomSyncs)) {
+      assertValidDicomAudienceSyncDescriptor(desc);
+    }
+  }
+  const rawMp = (raw.presenterState as { multiPane?: unknown }).multiPane;
+  if (rawMp !== undefined && rawMp !== null) {
+    if (!sanitizeMultiPaneWorkspaceState(rawMp)) {
+      throw new IpcAuthorizationError('INVALID_PAYLOAD', 'Invalid presenterState.multiPane.');
+    }
   }
   return payload as AudienceSyncPayload;
 }

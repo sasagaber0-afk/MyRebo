@@ -281,6 +281,12 @@ export async function loadDicomStudyFromSource(params: {
   const docId = makeId('doc');
   const total = params.fileManifest.length;
   const concurrency = Math.max(1, Math.min(8, params.concurrency ?? 4));
+  const maxDecodedBudget = Math.max(1024, store.getStats().maxBytes || 256 * 1024 * 1024);
+  const stripThresholdBytes = Math.floor(maxDecodedBudget * 0.85);
+  let retainedPixelBytes = 0;
+  let retainedQueue: Array<{ frame: ParsedDicomFrame; bytes: number }> = [];
+  let retainedHead = 0;
+  let strippedCount = 0;
   const perFileResults: Array<{
     fileEntry: DicomStudyFileEntry;
     frames?: ParsedDicomFrame[];
@@ -314,6 +320,31 @@ export async function loadDicomStudyFromSource(params: {
           signal: params.signal,
           priority: 'high',
         });
+        for (const frame of parsed.frames) {
+          const byteLen =
+            (frame.pixels?.byteLength ?? 0) + (frame.encodedFrameBytes?.byteLength ?? 0);
+          if (byteLen > 0) {
+            if (byteLen > stripThresholdBytes) {
+              frame.pixels = undefined;
+              frame.encodedFrameBytes = undefined;
+              strippedCount += 1;
+            } else {
+              while (retainedHead < retainedQueue.length && retainedPixelBytes + byteLen > stripThresholdBytes) {
+                const oldest = retainedQueue[retainedHead++];
+                oldest.frame.pixels = undefined;
+                oldest.frame.encodedFrameBytes = undefined;
+                retainedPixelBytes -= oldest.bytes;
+                strippedCount += 1;
+              }
+              retainedQueue.push({ frame, bytes: byteLen });
+              retainedPixelBytes += byteLen;
+              if (retainedHead > 64 && retainedHead * 2 > retainedQueue.length) {
+                retainedQueue = retainedQueue.slice(retainedHead);
+                retainedHead = 0;
+              }
+            }
+          }
+        }
         perFileResults[idx] = {
           fileEntry,
           frames: parsed.frames,
@@ -392,8 +423,24 @@ export async function loadDicomStudyFromSource(params: {
     readFileBytes: params.readFileBytes,
     onRelease: params.onRelease,
   });
-  // Register decoded frames in LRU without storing all raw files in RAM
-  store.registerDocumentSlices(doc.id, sortedFrames);
+  // Register decoded frames within LRU budget and index metadata-only frames for lazy ensureSlice restore
+  const framesWithPayloads: ParsedDicomFrame[] = [];
+  const metadataOnlyFrames: ParsedDicomFrame[] = [];
+  for (const frame of sortedFrames) {
+    if (frame.pixels || frame.encodedFrameBytes || frame.meta.unsupportedCodecReason) {
+      framesWithPayloads.push(frame);
+    } else {
+      metadataOnlyFrames.push(frame);
+    }
+  }
+  if (framesWithPayloads.length > 0) {
+    store.registerDocumentSlices(doc.id, framesWithPayloads);
+  }
+  if (metadataOnlyFrames.length > 0) {
+    store.indexDocumentSlicesWithoutDecoding(doc.id, metadataOnlyFrames, {
+      evictedCount: strippedCount,
+    });
+  }
 
   return doc;
 }

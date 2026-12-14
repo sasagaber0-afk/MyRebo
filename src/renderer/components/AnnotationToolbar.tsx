@@ -125,6 +125,7 @@ interface AnnotationToolbarProps {
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
     onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void;
     onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onLostPointerCapture?: () => void;
     onDoubleClick: () => void;
   };
 }
@@ -266,7 +267,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     settings.tool === 'eraser';
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} data-tour-id="tour-annotation-dock">
       {/* Slim, Dismissible Contextual Mini-Bar */}
       {hasContextTool && !contextDismissed && (
         <div
@@ -1429,6 +1430,8 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
 
   const [boxWidth, setBoxWidth] = useState<number | null>(null);
   const [boxHeight, setBoxHeight] = useState<number | null>(null);
+  const [dragPosOverride, setDragPosOverride] = useState<{ x: number; y: number } | null>(null);
+  const dragLatestPosRef = useRef<{ x: number; y: number } | null>(null);
   const boxContainerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<
     | { kind: 'move'; startClientX: number; startClientY: number; origX: number; origY: number }
@@ -1485,6 +1488,8 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const displayX = dragPosOverride?.x ?? placement.x;
+  const displayY = dragPosOverride?.y ?? placement.y;
 
   return (
     <div
@@ -1492,8 +1497,8 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
-        left: placement.x,
-        top: placement.y,
+        left: displayX,
+        top: displayY,
         width: boxWidth ?? 'max-content',
         maxWidth: 'calc(100vw - 20px)',
         zIndex: 82,
@@ -1504,7 +1509,7 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           {...toolbarProps}
           boxWidth={boxWidth}
           boxHeight={boxHeight}
-          flipBelow={placement.y < Math.round(vh * 0.45)}
+          flipBelow={displayY < Math.round(vh * 0.45)}
           orientation={placement.orientation}
           compact={placement.compact}
           onToggleOrientation={() =>
@@ -1533,7 +1538,13 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
             },
             onPointerDown: (e) => {
               e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              dragLatestPosRef.current = { x: placement.x, y: placement.y };
+              setDragPosOverride({ x: placement.x, y: placement.y });
               dragStateRef.current = {
                 kind: 'move',
                 startClientX: e.clientX,
@@ -1558,7 +1569,8 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
                 { width: window.innerWidth, height: window.innerHeight },
                 8
               );
-              updatePlacement({ ...placement, x: clamped.x, y: clamped.y, snappedEdge: 'free' });
+              dragLatestPosRef.current = clamped;
+              setDragPosOverride(clamped);
             },
             onPointerUp: (e) => {
               if (dragStateRef.current?.kind === 'move') {
@@ -1568,9 +1580,12 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
                 } catch {
                   // ignore
                 }
+                const finalPos = dragLatestPosRef.current ?? { x: placement.x, y: placement.y };
+                dragLatestPosRef.current = null;
+                setDragPosOverride(null);
                 const rect = boxContainerRef.current?.getBoundingClientRect();
                 const snapped = computeEdgeSnap(
-                  { x: placement.x, y: placement.y },
+                  finalPos,
                   {
                     width: rect?.width ?? boxWidth ?? 540,
                     height: rect?.height ?? boxHeight ?? 52,
@@ -1585,11 +1600,20 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
             onPointerCancel: (e) => {
               if (dragStateRef.current?.kind === 'move') {
                 dragStateRef.current = null;
+                dragLatestPosRef.current = null;
+                setDragPosOverride(null);
                 try {
                   e.currentTarget.releasePointerCapture(e.pointerId);
                 } catch {
                   // ignore
                 }
+              }
+            },
+            onLostPointerCapture: () => {
+              if (dragStateRef.current?.kind === 'move') {
+                dragStateRef.current = null;
+                dragLatestPosRef.current = null;
+                setDragPosOverride(null);
               }
             },
           }}
@@ -1600,7 +1624,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           title="Drag vertically to resize toolbar height"
           onPointerDown={(e) => {
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             const curH = boxContainerRef.current?.getBoundingClientRect().height ?? 44;
             dragStateRef.current = {
               kind: 'resizeH',
@@ -1635,6 +1663,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               }
             }
           }}
+          onLostPointerCapture={() => {
+            if (dragStateRef.current?.kind === 'resizeH') {
+              dragStateRef.current = null;
+            }
+          }}
           style={{
             position: 'absolute',
             bottom: -3,
@@ -1652,7 +1685,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           title="Drag horizontally to resize toolbar width"
           onPointerDown={(e) => {
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             const curW = boxContainerRef.current?.getBoundingClientRect().width ?? 520;
             dragStateRef.current = {
               kind: 'resizeW',
@@ -1688,6 +1725,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               }
             }
           }}
+          onLostPointerCapture={() => {
+            if (dragStateRef.current?.kind === 'resizeW') {
+              dragStateRef.current = null;
+            }
+          }}
           style={{
             position: 'absolute',
             right: -3,
@@ -1705,7 +1747,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
           title="Drag corner to resize BOTH width & height together"
           onPointerDown={(e) => {
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
             const rect = boxContainerRef.current?.getBoundingClientRect();
             dragStateRef.current = {
               kind: 'resizeBoth',
@@ -1749,6 +1795,11 @@ export const FloatingAnnotationDock: React.FC<FloatingAnnotationDockProps> = ({
               } catch {
                 // ignore
               }
+            }
+          }}
+          onLostPointerCapture={() => {
+            if (dragStateRef.current?.kind === 'resizeBoth') {
+              dragStateRef.current = null;
             }
           }}
           style={{

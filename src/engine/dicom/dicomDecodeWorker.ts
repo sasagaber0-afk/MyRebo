@@ -98,6 +98,8 @@ if (workerScope) {
               frame.pixels = new Int16Array(res.replaced);
             } else if (frame.pixels instanceof Uint16Array) {
               frame.pixels = new Uint16Array(res.replaced);
+            } else if (frame.pixels instanceof Int8Array) {
+              frame.pixels = new Int8Array(res.replaced);
             } else {
               frame.pixels = new Uint8Array(res.replaced);
             }

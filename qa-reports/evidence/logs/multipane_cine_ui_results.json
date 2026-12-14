@@ -1,0 +1,163 @@
+{
+  "executedAt": "2026-12-14T22:50:49.080Z",
+  "appVersion": "2.1.1-beta.1",
+  "summary": {
+    "passed": 5,
+    "total": 5,
+    "allPassed": true
+  },
+  "videoFixtures": [
+    {
+      "fileName": "cine_cfr_23_976fps.webm",
+      "filePath": "cine_cfr_23_976fps.webm",
+      "fps": 23.976,
+      "durationSec": 1.5,
+      "sizeBytes": 10884,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "24000/1001",
+      "avgFrameRate": "24000/1001",
+      "packetCount": 36
+    },
+    {
+      "fileName": "cine_cfr_24fps.webm",
+      "filePath": "cine_cfr_24fps.webm",
+      "fps": 24,
+      "durationSec": 2,
+      "sizeBytes": 14274,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "24/1",
+      "avgFrameRate": "24/1",
+      "packetCount": 48
+    },
+    {
+      "fileName": "cine_cfr_25fps.webm",
+      "filePath": "cine_cfr_25fps.webm",
+      "fps": 25,
+      "durationSec": 1.5,
+      "sizeBytes": 11435,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "25/1",
+      "avgFrameRate": "25/1",
+      "packetCount": 38
+    },
+    {
+      "fileName": "cine_cfr_29_97fps.webm",
+      "filePath": "cine_cfr_29_97fps.webm",
+      "fps": 29.97,
+      "durationSec": 1.5,
+      "sizeBytes": 13493,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "30000/1001",
+      "avgFrameRate": "30000/1001",
+      "packetCount": 45
+    },
+    {
+      "fileName": "cine_cfr_30fps.webm",
+      "filePath": "cine_cfr_30fps.webm",
+      "fps": 30,
+      "durationSec": 2,
+      "sizeBytes": 17623,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "30/1",
+      "avgFrameRate": "30/1",
+      "packetCount": 60
+    },
+    {
+      "fileName": "cine_cfr_50fps.webm",
+      "filePath": "cine_cfr_50fps.webm",
+      "fps": 50,
+      "durationSec": 1,
+      "sizeBytes": 14851,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "50/1",
+      "avgFrameRate": "50/1",
+      "packetCount": 50
+    },
+    {
+      "fileName": "cine_cfr_59_94fps.webm",
+      "filePath": "cine_cfr_59_94fps.webm",
+      "fps": 59.94,
+      "durationSec": 1,
+      "sizeBytes": 17614,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "19001/317",
+      "avgFrameRate": "19001/317",
+      "packetCount": 60
+    },
+    {
+      "fileName": "cine_cfr_60fps.webm",
+      "filePath": "cine_cfr_60fps.webm",
+      "fps": 60,
+      "durationSec": 1,
+      "sizeBytes": 17614,
+      "codec": "vp8",
+      "width": 320,
+      "height": 240,
+      "rFrameRate": "60/1",
+      "avgFrameRate": "60/1",
+      "packetCount": 60
+    }
+  ],
+  "workflows": {
+    "W1_MultiPane_Indep_Linked_Swap_Retained": {
+      "status": "PASS",
+      "p1ZoomIndep": 1.655,
+      "p3ZoomRetained": 1.287,
+      "pane3DocId": "doc_mxnv8yw9_29_75jy",
+      "shot": "qa-reports/evidence/screenshots/multipane_w1_2x2_crossdoc.png"
+    },
+    "W2_DuplicateSlide_Annotation_Eraser_Undo_Isolation": {
+      "status": "PASS",
+      "scope1": "pane::pane-1::doc_mxnv8ytn_1s_1sj0::slide_mxnv8ytj_17_ztob",
+      "scope2": "pane::pane-2::doc_mxnv8ytn_1s_1sj0::slide_mxnv8ytj_17_ztob",
+      "linkedCanonicalScope": "slide_mxnv8ytj_17_ztob"
+    },
+    "W3_Audience_MultiPane_Mirror_And_Reconnect": {
+      "status": "PASS",
+      "aud2x2PaneCount": 4,
+      "aud1x2PaneCount": 2,
+      "reconnectInfo": {
+        "layoutAttr": "2x2",
+        "paneCount": 4,
+        "p3DocId": "doc_mxnv8yw9_29_75jy"
+      },
+      "shot": "qa-reports/evidence/screenshots/multipane_w3_audience_2x2.png"
+    },
+    "W4_RealVideo_PixelVerified_Frame_Cine": {
+      "status": "PASS",
+      "t0": 0,
+      "t1": 0.033333,
+      "t2": 0.066666,
+      "tBack": 0.033333,
+      "t5": 0.199999,
+      "delta24": 0.0377,
+      "delta60": 0.0167,
+      "hashChangedEveryStep": true,
+      "shot": "qa-reports/evidence/screenshots/multipane_w4_video_cine.png"
+    },
+    "W5_SharedBlobUrl_And_LinkedVideo_Cleanup": {
+      "status": "PASS",
+      "initialSharedBlobCount": 1,
+      "sharedSameSrc": true,
+      "unlinkedT2Preserved": 0.451333,
+      "linkedT2AdvancedTo": 0.618,
+      "afterCloseBlobCount": 0
+    }
+  },
+  "rendererExceptions": [],
+  "rendererConsoleErrors": []
+}

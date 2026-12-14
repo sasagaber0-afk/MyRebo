@@ -341,7 +341,12 @@ export class AnnotationStore {
     if (!tx || !dirty) return false;
     this.undoStack.push(tx);
     if (this.undoStack.length > 80) this.undoStack.shift();
-    this.redoStack = this.redoStack.filter((r) => r.owner !== tx.owner);
+    this.redoStack = this.redoStack.filter(
+      (r) =>
+        r.owner !== tx.owner ||
+        ((tx.slideId.startsWith('pane::') || r.slideId.startsWith('pane::')) &&
+          r.slideId !== tx.slideId)
+    );
     return true;
   }
 
@@ -497,6 +502,47 @@ export class AnnotationStore {
     return true;
   }
 
+  public pruneDocument(docId: string, slideIds: Iterable<string>): boolean {
+    const slideIdSet = new Set(slideIds);
+    const belongsToClosedDoc = (scopeKey: string): boolean => {
+      if (slideIdSet.has(scopeKey)) return true;
+      if (scopeKey.startsWith('pane::')) {
+        const parts = scopeKey.split('::');
+        const scopeDocId = parts[2];
+        const scopeSlideId = parts[3];
+        return scopeDocId === docId || (scopeSlideId ? slideIdSet.has(scopeSlideId) : false);
+      }
+      return false;
+    };
+
+    let changed = false;
+    const nextBySlide: Record<string, AnnotationItem[]> = {};
+    for (const [k, items] of Object.entries(this.bySlide)) {
+      if (belongsToClosedDoc(k)) {
+        changed = true;
+      } else {
+        nextBySlide[k] = items;
+      }
+    }
+    this.bySlide = nextBySlide;
+
+    const prevUndoLen = this.undoStack.length;
+    this.undoStack = this.undoStack.filter((e) => !belongsToClosedDoc(e.slideId));
+    if (this.undoStack.length !== prevUndoLen) changed = true;
+
+    const prevRedoLen = this.redoStack.length;
+    this.redoStack = this.redoStack.filter((e) => !belongsToClosedDoc(e.slideId));
+    if (this.redoStack.length !== prevRedoLen) changed = true;
+
+    if (this.activeTransaction && belongsToClosedDoc(this.activeTransaction.slideId)) {
+      this.activeTransaction = null;
+      this.transactionDirty = false;
+    }
+
+    this.recalculateTemporaryCount();
+    return changed;
+  }
+
   public pruneExpiredTemporary(maxAgeMs = 5000, nowMs = Date.now()): boolean {
     if (this.temporaryCount === 0) return false;
     let changed = false;
@@ -519,20 +565,22 @@ export class AnnotationStore {
     return changed;
   }
 
-  public canUndo(): boolean {
-    return this.undoStack.length > 0;
+  public canUndo(scopeKey?: string): boolean {
+    if (!scopeKey) return this.undoStack.length > 0;
+    return this.undoStack.some((s) => s.slideId === scopeKey);
   }
 
-  public canRedo(): boolean {
-    return this.redoStack.length > 0;
+  public canRedo(scopeKey?: string): boolean {
+    if (!scopeKey) return this.redoStack.length > 0;
+    return this.redoStack.some((s) => s.slideId === scopeKey);
   }
 
-  public canUndoForOwner(owner: AnnotationActionOwner): boolean {
-    return this.undoStack.some((s) => s.owner === owner);
+  public canUndoForOwner(owner: AnnotationActionOwner, scopeKey?: string): boolean {
+    return this.undoStack.some((s) => s.owner === owner && (!scopeKey || s.slideId === scopeKey));
   }
 
-  public canRedoForOwner(owner: AnnotationActionOwner): boolean {
-    return this.redoStack.some((s) => s.owner === owner);
+  public canRedoForOwner(owner: AnnotationActionOwner, scopeKey?: string): boolean {
+    return this.redoStack.some((s) => s.owner === owner && (!scopeKey || s.slideId === scopeKey));
   }
 
   private mergeRespectingLocked(slideId: string, targetItems: AnnotationItem[]): AnnotationItem[] {
@@ -562,8 +610,18 @@ export class AnnotationStore {
     return [...preserved, ...restoredOwnedUnlocked];
   }
 
-  public undo(): void {
-    const snap = this.undoStack.pop();
+  public undo(scopeKey?: string): void {
+    let snap: AnnotationSnapshot | undefined;
+    if (!scopeKey) {
+      snap = this.undoStack.pop();
+    } else {
+      for (let i = this.undoStack.length - 1; i >= 0; i--) {
+        if (this.undoStack[i].slideId === scopeKey) {
+          snap = this.undoStack.splice(i, 1)[0];
+          break;
+        }
+      }
+    }
     if (!snap) return;
     this.redoStack.push({
       slideId: snap.slideId,
@@ -574,8 +632,18 @@ export class AnnotationStore {
     this.recalculateTemporaryCount();
   }
 
-  public redo(): void {
-    const snap = this.redoStack.pop();
+  public redo(scopeKey?: string): void {
+    let snap: AnnotationSnapshot | undefined;
+    if (!scopeKey) {
+      snap = this.redoStack.pop();
+    } else {
+      for (let i = this.redoStack.length - 1; i >= 0; i--) {
+        if (this.redoStack[i].slideId === scopeKey) {
+          snap = this.redoStack.splice(i, 1)[0];
+          break;
+        }
+      }
+    }
     if (!snap) return;
     this.undoStack.push({
       slideId: snap.slideId,
@@ -586,10 +654,10 @@ export class AnnotationStore {
     this.recalculateTemporaryCount();
   }
 
-  public undoForOwner(owner: AnnotationActionOwner): boolean {
+  public undoForOwner(owner: AnnotationActionOwner, scopeKey?: string): boolean {
     let idx = -1;
     for (let i = this.undoStack.length - 1; i >= 0; i--) {
-      if (this.undoStack[i].owner === owner) {
+      if (this.undoStack[i].owner === owner && (!scopeKey || this.undoStack[i].slideId === scopeKey)) {
         idx = i;
         break;
       }
@@ -609,10 +677,10 @@ export class AnnotationStore {
     return true;
   }
 
-  public redoForOwner(owner: AnnotationActionOwner): boolean {
+  public redoForOwner(owner: AnnotationActionOwner, scopeKey?: string): boolean {
     let idx = -1;
     for (let i = this.redoStack.length - 1; i >= 0; i--) {
-      if (this.redoStack[i].owner === owner) {
+      if (this.redoStack[i].owner === owner && (!scopeKey || this.redoStack[i].slideId === scopeKey)) {
         idx = i;
         break;
       }
@@ -639,7 +707,9 @@ export class AnnotationStore {
       owner,
     });
     if (this.undoStack.length > 80) this.undoStack.shift();
-    this.redoStack = this.redoStack.filter((r) => r.owner !== owner);
+    this.redoStack = this.redoStack.filter(
+      (r) => r.owner !== owner || ((slideId.startsWith('pane::') || r.slideId.startsWith('pane::')) && r.slideId !== slideId)
+    );
   }
 
   private hitTestAnnotation(item: AnnotationItem, pt: AnnotationPoint, radius: number): boolean {

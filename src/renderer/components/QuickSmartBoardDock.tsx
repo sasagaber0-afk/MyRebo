@@ -65,6 +65,8 @@ export const QuickSmartBoardDock: React.FC<QuickSmartBoardDockProps> = ({
     offsetY: number;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [dragFreePosOverride, setDragFreePosOverride] = useState<{ x: number; y: number } | null>(null);
+  const dragLatestFreePosRef = useRef<{ x: number; y: number } | null>(null);
 
   const freePosRef = useRef(freePos);
   freePosRef.current = freePos;
@@ -97,15 +99,17 @@ export const QuickSmartBoardDock: React.FC<QuickSmartBoardDockProps> = ({
     return () => ro.disconnect();
   }, [position]);
 
-  const isVertical = position === 'left' || position === 'right';
+  const effectivePosition = dragFreePosOverride ? 'free' : position;
+  const effectiveFreePos = dragFreePosOverride ?? freePos;
+  const isVertical = effectivePosition === 'left' || effectivePosition === 'right';
 
   const anchorStyle: React.CSSProperties =
-    position === 'left'
+    effectivePosition === 'left'
       ? { left: 14, top: '50%', transform: 'translateY(-50%)', flexDirection: 'column' }
-      : position === 'right'
+      : effectivePosition === 'right'
       ? { right: 14, top: '50%', transform: 'translateY(-50%)', flexDirection: 'column' }
-      : position === 'free' && freePos
-      ? { left: freePos.x, top: freePos.y, flexDirection: 'row' }
+      : effectivePosition === 'free' && effectiveFreePos
+      ? { left: effectiveFreePos.x, top: effectiveFreePos.y, flexDirection: 'row' }
       : { bottom: bottomOffsetPx, left: '50%', transform: 'translateX(-50%)', flexDirection: 'row' };
 
   const OverlayIcon =
@@ -140,7 +144,12 @@ export const QuickSmartBoardDock: React.FC<QuickSmartBoardDockProps> = ({
           const parentEl = dockEl?.offsetParent as HTMLElement | null;
           if (!dockEl || !parentEl) return;
           const dockRect = dockEl.getBoundingClientRect();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          dragLatestFreePosRef.current = null;
           dragRef.current = {
             pointerId: e.pointerId,
             offsetX: e.clientX - dockRect.left,
@@ -159,22 +168,37 @@ export const QuickSmartBoardDock: React.FC<QuickSmartBoardDockProps> = ({
           const maxY = Math.max(8, parentRect.height - dockRect.height - 8);
           const x = Math.round(Math.max(8, Math.min(maxX, e.clientX - parentRect.left - d.offsetX)));
           const y = Math.round(Math.max(8, Math.min(maxY, e.clientY - parentRect.top - d.offsetY)));
-          if (position !== 'free') onChangeDockPosition('free');
-          onChangeFreePos({ x, y });
+          dragLatestFreePosRef.current = { x, y };
+          setDragFreePosOverride({ x, y });
         }}
         onPointerUp={(e) => {
           if (dragRef.current) {
             dragRef.current = null;
             setDragging(false);
+            const finalPos = dragLatestFreePosRef.current;
+            dragLatestFreePosRef.current = null;
+            setDragFreePosOverride(null);
             try {
               e.currentTarget.releasePointerCapture(e.pointerId);
             } catch {
               // ignore
             }
+            if (finalPos) {
+              if (position !== 'free') onChangeDockPosition('free');
+              onChangeFreePos(finalPos);
+            }
           }
         }}
         onPointerCancel={() => {
           dragRef.current = null;
+          dragLatestFreePosRef.current = null;
+          setDragFreePosOverride(null);
+          setDragging(false);
+        }}
+        onLostPointerCapture={() => {
+          dragRef.current = null;
+          dragLatestFreePosRef.current = null;
+          setDragFreePosOverride(null);
           setDragging(false);
         }}
         style={{

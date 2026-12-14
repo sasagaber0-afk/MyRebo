@@ -1,5 +1,5 @@
-import { resolveDicomValueUnit, type DicomSliceMeta, type DicomWindowLevel } from './dicomModel';
-import type { AnnotationPoint, SlideModel } from './documentModel';
+import { getEffectivePixelSpacing, resolveDicomValueUnit, type DicomSliceMeta, type DicomWindowLevel } from './dicomModel';
+import type { AnnotationPoint, SlideFlowDocument, SlideModel } from './documentModel';
 
 export interface RoiStatsSummary {
   areaPt2: number;
@@ -307,42 +307,100 @@ export function computeDicomRoiStats(params: {
   return summary;
 }
 
-function resolveSlidePatientZ(meta?: DicomSliceMeta): number | null {
-  if (!meta) return null;
-  const ipp = meta.imagePositionPatient;
-  const iop = meta.imageOrientationPatient;
-  if (ipp) {
-    if (iop) {
-      const nx = iop[1] * iop[5] - iop[2] * iop[4];
-      const ny = iop[2] * iop[3] - iop[0] * iop[5];
-      const nz = iop[0] * iop[4] - iop[1] * iop[3];
-      const mag = Math.hypot(nx, ny, nz);
-      if (mag > 1e-6) {
-        return (ipp[0] * nx + ipp[1] * ny + ipp[2] * nz) / mag;
-      }
-    }
-    return ipp[2];
+export function resolveSlideMmPerPt(
+  doc: Pick<SlideFlowDocument, 'sourceFormat' | 'slideWidth'>,
+  slide: Pick<SlideModel, 'id' | 'dicomMeta'>,
+  calibrationsBySlide?: Record<string, number>
+): number | null {
+  const saved = calibrationsBySlide?.[slide.id];
+  if (typeof saved === 'number' && Number.isFinite(saved) && saved > 0) {
+    return saved;
   }
-  return meta.sliceLocation ?? null;
+  const sp = getEffectivePixelSpacing(slide.dicomMeta);
+  if (doc.sourceFormat === 'dicom' && sp && slide.dicomMeta) {
+    const val = (sp[1] * slide.dicomMeta.columns) / Math.max(1, doc.slideWidth);
+    if (Number.isFinite(val) && val > 0) {
+      return val;
+    }
+  }
+  return null;
+}
+
+function computeUnitSliceNormal(
+  iop?: [number, number, number, number, number, number]
+): [number, number, number] | null {
+  if (!iop) return null;
+  const nx = iop[1] * iop[5] - iop[2] * iop[4];
+  const ny = iop[2] * iop[3] - iop[0] * iop[5];
+  const nz = iop[0] * iop[4] - iop[1] * iop[3];
+  const mag = Math.hypot(nx, ny, nz);
+  if (mag <= 1e-6) return null;
+  return [nx / mag, ny / mag, nz / mag];
+}
+
+function dotVec3(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number]
+): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 export function findNearestSlideByPatientZ(
   targetSlide: Pick<SlideModel, 'dicomMeta'>,
   candidateSlides: Array<Pick<SlideModel, 'dicomMeta'>>
 ): number {
-  const targetZ = resolveSlidePatientZ(targetSlide.dicomMeta);
-  if (targetZ === null || candidateSlides.length === 0) return -1;
+  const targetMeta = targetSlide.dicomMeta;
+  if (!targetMeta || candidateSlides.length === 0) return -1;
 
-  let bestIdx = -1;
-  let bestDist = Infinity;
-  for (let i = 0; i < candidateSlides.length; i++) {
-    const candZ = resolveSlidePatientZ(candidateSlides[i].dicomMeta);
-    if (candZ === null) continue;
-    const dist = Math.abs(candZ - targetZ);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIdx = i;
+  const targetIpp = targetMeta.imagePositionPatient;
+  const refNormal = computeUnitSliceNormal(targetMeta.imageOrientationPatient);
+
+  // Primary patient-space match: require IPP + valid IOP on both sides, verify parallel
+  // planes (|n_cand · n_ref| >= 0.95), and project BOTH positions onto the shared refNormal
+  // so inverted direction cosines cannot flip sign or match opposite anatomical ends.
+  if (targetIpp && refNormal) {
+    const targetProj = dotVec3(targetIpp, refNormal);
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < candidateSlides.length; i++) {
+      const candMeta = candidateSlides[i]?.dicomMeta;
+      const candIpp = candMeta?.imagePositionPatient;
+      const candNormal = computeUnitSliceNormal(candMeta?.imageOrientationPatient);
+      if (!candIpp || !candNormal) continue;
+      if (Math.abs(dotVec3(candNormal, refNormal)) < 0.95) continue;
+      const candProj = dotVec3(candIpp, refNormal);
+      const dist = Math.abs(candProj - targetProj);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
     }
+    return bestIdx;
   }
-  return bestIdx;
+
+  // Scalar fallback when IOP/IPP geometry is absent on both target and candidate
+  if (!targetIpp && !refNormal && targetMeta.sliceLocation !== undefined) {
+    const targetLoc = targetMeta.sliceLocation;
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < candidateSlides.length; i++) {
+      const candMeta = candidateSlides[i]?.dicomMeta;
+      if (
+        !candMeta ||
+        candMeta.imagePositionPatient ||
+        computeUnitSliceNormal(candMeta.imageOrientationPatient) ||
+        candMeta.sliceLocation === undefined
+      ) {
+        continue;
+      }
+      const dist = Math.abs(candMeta.sliceLocation - targetLoc);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  return -1;
 }

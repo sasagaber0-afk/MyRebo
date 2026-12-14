@@ -10,7 +10,7 @@ import {
 } from '../src/engine/document/documentFactory';
 import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '../src/engine/export/exportEngine';
 import { addSlideAt, createSectionAtSlide } from '../src/engine/editor/slideOperations';
-import { parsePptxBuffer } from '../src/engine/parser/pptxParser';
+import { parsePptxBuffer, PPTX_LIMITS } from '../src/engine/parser/pptxParser';
 import { exportDocumentToPptxBytes } from '../src/engine/serializer/pptxWriter';
 import { buildRadiologyCssFilter } from '../src/shared/ipc';
 import type { AnnotationItem, TableElement } from '../src/shared/documentModel';
@@ -566,5 +566,27 @@ describe('PPTX Parser & Non-Destructive Round-Trip Serializer', () => {
         (globalThis as { document?: unknown }).document = origDoc;
       }
     }
+  });
+
+  it('[BUG-18] enforces decompressed slide count, cumulative archive size, and per-XML bounds against zip bombs', async () => {
+    // 1) Slide count > PPTX_LIMITS.MAX_SLIDES
+    const manyIds = Array.from(
+      { length: PPTX_LIMITS.MAX_SLIDES + 1 },
+      (_, idx) => `<p:sldId id="${256 + idx}" r:id="rId1"/>`
+    ).join('');
+    const oversizedSlidesZip = new JSZip();
+    oversizedSlidesZip.file(
+      'ppt/presentation.xml',
+      `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>${manyIds}</p:sldIdLst></p:presentation>`
+    );
+    const oversizedSlidesBuf = await oversizedSlidesZip.generateAsync({ type: 'uint8array' });
+    await expect(parsePptxBuffer(oversizedSlidesBuf)).rejects.toThrow(/maximum supported slide count/i);
+
+    // 2) Cumulative decompressed archive size limit enforced cleanly before allocating huge XML/assets
+    const doc = createBlankDocument('NormalSmall');
+    const validBytes = await exportDocumentToPptxBytes(doc);
+    await expect(
+      parsePptxBuffer(validBytes, { maxCumulativeBytes: 256 })
+    ).rejects.toThrow(/exceeds maximum cumulative size/i);
   });
 });

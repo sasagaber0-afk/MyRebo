@@ -47,6 +47,8 @@ export interface SmartBoardSettings {
   palmStylusPolicy?: PalmStylusPolicy;
 }
 
+export type VideoGestureAction = 'nextFrame' | 'prevFrame' | 'none';
+
 export interface GestureSettings {
   enabled: boolean;
   twoFingerSwipeUp: GestureActionId;
@@ -58,6 +60,12 @@ export interface GestureSettings {
   twoFingerSwipeThresholdPx: number;
   stylusIsolation: boolean;
   palmFilterHeuristic: boolean;
+  videoScrubEnabled?: boolean;
+  videoSwipeLeftAction?: VideoGestureAction;
+  videoSwipeRightAction?: VideoGestureAction;
+  videoFramesPerGesture?: number;
+  videoScrubSensitivity?: number;
+  videoContinuousScrubEnabled?: boolean;
 }
 
 export interface SearchSettings {
@@ -181,6 +189,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     twoFingerSwipeThresholdPx: 56,
     stylusIsolation: true,
     palmFilterHeuristic: true,
+    videoScrubEnabled: true,
+    videoSwipeLeftAction: 'nextFrame',
+    videoSwipeRightAction: 'prevFrame',
+    videoFramesPerGesture: 1,
+    videoScrubSensitivity: 1.0,
+    videoContinuousScrubEnabled: true,
   },
   search: {
     debounceMs: 85,
@@ -354,6 +368,35 @@ export function migrateAndValidateSettings(raw: unknown): AppSettings {
         typeof rawGest.palmFilterHeuristic === 'boolean'
           ? rawGest.palmFilterHeuristic
           : d.gestures.palmFilterHeuristic,
+      videoScrubEnabled:
+        typeof rawGest.videoScrubEnabled === 'boolean'
+          ? rawGest.videoScrubEnabled
+          : d.gestures.videoScrubEnabled,
+      videoSwipeLeftAction:
+        rawGest.videoSwipeLeftAction === 'prevFrame' ||
+        rawGest.videoSwipeLeftAction === 'none' ||
+        rawGest.videoSwipeLeftAction === 'nextFrame'
+          ? rawGest.videoSwipeLeftAction
+          : d.gestures.videoSwipeLeftAction,
+      videoSwipeRightAction:
+        rawGest.videoSwipeRightAction === 'nextFrame' ||
+        rawGest.videoSwipeRightAction === 'none' ||
+        rawGest.videoSwipeRightAction === 'prevFrame'
+          ? rawGest.videoSwipeRightAction
+          : d.gestures.videoSwipeRightAction,
+      videoFramesPerGesture: Math.round(
+        clampNum(rawGest.videoFramesPerGesture, 1, 30, d.gestures.videoFramesPerGesture ?? 1)
+      ),
+      videoScrubSensitivity: clampNum(
+        rawGest.videoScrubSensitivity,
+        0.25,
+        4.0,
+        d.gestures.videoScrubSensitivity ?? 1.0
+      ),
+      videoContinuousScrubEnabled:
+        typeof rawGest.videoContinuousScrubEnabled === 'boolean'
+          ? rawGest.videoContinuousScrubEnabled
+          : d.gestures.videoContinuousScrubEnabled,
     },
     search: {
       debounceMs: clampNum(rawSearch.debounceMs, 20, 400, d.search.debounceMs),

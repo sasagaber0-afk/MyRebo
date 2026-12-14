@@ -977,37 +977,47 @@ async function main() {
   let aggregatedGpuEvents = { gpuProcessFailures: 0, webglContextLost: 0, canvasRenderFailures: 0, renderingSucceeded: true };
 
   try {
-    // 1. Silent NSIS per-user install
+    // 1. Silent NSIS per-user install (1 retry on transient 0xC0000005 runner lock/race)
     let installerSucceeded = false;
-    try {
-      execFileSync(installerPath, ['/S', `/D=${installDir}`], { stdio: 'inherit', timeout: 180000 });
-    } catch (err) {
-      const decStatus = err && typeof err === 'object' && 'status' in err ? err.status : null;
-      const hexStatus =
-        typeof decStatus === 'number' ? `0x${(decStatus >>> 0).toString(16).toUpperCase()}` : 'unknown';
-      console.error(
-        `NSIS silent install failed (status=${String(decStatus)}, hex=${hexStatus}, installDir=${installDir})`
-      );
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        const events = execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 | Format-List TimeCreated,Id,ProviderName,Message | Out-String -Width 240",
-          ],
-          { encoding: 'utf8', timeout: 15000 }
-        );
-        console.error('Recent Windows Application Error events:\n' + events);
-      } catch (eventErr) {
+        execFileSync(installerPath, ['/S', `/D=${installDir}`], { stdio: 'inherit', timeout: 180000 });
+        installerSucceeded = true;
+        break;
+      } catch (err) {
+        const decStatus = err && typeof err === 'object' && 'status' in err ? err.status : null;
+        const hexStatus =
+          typeof decStatus === 'number' ? `0x${(decStatus >>> 0).toString(16).toUpperCase()}` : 'unknown';
         console.error(
-          'Unable to query Windows Application Event Log:',
-          eventErr instanceof Error ? eventErr.message : String(eventErr)
+          `NSIS silent install failed on attempt ${attempt}/2 (status=${String(decStatus)}, hex=${hexStatus}, installDir=${installDir})`
         );
+        if (attempt === 1 && decStatus === 3221225477) {
+          try {
+            fs.rmSync(installDir, { recursive: true, force: true });
+          } catch {}
+          await sleep(3000);
+          continue;
+        }
+        try {
+          const events = execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 | Format-List TimeCreated,Id,ProviderName,Message | Out-String -Width 240",
+            ],
+            { encoding: 'utf8', timeout: 15000 }
+          );
+          console.error('Recent Windows Application Error events:\n' + events);
+        } catch (eventErr) {
+          console.error(
+            'Unable to query Windows Application Event Log:',
+            eventErr instanceof Error ? eventErr.message : String(eventErr)
+          );
+        }
+        throw err;
       }
-      throw err;
     }
-    installerSucceeded = true;
 
     let installedExeExists = false;
     for (let i = 0; i < 20; i += 1) {

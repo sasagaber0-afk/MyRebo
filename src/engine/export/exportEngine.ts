@@ -8,10 +8,12 @@ import {
   type SlideFlowDocument,
   type SlideModel,
 } from '@shared/documentModel';
+import type { DicomWindowLevel } from '@shared/dicomModel';
 import { buildRadiologyCssFilter, type RadiologyFilter } from '@shared/ipc';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import { fitSlide } from '@engine/zoom/zoomEngine';
 import { acquirePdfLease, getPdfBundle, type ParsedPdfBundle } from '@engine/parser/pdfParser';
+import type { DicomSliceStore } from '@engine/dicom/dicomPixelPipeline';
 
 export interface ExportOptions {
   format: 'pdf' | 'png' | 'jpeg';
@@ -22,6 +24,8 @@ export interface ExportOptions {
   visibleLayerIds?: AnnotationLayerId[];
   layout?: 'standard' | 'handout';
   radiologyFilter?: RadiologyFilter;
+  dicomWindowLevel?: DicomWindowLevel | null;
+  dicomStore?: DicomSliceStore;
 }
 
 export function filterExportAnnotations(
@@ -72,7 +76,9 @@ async function renderSlideToDataUrl(
   mime: 'image/png' | 'image/jpeg',
   annotations?: AnnotationItem[],
   activePdfBundle?: ParsedPdfBundle,
-  radiologyFilter?: RadiologyFilter
+  radiologyFilter?: RadiologyFilter,
+  dicomWindowLevel?: DicomWindowLevel | null,
+  dicomStoreOverride?: DicomSliceStore
 ): Promise<{ bytes: Uint8Array; widthPx: number; heightPx: number }> {
   const w = Math.max(64, Math.round(doc.slideWidth * scaleFactor));
   const h = Math.max(64, Math.round(doc.slideHeight * scaleFactor));
@@ -88,7 +94,8 @@ async function renderSlideToDataUrl(
       await renderer.imageCache.ensureLoaded(asset);
     }
 
-    const cssFilter = buildRadiologyCssFilter(radiologyFilter);
+    // DICOM slices apply 16-bit/8-bit VOI LUT via dicomWindowLevel rather than CSS radiologyFilter.
+    const cssFilter = slide.dicomMeta ? undefined : buildRadiologyCssFilter(radiologyFilter);
     const pdfBundle = activePdfBundle ?? (doc.sourceFormat === 'pdf' ? getPdfBundle(doc.id) : undefined);
     const vp = fitSlide(doc.slideWidth, doc.slideHeight, doc.slideWidth, doc.slideHeight, 0);
 
@@ -97,13 +104,90 @@ async function renderSlideToDataUrl(
       targetCtx: CanvasRenderingContext2D,
       slideAnnotations?: AnnotationItem[]
     ) => {
-      let isPdfBackdrop = false;
+      let isCustomBackdrop = false;
       if (slide.pdfPageIndex && doc.sourceFormat === 'pdf') {
         if (!pdfBundle || pdfBundle.isReleased()) {
           throw new Error('PDF resources are unavailable or have been released during export');
         }
         await pdfBundle.renderPageToCanvas(slide.pdfPageIndex - 1, targetCanvas, scaleFactor);
-        isPdfBackdrop = true;
+        isCustomBackdrop = true;
+      } else if (slide.dicomMeta) {
+        const dicomMod = await import('@engine/dicom/dicomPixelPipeline');
+        const activeDicomStore = dicomStoreOverride ?? dicomMod.dicomRuntimeStore;
+        const sliceEntry =
+          activeDicomStore.getSlice(doc.id, slide.dicomMeta.sliceKey) ??
+          (await activeDicomStore.ensureSlice(doc.id, slide.dicomMeta.sliceKey, { priority: 'high' }));
+
+        targetCtx.save();
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+        targetCtx.fillStyle = '#020617';
+        targetCtx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+
+        if (sliceEntry?.pixels && sliceEntry.pixels.length > 0) {
+          const cols = Math.max(1, sliceEntry.meta.columns);
+          const rows = Math.max(1, sliceEntry.meta.rows);
+          const effWl =
+            !dicomWindowLevel || dicomWindowLevel.windowWidth <= 0
+              ? {
+                  ...dicomMod.computeAutoWindowLevel(sliceEntry.pixels, sliceEntry.meta),
+                  invert: Boolean(dicomWindowLevel?.invert),
+                }
+              : dicomWindowLevel;
+          const rgba = dicomMod.renderDicomSliceToRgba(sliceEntry, effWl);
+          const off = document.createElement('canvas');
+          off.width = cols;
+          off.height = rows;
+          try {
+            const octx = off.getContext('2d');
+            if (octx) {
+              const imgData =
+                typeof ImageData !== 'undefined'
+                  ? new ImageData(new Uint8ClampedArray(rgba), cols, rows)
+                  : (() => {
+                      const created = octx.createImageData(cols, rows);
+                      created.data.set(rgba);
+                      return created;
+                    })();
+              octx.putImageData(imgData, 0, 0);
+              targetCtx.imageSmoothingEnabled = true;
+              targetCtx.imageSmoothingQuality = 'high';
+              targetCtx.drawImage(
+                off as unknown as CanvasImageSource,
+                0,
+                0,
+                targetCanvas.width,
+                targetCanvas.height
+              );
+            }
+          } finally {
+            off.width = 0;
+            off.height = 0;
+          }
+        } else if (sliceEntry?.encodedFrameBytes && sliceEntry.encodedFrameBytes.byteLength > 0) {
+          if (typeof createImageBitmap === 'function') {
+            const blob = new Blob([sliceEntry.encodedFrameBytes as unknown as BlobPart], {
+              type: sliceEntry.encodedMimeType || 'image/jpeg',
+            });
+            const bmp = await createImageBitmap(blob);
+            try {
+              targetCtx.imageSmoothingEnabled = true;
+              targetCtx.imageSmoothingQuality = 'high';
+              targetCtx.drawImage(
+                bmp as unknown as CanvasImageSource,
+                0,
+                0,
+                targetCanvas.width,
+                targetCanvas.height
+              );
+            } finally {
+              bmp.close?.();
+            }
+          }
+        } else if (!sliceEntry && !activeDicomStore.hasSliceSource(doc.id, slide.dicomMeta.sliceKey)) {
+          throw new Error(`DICOM slice data is unavailable for "${slide.title}" during export.`);
+        }
+        targetCtx.restore();
+        isCustomBackdrop = true;
       }
 
       renderer.renderSlideToCanvas(
@@ -112,7 +196,7 @@ async function renderSlideToDataUrl(
         slide,
         vp,
         scaleFactor,
-        { skipBaseBackdrop: isPdfBackdrop, preserveCanvas: isPdfBackdrop },
+        { skipBaseBackdrop: isCustomBackdrop, preserveCanvas: isCustomBackdrop },
         slideAnnotations
       );
     };
@@ -169,7 +253,9 @@ async function renderHandoutPageToPngBytes(
   scaleFactor: number,
   annotations?: AnnotationItem[],
   activePdfBundle?: ParsedPdfBundle,
-  radiologyFilter?: RadiologyFilter
+  radiologyFilter?: RadiologyFilter,
+  dicomWindowLevel?: DicomWindowLevel | null,
+  dicomStore?: DicomSliceStore
 ): Promise<{ bytes: Uint8Array; pageW: number; pageH: number }> {
   // Portrait handout page (pt): slide frame on top + pin legend & notes below (UTF-8 Arabic+English via Canvas 2D)
   const pageW = 794;
@@ -204,7 +290,9 @@ async function renderHandoutPageToPngBytes(
       'image/png',
       forcedPins,
       activePdfBundle,
-      radiologyFilter
+      radiologyFilter,
+      dicomWindowLevel,
+      dicomStore
     );
     const blobUrl = URL.createObjectURL(new Blob([slidePng as unknown as BlobPart], { type: 'image/png' }));
     try {
@@ -319,7 +407,9 @@ export async function exportSlidesToPdfBytes(
           options.scaleFactor,
           annotations,
           pdfLease?.bundle,
-          options.radiologyFilter
+          options.radiologyFilter,
+          options.dicomWindowLevel,
+          options.dicomStore
         );
         const embedded = await pdfDoc.embedPng(bytes);
         const page = pdfDoc.addPage([pageW, pageH]);
@@ -333,7 +423,9 @@ export async function exportSlidesToPdfBytes(
           'image/png',
           annotations,
           pdfLease?.bundle,
-          options.radiologyFilter
+          options.radiologyFilter,
+          options.dicomWindowLevel,
+          options.dicomStore
         );
         const embedded = await pdfDoc.embedPng(bytes);
         const page = pdfDoc.addPage([doc.slideWidth, doc.slideHeight]);
@@ -359,7 +451,13 @@ export async function exportSlideToImageBytes(
   format: 'png' | 'jpeg',
   scaleFactor: number,
   annotations?: AnnotationItem[],
-  options?: { pdfBundle?: ParsedPdfBundle; radiologyFilter?: RadiologyFilter; visibleLayerIds?: AnnotationLayerId[] }
+  options?: {
+    pdfBundle?: ParsedPdfBundle;
+    radiologyFilter?: RadiologyFilter;
+    visibleLayerIds?: AnnotationLayerId[];
+    dicomWindowLevel?: DicomWindowLevel | null;
+    dicomStore?: DicomSliceStore;
+  }
 ): Promise<Uint8Array> {
   const slide = doc.slides[slideIndex];
   if (!slide) throw new Error(`Slide index ${slideIndex} out of range`);
@@ -383,7 +481,9 @@ export async function exportSlideToImageBytes(
       mime,
       filteredAnnotations,
       activeBundle,
-      options?.radiologyFilter
+      options?.radiologyFilter,
+      options?.dicomWindowLevel,
+      options?.dicomStore
     );
     return bytes;
   } finally {

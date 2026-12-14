@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Grid,
   Hand,
+  HelpCircle,
   Image,
   Keyboard,
   LayoutGrid,
@@ -43,6 +44,8 @@ import type {
   EditableControlModePresetId,
 } from '@shared/controlsModes';
 import { ControlsModesPopover } from './ControlsModesPopover';
+import type { HelpSectionId } from './HelpOnboardingDialog';
+import type { TourId } from '../onboarding/tourDefinitions';
 import { DropdownMenu, type MenuEntry } from './DropdownMenu';
 import type { EditCanvasTool } from './SlideCanvas';
 
@@ -127,6 +130,8 @@ interface TopBarProps {
   onToggleZoomOverview?: () => void;
   onClearQuickOverlay?: () => void;
   onNotify?: (msg: string) => void;
+  onOpenHelp?: (section?: HelpSectionId) => void;
+  onStartTour?: (tourId: TourId) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -210,6 +215,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleZoomOverview,
   onClearQuickOverlay,
   onNotify,
+  onOpenHelp,
+  onStartTour,
 }) => {
   const isMac = isMacPlatform();
 
@@ -379,6 +386,69 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'theme', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, onSelect: onToggleTheme },
   ];
 
+  const helpMenuItems: MenuEntry[] = [
+    ...(onStartTour
+      ? [
+          {
+            id: 'help-start-tour',
+            label: 'Start Interactive Guided Tour (Spotlight)',
+            onSelect: () => onStartTour('quickstart'),
+          },
+          { id: 'help-div0', label: '', divider: true },
+        ]
+      : []),
+    {
+      id: 'help-onboarding',
+      label: 'Quick Start & Onboarding Checklist',
+      shortcut: 'F1',
+      onSelect: () => onOpenHelp?.('onboarding'),
+    },
+    {
+      id: 'help-documents',
+      label: 'Complete Feature Guide (Documents, Export & Search)',
+      onSelect: () => onOpenHelp?.('documents'),
+    },
+    {
+      id: 'help-navigation',
+      label: 'Smooth Zoom, Pan & Slide Browser',
+      onSelect: () => onOpenHelp?.('navigation'),
+    },
+    {
+      id: 'help-multipane',
+      label: 'Multi-Pane Comparison (1×2 / 2×2 & Sync)',
+      onSelect: () => onOpenHelp?.('multipane'),
+    },
+    {
+      id: 'help-annotations',
+      label: 'Annotations, 5 Medical Layers & Eraser',
+      onSelect: () => onOpenHelp?.('annotations'),
+    },
+    {
+      id: 'help-video',
+      label: 'Medical Video Cine, Movable Bar & Gestures',
+      onSelect: () => onOpenHelp?.('video'),
+    },
+    {
+      id: 'help-dicom',
+      label: 'DICOM Series, W/L, Measurements & 3D MPR',
+      onSelect: () => onOpenHelp?.('dicom'),
+    },
+    {
+      id: 'help-smartboard',
+      label: 'Smart Board Modes, Presenter & Audience',
+      onSelect: () => onOpenHelp?.('smartboard'),
+    },
+    { id: 'help-div1', label: '', divider: true },
+    ...(onOpenShortcuts
+      ? [{ id: 'help-keys', label: 'Keyboard Shortcuts & Gestures', shortcut: '?', onSelect: onOpenShortcuts }]
+      : []),
+    {
+      id: 'help-videos',
+      label: 'Demo Videos & Interactive Tours',
+      onSelect: () => onOpenHelp?.('videos-roadmap'),
+    },
+  ];
+
   return (
     <header
       className="no-print"
@@ -464,7 +534,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Mode Switcher */}
-        <div className="sf-no-drag sf-segmented" role="group" aria-label="Workspace mode">
+        <div className="sf-no-drag sf-segmented" role="group" aria-label="Workspace mode" data-tour-id="tour-mode-switcher">
           {(
             [
               { id: 'reading', label: 'Reading' },
@@ -486,7 +556,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <div className="sf-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <button type="button" className="sf-btn sf-icon-btn" onClick={onOpenDisplays} title="Display Manager (Laptop + Smart Board + Projector)">
+          <button
+            type="button"
+            className="sf-btn sf-icon-btn"
+            data-tour-id="tour-display-manager"
+            onClick={onOpenDisplays}
+            title="Display Manager (Laptop + Smart Board + Projector)"
+          >
             <Monitor size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
           {onToggleShortcutHints && (
@@ -508,6 +584,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               className="sf-btn"
+              data-tour-id="tour-case-btn"
               aria-pressed={teachingCaseOpen}
               onClick={onToggleTeachingCase}
               title="Toggle Clinical Teaching Case Organizer"
@@ -529,6 +606,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               className="sf-btn sf-icon-btn"
+              data-tour-id="tour-slide-browser"
               onClick={onOpenSlideBrowser}
               title="Full-Screen Slide Browser (Shift+G)"
               aria-label="Open Full-Screen Slide Browser"
@@ -540,6 +618,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               className="sf-btn sf-icon-btn"
+              data-tour-id="tour-search-btn"
               onClick={onOpenSearch}
               title={`Find in Presentation (${formatMenuShortcut({ mod: true, key: 'F' })})`}
               aria-label="Find in presentation"
@@ -557,6 +636,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
+          {onOpenHelp && (
+            <button
+              type="button"
+              className="sf-btn"
+              data-tour-id="tour-help-button"
+              style={{ minHeight: 26, padding: '0 8px', fontSize: 11.5, gap: 4, display: 'inline-flex', alignItems: 'center' }}
+              onClick={() => onOpenHelp('onboarding')}
+              title="Help & Onboarding Center (F1)"
+              aria-label="Open Help and Onboarding Center"
+            >
+              <HelpCircle size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Help</span>
+            </button>
+          )}
           <button
             type="button"
             className="sf-btn sf-icon-btn"
@@ -565,7 +658,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <SunMoon size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
-          <button type="button" className="sf-btn sf-icon-btn" onClick={onOpenSettings} title="Settings">
+          <button type="button" className="sf-btn sf-icon-btn" data-tour-id="tour-settings-btn" onClick={onOpenSettings} title="Settings">
             <Settings size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
@@ -588,7 +681,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       >
         {mode !== 'presenter' && (
           <>
-        <DropdownMenu label="File" items={fileMenuItems} />
+        <span data-tour-id="tour-file-menu" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <DropdownMenu label="File" items={fileMenuItems} />
+        </span>
         {mode === 'edit' && (
           <>
             <DropdownMenu label="Insert" items={insertMenuItems} />
@@ -596,17 +691,20 @@ export const TopBar: React.FC<TopBarProps> = ({
             <DropdownMenu label="Arrange" items={arrangeMenuItems} />
           </>
         )}
-        <DropdownMenu label="View" items={viewMenuItems} />
+        <span data-tour-id="tour-view-menu" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <DropdownMenu label="View" items={viewMenuItems} />
+        </span>
+        {onOpenHelp && <DropdownMenu label="Help" items={helpMenuItems} />}
 
         <span role="separator" aria-orientation="vertical" className="sf-divider-v" />
 
         <button type="button" className="sf-btn sf-icon-btn" onClick={onNewDeck} title="New Presentation">
           <FilePlus size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
-        <button type="button" className="sf-btn sf-icon-btn" onClick={onOpenFile} title="Open PPTX, PPSX, PPTM, PPT, or PDF">
+        <button type="button" className="sf-btn sf-icon-btn" data-tour-id="tour-open-file" onClick={onOpenFile} title="Open PPTX, PPSX, PPTM, PPT, or PDF">
           <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
-        <button type="button" className="sf-btn sf-icon-btn" onClick={onOpenExport} title="Export PDF / PNG / JPEG">
+        <button type="button" className="sf-btn sf-icon-btn" data-tour-id="tour-export-btn" onClick={onOpenExport} title="Export PDF / PNG / JPEG">
           <Download size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button type="button" className="sf-btn sf-icon-btn" onClick={onPrint} title="Print Presentation">
@@ -617,6 +715,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             className="sf-btn"
+            data-tour-id="tour-full-canvas"
             aria-pressed={panelsHidden}
             onClick={onTogglePanelsHidden}
             title="Toggle Full-Screen Canvas / Hide Sidebars (F)"
@@ -629,6 +728,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             className="sf-btn"
+            data-tour-id="tour-split-view"
             aria-pressed={splitViewActive}
             onClick={onToggleSplitView}
             title="Toggle 1x2 Split View"
@@ -671,6 +771,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 className="sf-btn"
+                data-tour-id="tour-tools-toggle"
                 aria-pressed={toolbarVisible}
                 onClick={onToggleToolbarVisible}
                 title="Show / Hide Floating Tools Dock (T)"
@@ -679,7 +780,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span>Tools</span>
               </button>
             )}
-            <button type="button" className="sf-btn sf-btn-primary" onClick={() => onChangeMode('presenter')}>
+            <button type="button" className="sf-btn sf-btn-primary" data-tour-id="tour-start-presenter" onClick={() => onChangeMode('presenter')}>
               <Play size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>Start Presenter</span>
             </button>

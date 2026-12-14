@@ -1,4 +1,82 @@
 import JSZip from 'jszip';
+
+export const PPTX_LIMITS = {
+  MAX_SLIDES: 1000,
+  MAX_XML_ENTRY_BYTES: 16 * 1024 * 1024, // 16 MiB
+  MAX_IMAGE_ENTRY_BYTES: 48 * 1024 * 1024, // 48 MiB
+  MAX_MEDIA_ENTRY_BYTES: 80 * 1024 * 1024, // 80 MiB
+  MAX_CUMULATIVE_BYTES: 450 * 1024 * 1024, // 450 MiB
+} as const;
+
+interface ZipExtractionBudget {
+  cumulativeBytes: number;
+  maxCumulativeBytes: number;
+}
+
+const zipBudgets = new WeakMap<JSZip, ZipExtractionBudget>();
+const utf8Decoder = new TextDecoder('utf-8');
+
+function initZipBudget(zip: JSZip, maxCumulativeBytes = PPTX_LIMITS.MAX_CUMULATIVE_BYTES): ZipExtractionBudget {
+  const budget: ZipExtractionBudget = { cumulativeBytes: 0, maxCumulativeBytes };
+  zipBudgets.set(zip, budget);
+  return budget;
+}
+
+function getZipBudget(zip: JSZip): ZipExtractionBudget {
+  let b = zipBudgets.get(zip);
+  if (!b) {
+    b = initZipBudget(zip);
+  }
+  return b;
+}
+
+async function readZipEntryBytesBounded(
+  zip: JSZip,
+  entry: JSZip.JSZipObject,
+  maxEntryBytes: number,
+  label: string
+): Promise<Uint8Array> {
+  const budget = getZipBudget(zip);
+  const rawHeaderSize = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data?.uncompressedSize;
+  if (typeof rawHeaderSize === 'number' && Number.isFinite(rawHeaderSize) && rawHeaderSize >= 0) {
+    if (rawHeaderSize > maxEntryBytes) {
+      throw new Error(`PPTX entry "${label}" exceeds maximum size (${maxEntryBytes} bytes).`);
+    }
+    if (budget.cumulativeBytes + rawHeaderSize > budget.maxCumulativeBytes) {
+      throw new Error(`PPTX decompressed archive exceeds maximum cumulative size (${budget.maxCumulativeBytes} bytes).`);
+    }
+  }
+  const bytes = await entry.async('uint8array');
+  if (bytes.byteLength > maxEntryBytes) {
+    throw new Error(`PPTX entry "${label}" exceeds maximum size (${maxEntryBytes} bytes).`);
+  }
+  if (budget.cumulativeBytes + bytes.byteLength > budget.maxCumulativeBytes) {
+    throw new Error(`PPTX decompressed archive exceeds maximum cumulative size (${budget.maxCumulativeBytes} bytes).`);
+  }
+  budget.cumulativeBytes += bytes.byteLength;
+  return bytes;
+}
+
+async function readZipXmlBounded(
+  zip: JSZip,
+  entry: JSZip.JSZipObject,
+  label: string
+): Promise<string> {
+  const bytes = await readZipEntryBytesBounded(zip, entry, PPTX_LIMITS.MAX_XML_ENTRY_BYTES, label);
+  return utf8Decoder.decode(bytes);
+}
+
+function encodeUint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
 import {
   createDefaultTheme,
   createEmptyTextStyle,
@@ -126,7 +204,7 @@ async function parseRelEntries(zip: JSZip, partPath: string): Promise<PptxRelEnt
   const entry = zip.file(relsPath);
   const list: PptxRelEntry[] = [];
   if (!entry) return list;
-  const xml = parseXml(await entry.async('string'));
+  const xml = parseXml(await readZipXmlBounded(zip, entry, relsPath));
   for (const rel of findDescendants(xml, 'Relationship')) {
     const id = getAttr(rel, 'Id');
     const type = getAttr(rel, 'Type') ?? '';
@@ -175,7 +253,7 @@ async function parseTheme(zip: JSZip): Promise<ThemeParseResult> {
   let minorCsFont = 'Tahoma';
   const themeFile = zip.file('ppt/theme/theme1.xml');
   if (!themeFile) return { theme, majorCsFont, minorCsFont };
-  const xml = parseXml(await themeFile.async('string'));
+  const xml = parseXml(await readZipXmlBounded(zip, themeFile, 'ppt/theme/theme1.xml'));
   const clrScheme = findFirstDescendant(xml, 'clrScheme');
   if (clrScheme) {
     const name = getAttr(clrScheme, 'name');
@@ -976,7 +1054,8 @@ async function ensureImageAsset(
   if (!file) return null;
   const ext = mediaPath.split('.').pop()?.toLowerCase() ?? 'png';
   const mimeType = MIME_BY_EXT[ext] ?? 'image/png';
-  const base64 = await file.async('base64');
+  const bytes = await readZipEntryBytesBounded(zip, file, PPTX_LIMITS.MAX_IMAGE_ENTRY_BYTES, mediaPath);
+  const base64 = encodeUint8ToBase64(bytes);
   const assetId = makeId('asset');
   assets[assetId] = {
     id: assetId,
@@ -988,7 +1067,7 @@ async function ensureImageAsset(
   return { assetId, mimeType };
 }
 
-const MAX_EMBEDDED_MEDIA_BYTES = 80 * 1024 * 1024;
+const MAX_EMBEDDED_MEDIA_BYTES = PPTX_LIMITS.MAX_MEDIA_ENTRY_BYTES;
 
 async function ensureBinaryMediaAsset(
   zip: JSZip,
@@ -1005,16 +1084,11 @@ async function ensureBinaryMediaAsset(
   }
   const file = zip.file(mediaPath);
   if (!file) return null;
-  const bytes = await file.async('uint8array');
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_EMBEDDED_MEDIA_BYTES) {
+  const bytes = await readZipEntryBytesBounded(zip, file, MAX_EMBEDDED_MEDIA_BYTES, mediaPath);
+  if (bytes.byteLength === 0) {
     return null;
   }
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  const base64 = typeof Buffer !== 'undefined' ? Buffer.from(bytes).toString('base64') : btoa(bin);
+  const base64 = encodeUint8ToBase64(bytes);
   const assetId = makeId('medasset');
   assets[assetId] = {
     id: assetId,
@@ -1029,7 +1103,7 @@ async function ensureBinaryMediaAsset(
 async function parseChartXml(zip: JSZip, chartPath: string, theme: PresentationTheme): Promise<Omit<ChartElement, keyof import('@shared/documentModel').BaseElement | 'type'> | null> {
   const file = zip.file(chartPath);
   if (!file) return null;
-  const xml = parseXml(await file.async('string'));
+  const xml = parseXml(await readZipXmlBounded(zip, file, chartPath));
   const plotArea = findFirstDescendant(xml, 'plotArea');
   if (!plotArea) return null;
 
@@ -1107,7 +1181,7 @@ async function parseChartXml(zip: JSZip, chartPath: string, theme: PresentationT
 async function parseSmartArtXml(zip: JSZip, dataPath: string, theme: PresentationTheme): Promise<{ layoutName: string; nodes: SmartArtElement['nodes'] }> {
   const file = zip.file(dataPath);
   if (!file) return { layoutName: 'SmartArt Diagram', nodes: [] };
-  const xml = parseXml(await file.async('string'));
+  const xml = parseXml(await readZipXmlBounded(zip, file, dataPath));
   const nodes: SmartArtElement['nodes'] = [];
   const pts = findDescendants(xml, 'pt');
   const palette = [theme.colors.accent1, theme.colors.accent2, theme.colors.accent3, theme.colors.accent4];
@@ -1792,10 +1866,11 @@ async function parseBackground(
 
 export async function parsePptxBuffer(
   bytes: Uint8Array | ArrayBuffer,
-  options?: { filePath?: string; fileName?: string; extension?: string }
+  options?: { filePath?: string; fileName?: string; extension?: string; maxCumulativeBytes?: number }
 ): Promise<SlideFlowDocument> {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const zip = await JSZip.loadAsync(u8);
+  initZipBudget(zip, options?.maxCumulativeBytes ?? PPTX_LIMITS.MAX_CUMULATIVE_BYTES);
   const ext = (options?.extension ?? 'pptx').toLowerCase();
   const sourceFormat: SourceFormat = ext === 'pptm' ? 'pptm' : ext === 'ppsx' ? 'ppsx' : 'pptx';
   const hasMacros = sourceFormat === 'pptm' || Boolean(zip.file('ppt/vbaProject.bin'));
@@ -1811,7 +1886,8 @@ export async function parsePptxBuffer(
 
   const themeCtx = await parseTheme(zip);
   const { theme } = themeCtx;
-  const presXmlText = await zip.file('ppt/presentation.xml')?.async('string');
+  const presEntry = zip.file('ppt/presentation.xml');
+  const presXmlText = presEntry ? await readZipXmlBounded(zip, presEntry, 'ppt/presentation.xml') : null;
   if (!presXmlText) {
     throw new Error('Invalid PowerPoint package: missing ppt/presentation.xml');
   }
@@ -1845,6 +1921,9 @@ export async function parsePptxBuffer(
 
   const sldIdLst = findFirstDescendant(presXml, 'sldIdLst');
   const sldIds = sldIdLst ? getChildElements(sldIdLst, 'sldId') : [];
+  if (sldIds.length > PPTX_LIMITS.MAX_SLIDES) {
+    throw new Error(`Presentation exceeds maximum supported slide count (${PPTX_LIMITS.MAX_SLIDES}).`);
+  }
 
   for (let i = 0; i < sldIds.length; i++) {
     const sldIdNode = sldIds[i];
@@ -1865,7 +1944,7 @@ export async function parsePptxBuffer(
     const slideFile = slidePath ? zip.file(slidePath) : null;
     if (!slideFile || !slidePath) continue;
 
-    const rawSlideXml = await slideFile.async('string');
+    const rawSlideXml = await readZipXmlBounded(zip, slideFile, slidePath);
     const slideXml = parseXml(rawSlideXml);
     const slideRelEntries = await parseRelEntries(zip, slidePath);
     const slideRels = await parseRels(zip, slidePath, slideRelEntries);
@@ -1878,14 +1957,14 @@ export async function parsePptxBuffer(
     if (layoutRelPath && zip.file(layoutRelPath)) {
       let cachedLayout = layoutCache.get(layoutRelPath);
       if (!cachedLayout) {
-        const layoutXml = parseXml(await zip.file(layoutRelPath)!.async('string'));
+        const layoutXml = parseXml(await readZipXmlBounded(zip, zip.file(layoutRelPath)!, layoutRelPath));
         const layoutRels = await parseRels(zip, layoutRelPath);
         const masterRelPath = Object.values(layoutRels).find((p) => p.includes('slideMasters/'));
         let parentMasterClrMap = defaultClrMap;
 
         if (masterRelPath && zip.file(masterRelPath)) {
           if (!masterCache.has(masterRelPath)) {
-            const masterXml = parseXml(await zip.file(masterRelPath)!.async('string'));
+            const masterXml = parseXml(await readZipXmlBounded(zip, zip.file(masterRelPath)!, masterRelPath));
             const masterRels = await parseRels(zip, masterRelPath);
             const masterClrMap = parseOoxmlColorMap(findFirstDescendant(masterXml, 'clrMap'), defaultClrMap);
             const txStyles = findFirstDescendant(masterXml, 'txStyles');
@@ -1950,7 +2029,7 @@ export async function parsePptxBuffer(
     let notes = '';
     const notesRelPath = Object.values(slideRels).find((p) => p.includes('notesSlides/'));
     if (notesRelPath && zip.file(notesRelPath)) {
-      const notesXml = parseXml(await zip.file(notesRelPath)!.async('string'));
+      const notesXml = parseXml(await readZipXmlBounded(zip, zip.file(notesRelPath)!, notesRelPath));
       const noteTexts: string[] = [];
       for (const sp of findDescendants(notesXml, 'sp')) {
         const ph = findFirstDescendant(sp, 'ph');

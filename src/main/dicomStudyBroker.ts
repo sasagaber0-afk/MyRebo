@@ -364,6 +364,14 @@ export class DicomStudyBroker {
     return { ok: true, record };
   }
 
+  public getDiskStudyRoot(studyToken: string, ownerWindowId: number): string | null {
+    const rec = this.studies.get(studyToken);
+    if (!rec || rec.kind !== 'disk-backed' || rec.ownerWindowId !== ownerWindowId) {
+      return null;
+    }
+    return rec.realRoot;
+  }
+
   private validateDiskEntryOnRead(
     record: DiskBackedStudyRecord,
     canonicalPath: string,
@@ -825,9 +833,11 @@ export class DicomStudyBroker {
     studyToken?: string;
     belowSyncGeneration?: number;
     ownerWindowId?: number;
+    excludeStudyTokens?: ReadonlySet<string>;
   }): number {
     let cancelled = 0;
     for (const [reqId, pending] of [...this.pendingRelayReads.entries()]) {
+      if (filter?.excludeStudyTokens?.has(pending.studyToken)) continue;
       const matchStudy = !filter?.studyToken || pending.studyToken === filter.studyToken;
       const matchGen =
         filter?.belowSyncGeneration === undefined || pending.syncGeneration < filter.belowSyncGeneration;
@@ -846,6 +856,7 @@ export class DicomStudyBroker {
       }
     }
     for (const [reqId, pending] of [...this.pendingRelayChecks.entries()]) {
+      if (filter?.excludeStudyTokens?.has(pending.studyToken)) continue;
       const matchStudy = !filter?.studyToken || pending.studyToken === filter.studyToken;
       const matchGen =
         filter?.belowSyncGeneration === undefined || pending.syncGeneration < filter.belowSyncGeneration;

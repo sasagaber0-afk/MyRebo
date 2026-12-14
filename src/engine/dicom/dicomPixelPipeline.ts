@@ -130,6 +130,45 @@ export function computeDicomVoiLutParams(
   };
 }
 
+export function extractDicomPixelsFromRgba(
+  rgba: Uint8ClampedArray | Uint8Array,
+  pixelCount: number,
+  samplesPerPixelHint?: number
+): { pixels: Uint8Array; samplesPerPixel: 1 | 3 } {
+  const safeCount = Math.max(0, Math.min(pixelCount, Math.floor(rgba.length / 4)));
+  let isGrayscale = samplesPerPixelHint === 1;
+  if (!isGrayscale) {
+    isGrayscale = true;
+    for (let i = 0; i < safeCount; i++) {
+      const o = i * 4;
+      if (rgba[o] !== rgba[o + 1] || rgba[o] !== rgba[o + 2]) {
+        isGrayscale = false;
+        break;
+      }
+    }
+  }
+  if (isGrayscale) {
+    const out = new Uint8Array(safeCount);
+    for (let i = 0; i < safeCount; i++) {
+      const o = i * 4;
+      out[i] =
+        rgba[o] === rgba[o + 1] && rgba[o] === rgba[o + 2]
+          ? rgba[o]
+          : Math.round(0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2]);
+    }
+    return { pixels: out, samplesPerPixel: 1 };
+  }
+  const out = new Uint8Array(safeCount * 3);
+  for (let i = 0; i < safeCount; i++) {
+    const o = i * 4;
+    const p = i * 3;
+    out[p] = rgba[o];
+    out[p + 1] = rgba[o + 1];
+    out[p + 2] = rgba[o + 2];
+  }
+  return { pixels: out, samplesPerPixel: 3 };
+}
+
 export function renderDicomSliceToRgba(
   slice: Pick<ParsedDicomFrame, 'meta' | 'pixels'>,
   wl?: DicomWindowLevel | null
@@ -612,7 +651,11 @@ export class DicomSliceStore {
     }
   }
 
-  public indexDocumentSlicesWithoutDecoding(docId: string, frames: ParsedDicomFrame[]): void {
+  public indexDocumentSlicesWithoutDecoding(
+    docId: string,
+    frames: ParsedDicomFrame[],
+    options?: { evictedCount?: number }
+  ): void {
     if (!this.docAbortControllers.has(docId)) {
       this.docAbortControllers.set(docId, new AbortController());
     }
@@ -621,6 +664,9 @@ export class DicomSliceStore {
     }
     for (const frame of frames) {
       this.indexSliceSource(docId, frame);
+    }
+    if (options?.evictedCount && options.evictedCount > 0) {
+      this.evictionCount += options.evictedCount;
     }
   }
 
