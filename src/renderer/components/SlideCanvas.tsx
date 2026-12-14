@@ -30,8 +30,10 @@ import {
 import {
   computeAutoWindowLevel,
   dicomRuntimeStore,
+  extractDicomPixelsFromRgba,
   renderDicomSliceToRgba,
 } from '@engine/dicom/dicomPixelPipeline';
+import type { DicomSliceMeta } from '@shared/dicomModel';
 import {
   MediaOverlayPlayerSurface,
   MediaOverlayTransport,
@@ -60,7 +62,7 @@ import {
 } from '@shared/ipc';
 import { computeWheelZoomFactor } from '@shared/platform';
 import { computeSliceScrubSteps, resolveSmartBoardPointerBehavior } from '@shared/smartBoardTouch';
-import { computeDicomRoiStats } from '@shared/clinicalTools';
+import { computeDicomRoiStats, resolveSlideMmPerPt } from '@shared/clinicalTools';
 import { AnnotationStore, computeDistancePt, createAnnotationItem, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import {
   applyHandleResizeToBBox,
@@ -491,6 +493,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const pdfRenderSerialRef = useRef(0);
   const dicomOffscreenRef = useRef<HTMLCanvasElement | null>(null);
   const dicomBitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
+  const dicomJpegPixelsCacheRef = useRef<Map<string, { meta: DicomSliceMeta; pixels: Uint8Array }>>(new Map());
   const dicomBitmapPendingRef = useRef<Set<string>>(new Set());
   const [dicomBitmapTick, setDicomBitmapTick] = useState(0);
   const pointerMoveUiRafRef = useRef<number | null>(null);
@@ -852,17 +855,21 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           pctx.fillRect(dx, dy, dw, dh);
 
           const sliceEntry = dicomRuntimeStore.getSlice(inp.doc.id, inp.slide.dicomMeta.sliceKey);
-          if (sliceEntry?.pixels) {
-            const cols = Math.max(1, sliceEntry.meta.columns);
-            const rows = Math.max(1, sliceEntry.meta.rows);
+          const bKey = sliceEntry ? `${inp.doc.id}::${sliceEntry.sliceKey}` : '';
+          const jpegRaster = !sliceEntry?.pixels && bKey ? dicomJpegPixelsCacheRef.current.get(bKey) : undefined;
+          const renderPixels = sliceEntry?.pixels ?? jpegRaster?.pixels;
+          const renderMeta = jpegRaster?.meta ?? sliceEntry?.meta;
+          if (renderPixels && renderMeta) {
+            const cols = Math.max(1, renderMeta.columns);
+            const rows = Math.max(1, renderMeta.rows);
             const effWl =
               !inp.dicomWindowLevel || inp.dicomWindowLevel.windowWidth <= 0
                 ? {
-                    ...computeAutoWindowLevel(sliceEntry.pixels, sliceEntry.meta),
+                    ...computeAutoWindowLevel(renderPixels, renderMeta),
                     invert: Boolean(inp.dicomWindowLevel?.invert),
                   }
                 : inp.dicomWindowLevel;
-            const rgba = renderDicomSliceToRgba(sliceEntry, effWl);
+            const rgba = renderDicomSliceToRgba({ meta: renderMeta, pixels: renderPixels }, effWl);
             const off = dicomOffscreenRef.current ?? document.createElement('canvas');
             dicomOffscreenRef.current = off;
             if (off.width !== cols || off.height !== rows) {
@@ -878,26 +885,73 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               pctx.drawImage(off, dx, dy, dw, dh);
             }
           } else if (sliceEntry?.encodedFrameBytes && sliceEntry.encodedFrameBytes.byteLength > 0) {
-            const bKey = `${inp.doc.id}::${sliceEntry.sliceKey}`;
             const cachedBmp = dicomBitmapCacheRef.current.get(bKey);
             if (cachedBmp) {
               pctx.imageSmoothingEnabled = true;
               pctx.drawImage(cachedBmp, dx, dy, dw, dh);
             } else if (!dicomBitmapPendingRef.current.has(bKey) && typeof createImageBitmap === 'function') {
               dicomBitmapPendingRef.current.add(bKey);
+              const targetMeta = sliceEntry.meta;
               const blob = new Blob([sliceEntry.encodedFrameBytes as unknown as BlobPart], {
                 type: sliceEntry.encodedMimeType || 'image/jpeg',
               });
               void createImageBitmap(blob)
                 .then((bmp) => {
-                  dicomBitmapCacheRef.current.set(bKey, bmp);
-                  const MAX_DICOM_BITMAP_CACHE = 32;
-                  while (dicomBitmapCacheRef.current.size > MAX_DICOM_BITMAP_CACHE) {
-                    const oldestKey = dicomBitmapCacheRef.current.keys().next().value;
-                    if (!oldestKey) break;
-                    const evicted = dicomBitmapCacheRef.current.get(oldestKey);
-                    dicomBitmapCacheRef.current.delete(oldestKey);
-                    evicted?.close?.();
+                  // Rasterize JPEG Baseline frame into pixel array so Window/Level, Presets & Invert apply uniformly
+                  let extracted: { pixels: Uint8Array; samplesPerPixel: 1 | 3 } | null = null;
+                  const scratch = document.createElement('canvas');
+                  scratch.width = Math.max(1, targetMeta.columns || bmp.width);
+                  scratch.height = Math.max(1, targetMeta.rows || bmp.height);
+                  try {
+                    const sctx = scratch.getContext('2d');
+                    if (sctx) {
+                      sctx.drawImage(bmp, 0, 0, scratch.width, scratch.height);
+                      const imgData = sctx.getImageData(0, 0, scratch.width, scratch.height);
+                      extracted = extractDicomPixelsFromRgba(
+                        imgData.data,
+                        scratch.width * scratch.height,
+                        targetMeta.samplesPerPixel
+                      );
+                    }
+                  } catch {
+                    extracted = null;
+                  } finally {
+                    scratch.width = 0;
+                    scratch.height = 0;
+                  }
+
+                  if (extracted) {
+                    const updatedMeta: DicomSliceMeta = {
+                      ...targetMeta,
+                      columns: Math.max(1, targetMeta.columns || bmp.width),
+                      rows: Math.max(1, targetMeta.rows || bmp.height),
+                      samplesPerPixel: extracted.samplesPerPixel,
+                      photometricInterpretation:
+                        extracted.samplesPerPixel === 1
+                          ? targetMeta.photometricInterpretation || 'MONOCHROME2'
+                          : 'RGB',
+                    };
+                    dicomJpegPixelsCacheRef.current.set(bKey, {
+                      meta: updatedMeta,
+                      pixels: extracted.pixels,
+                    });
+                    const MAX_JPEG_RASTER_CACHE = 32;
+                    while (dicomJpegPixelsCacheRef.current.size > MAX_JPEG_RASTER_CACHE) {
+                      const oldest = dicomJpegPixelsCacheRef.current.keys().next().value;
+                      if (!oldest) break;
+                      dicomJpegPixelsCacheRef.current.delete(oldest);
+                    }
+                    bmp.close?.();
+                  } else {
+                    dicomBitmapCacheRef.current.set(bKey, bmp);
+                    const MAX_DICOM_BITMAP_CACHE = 32;
+                    while (dicomBitmapCacheRef.current.size > MAX_DICOM_BITMAP_CACHE) {
+                      const oldestKey = dicomBitmapCacheRef.current.keys().next().value;
+                      if (!oldestKey) break;
+                      const evicted = dicomBitmapCacheRef.current.get(oldestKey);
+                      dicomBitmapCacheRef.current.delete(oldestKey);
+                      evicted?.close?.();
+                    }
                   }
                   dicomBitmapPendingRef.current.delete(bKey);
                   setDicomBitmapTick((t) => t + 1);
@@ -1152,6 +1206,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         bmp?.close?.();
       }
       dicomBitmapCacheRef.current.clear();
+      dicomJpegPixelsCacheRef.current.clear();
       dicomBitmapPendingRef.current.clear();
     };
   }, []);
@@ -1163,6 +1218,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (!k.startsWith(prefix)) {
         dicomBitmapCacheRef.current.delete(k);
         bmp?.close?.();
+      }
+    }
+    for (const k of [...dicomJpegPixelsCacheRef.current.keys()]) {
+      if (!k.startsWith(prefix)) {
+        dicomJpegPixelsCacheRef.current.delete(k);
       }
     }
   }, [doc.id]);
@@ -1354,6 +1414,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         bmp.close?.();
       }
       dicomBitmapCacheRef.current.clear();
+      dicomJpegPixelsCacheRef.current.clear();
       dicomBitmapPendingRef.current.clear();
     };
   }, []);
@@ -1729,15 +1790,22 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         setLiveAnnotation(null);
         if (finalPts.length >= 3) {
           const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+          const effMmPerPt =
+            annotationSettings.mmPerPt ??
+            (doc.sourceFormat === 'dicom' && slide.dicomMeta ? resolveSlideMmPerPt(doc, slide) : null);
+          const effSettings =
+            annotationSettings.mmPerPt === effMmPerPt
+              ? annotationSettings
+              : { ...annotationSettings, mmPerPt: effMmPerPt };
           const roiStats = computeDicomRoiStats({
             kind: 'roiPolygon',
             points: finalPts,
             slideWidth: doc.slideWidth,
             slideHeight: doc.slideHeight,
-            mmPerPt: annotationSettings.mmPerPt,
+            mmPerPt: effMmPerPt,
             slice,
           });
-          const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, finalPts, undefined, {
+          const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', effSettings, finalPts, undefined, {
             roiStats,
           });
           let committed = true;
@@ -1777,7 +1845,24 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onLiveViewportChangeRef.current?.(nextVp);
       scheduleFrame(false);
     },
-    [mode, readOnly, controlsModes?.smartBoard.quickOverlayEnabled, getLocalScreenCoords, renderer, slide, onSelectElements, onViewportChange, doc.slideWidth, doc.slideHeight, scheduleFrame]
+    [
+      mode,
+      readOnly,
+      controlsModes?.smartBoard.quickOverlayEnabled,
+      getLocalScreenCoords,
+      renderer,
+      slide,
+      doc,
+      effectiveSlideId,
+      annotationSettings,
+      annotationStore,
+      onAnnotationsChanged,
+      onBlockedLockedLayer,
+      onAnnotationAdded,
+      onSelectElements,
+      onViewportChange,
+      scheduleFrame,
+    ]
   );
 
   const handlePointerDown = useCallback(
@@ -1857,6 +1942,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           return;
         }
         activeTouchesRef.current.set(e.pointerId, screen);
+        safeSetPointerCapture(e.currentTarget, e.pointerId);
         if (gestureRecognizerRef.current.getActiveTouchCount() >= 2) {
           dragRef.current = { kind: 'none' };
           liveQuickStrokeRef.current = null;
@@ -2093,6 +2179,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           effectiveTool === 'text' ||
           effectiveTool === 'pin' ||
           effectiveTool === 'angle' ||
+          effectiveTool === 'cobbAngle' ||
           effectiveTool === 'pen' ||
           effectiveTool === 'highlighter' ||
           effectiveTool === 'line' ||
@@ -2102,6 +2189,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           effectiveTool === 'focusCircle' ||
           effectiveTool === 'focusRect' ||
           effectiveTool === 'focusFreehand' ||
+          effectiveTool === 'roiEllipse' ||
+          effectiveTool === 'roiPolygon' ||
           effectiveTool === 'ruler';
         if (
           isDrawStartTool &&
@@ -2194,15 +2283,22 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             setLiveAnnotation(null);
             if (annotationSettings) {
               const slice = slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null;
+              const effMmPerPt =
+                annotationSettings.mmPerPt ??
+                (doc.sourceFormat === 'dicom' && slide.dicomMeta ? resolveSlideMmPerPt(doc, slide) : null);
+              const effSettings =
+                annotationSettings.mmPerPt === effMmPerPt
+                  ? annotationSettings
+                  : { ...annotationSettings, mmPerPt: effMmPerPt };
               const roiStats = computeDicomRoiStats({
                 kind: 'roiPolygon',
                 points: draft,
                 slideWidth: doc.slideWidth,
                 slideHeight: doc.slideHeight,
-                mmPerPt: annotationSettings.mmPerPt,
+                mmPerPt: effMmPerPt,
                 slice,
               });
-              const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', annotationSettings, draft, undefined, {
+              const item = createAnnotationItem(effectiveSlideId, 'roiPolygon', effSettings, draft, undefined, {
                 roiStats,
               });
               let committed = true;
@@ -2957,6 +3053,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             shouldCommit = d.points.length >= 2 && (maxX - minX > 6 || maxY - minY > 6);
           }
           if (shouldCommit) {
+            const effMmPerPt =
+              annotationSettings.mmPerPt ??
+              (doc.sourceFormat === 'dicom' && slide.dicomMeta ? resolveSlideMmPerPt(doc, slide) : null);
+            const effSettings =
+              annotationSettings.mmPerPt === effMmPerPt
+                ? annotationSettings
+                : { ...annotationSettings, mmPerPt: effMmPerPt };
             const roiStats =
               d.kindName === 'roiEllipse'
                 ? computeDicomRoiStats({
@@ -2964,14 +3067,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     points: d.points,
                     slideWidth: doc.slideWidth,
                     slideHeight: doc.slideHeight,
-                    mmPerPt: annotationSettings.mmPerPt,
+                    mmPerPt: effMmPerPt,
                     slice: slide.dicomMeta ? dicomRuntimeStore.getSlice(doc.id, slide.dicomMeta.sliceKey) : null,
                   })
                 : undefined;
             const item = createAnnotationItem(
               gestureScopeKeyRef.current,
               d.kindName,
-              annotationSettings,
+              effSettings,
               d.points,
               undefined,
               roiStats ? { roiStats } : undefined
@@ -3212,10 +3315,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancelOrLostCapture}
       onLostPointerCapture={handlePointerCancelOrLostCapture}
-      onPointerLeave={() => {
+      onPointerLeave={(e) => {
         cancelPendingPointerUiFlush();
         setEraserHoverPt(null);
-        gestureRecognizerRef.current.resetAll();
+        if (e.pointerType !== 'touch' && activeTouchesRef.current.size === 0) {
+          gestureRecognizerRef.current.resetAll();
+        }
         if (annotationSettings?.tool === 'laser' || annotationSettings?.tool === 'spotlight' || annotationSettings?.tool === 'magnifier') {
           onPointerActivity?.(annotationSettings.tool, null);
         }

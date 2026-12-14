@@ -1,15 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DicomAudienceSyncStatus } from '../src/shared/ipc';
 import { createBlankDocument } from '../src/engine/document/documentFactory';
+import { exportSlideToImageBytes, exportSlidesToPdfBytes } from '../src/engine/export/exportEngine';
 import { parseDicomPart10 } from '../src/engine/dicom/dicomParser';
 import { DicomSliceStore } from '../src/engine/dicom/dicomPixelPipeline';
 import { DicomDecodeWorkerPool } from '../src/engine/dicom/dicomWorkerPool';
 import { loadDicomFilesIntoDocument, loadDicomStudyFromSource } from '../src/engine/dicom/dicomSeries';
 import { AudienceDicomSyncController, buildAudienceDicomSyncDescriptor } from '../src/engine/dicom/audienceDicomSync';
 import { getMprVolumeCacheStats, getOrBuildMprVolume, releaseMprVolume, validateSeriesForMpr } from '../src/engine/dicom/mprVolume';
+import { DEFAULT_PANE_SYNC_OPTIONS } from '../src/shared/multiPane';
 import { DicomStudyBroker } from '../src/main/dicomStudyBroker';
 import { MultiDisplaySyncCoordinator } from '../src/main/syncCoordinator';
 import {
@@ -1381,6 +1383,303 @@ describe('DICOM Scalability, Cache Restoration, & Authorized Audience Streaming 
       if (origWorker === undefined) delete (globalThis as any).Worker;
       else (globalThis as any).Worker = origWorker;
     }
+  });
+
+  it('[BUG-01] preserves Int8Array signed 8-bit DICOM pixels through worker transferable isolation', async () => {
+    const signedBytes = new Uint8Array([0x88, 0xff, 0x00, 0x78]); // Int8: -120, -1, 0, 120
+    const preamble = new Uint8Array(132);
+    preamble.set(enc.encode('DICM'), 128);
+    const dcmBytes = concatBytes([
+      preamble,
+      makeTag(0x0002, 0x0010, 'UI', padEvenAscii('1.2.840.10008.1.2.1', 0x00)),
+      makeTag(0x0008, 0x0018, 'UI', padEvenAscii('1.2.840.99.8.1', 0x00)),
+      makeTag(0x0008, 0x0060, 'CS', padEvenAscii('OT')),
+      makeUsTag(0x0028, 0x0002, 1),
+      makeTag(0x0028, 0x0004, 'CS', padEvenAscii('MONOCHROME2')),
+      makeUsTag(0x0028, 0x0010, 2),
+      makeUsTag(0x0028, 0x0011, 2),
+      makeUsTag(0x0028, 0x0100, 8),
+      makeUsTag(0x0028, 0x0101, 8),
+      makeUsTag(0x0028, 0x0102, 7),
+      makeUsTag(0x0028, 0x0103, 1), // signed 8-bit
+      makeTag(0x7fe0, 0x0010, 'OB', signedBytes),
+    ]);
+
+    const origSelf = (globalThis as any).self;
+    let capturedMsg: any = null;
+    const mockScope: any = {
+      onmessage: null,
+      postMessage(msg: any) {
+        capturedMsg = msg;
+      },
+    };
+    (globalThis as any).self = mockScope;
+    vi.resetModules();
+    try {
+      await import('../src/engine/dicom/dicomDecodeWorker');
+      mockScope.onmessage({
+        data: {
+          type: 'decode',
+          jobId: 1,
+          fileName: 'signed8.dcm',
+          buffer: dcmBytes.buffer.slice(0),
+        },
+      });
+      expect(capturedMsg?.ok).toBe(true);
+      const px = capturedMsg.parsed.frames[0].pixels;
+      expect(px).toBeInstanceOf(Int8Array);
+      expect(Array.from(px)).toEqual([-120, -1, 0, 120]);
+    } finally {
+      if (origSelf === undefined) delete (globalThis as any).self;
+      else (globalThis as any).self = origSelf;
+      vi.resetModules();
+    }
+  });
+
+  it('[BUG-04] exports DICOM slides to image & PDF with rendered pixels instead of blank #020617 backdrop', async () => {
+    const dcmBytes = buildTestDicomCT({
+      sopUid: '1.2.840.99.4.1',
+      instanceNumber: 1,
+      rows: 8,
+      cols: 8,
+      pixelValueBase: 1400, // bright signal
+      rescaleIntercept: -1024,
+      rescaleSlope: 1,
+    });
+    const store = new DicomSliceStore({ maxDecodedBytes: 4 * 1024 * 1024 });
+    const doc = loadDicomFilesIntoDocument([{ fileName: 'export.dcm', bytes: dcmBytes }], {
+      title: 'ExportDICOM',
+      store,
+    });
+    const putImageDataCalls: Uint8ClampedArray[] = [];
+    const origDoc = (globalThis as { document?: unknown }).document;
+    const makeMockCanvas = () => {
+      const c: any = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          setTransform: () => {},
+          save: () => {},
+          restore: () => {},
+          beginPath: () => {},
+          moveTo: () => {},
+          lineTo: () => {},
+          stroke: () => {},
+          fill: () => {},
+          arc: () => {},
+          rect: () => {},
+          clip: () => {},
+          fillRect: () => {},
+          strokeRect: () => {},
+          drawImage: () => {},
+          translate: () => {},
+          rotate: () => {},
+          scale: () => {},
+          fillText: () => {},
+          measureText: (t: string) => ({ width: t.length * 6 }),
+          createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+          putImageData: (imgData: { data: Uint8ClampedArray }) => {
+            putImageDataCalls.push(new Uint8ClampedArray(imgData.data));
+          },
+          font: '',
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          lineCap: 'round',
+          lineJoin: 'round',
+          globalAlpha: 1,
+          filter: 'none',
+        }),
+        toBlob: (cb: (b: Blob | null) => void, type?: string) => {
+          const valid1x1Png = Uint8Array.from(
+            Buffer.from(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0aoAAAAASUVORK5CYII=',
+              'base64'
+            )
+          );
+          cb(new Blob([valid1x1Png], { type: type || 'image/png' }));
+        },
+      };
+      return c;
+    };
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => makeMockCanvas(),
+    };
+    try {
+      const imgBytes = await exportSlideToImageBytes(doc, 0, 'png', 1, undefined, {
+        dicomStore: store,
+        dicomWindowLevel: { windowWidth: 400, windowCenter: 40, invert: false, presetId: 'softTissue' },
+      });
+      expect(imgBytes.byteLength).toBeGreaterThan(0);
+      expect(putImageDataCalls.length).toBeGreaterThan(0);
+      const maxChannel = Math.max(...Array.from(putImageDataCalls[0]));
+      expect(maxChannel).toBeGreaterThan(100);
+
+      const pdfBytes = await exportSlidesToPdfBytes(doc, {
+        slideIndices: [0],
+        scaleFactor: 1,
+        includeAnnotations: false,
+        annotationsBySlide: {},
+        dicomStore: store,
+      });
+      expect(pdfBytes.byteLength).toBeGreaterThan(100);
+    } finally {
+      store.releaseDocument(doc.id);
+      if (origDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = origDoc;
+    }
+  });
+
+  it('[BUG-09] loadDicomStudyFromSource bounds decoded RAM within store budget and restores stripped slices lazily', async () => {
+    const fileMap = new Map<string, Uint8Array>();
+    const manifest: Array<{ fileName: string; sizeBytes: number }> = [];
+    for (let i = 1; i <= 20; i++) {
+      const name = `slice_${String(i).padStart(2, '0')}.dcm`;
+      const dcm = buildTestDicomCT({
+        sopUid: `1.2.840.99.9.${i}`,
+        instanceNumber: i,
+        rows: 16,
+        cols: 16, // 512 bytes/slice -> 20 slices = 10,240 bytes
+        ippZ: i * 2.5,
+        pixelValueBase: 200 + i * 10,
+      });
+      fileMap.set(name, dcm);
+      manifest.push({ fileName: name, sizeBytes: dcm.byteLength });
+    }
+    const tightStore = new DicomSliceStore({ maxDecodedBytes: 4096, maxRawBytes: 32768 });
+    const doc = await loadDicomStudyFromSource({
+      title: 'BoundedLoad',
+      fileManifest: manifest,
+      sourceKind: 'disk-backed',
+      store: tightStore,
+      readFileBytes: async (fileName) => fileMap.get(fileName) ?? null,
+    });
+    expect(doc.slides).toHaveLength(20);
+    const stats = tightStore.getStats();
+    expect(stats.totalBytes).toBeLessThanOrEqual(4096);
+    expect(stats.sliceCount).toBeLessThan(20);
+    expect(stats.indexedSliceCount).toBe(20);
+
+    // Restoring every slide lazily yields exact pixel values
+    const restoredLast = await tightStore.ensureSlice(doc.id, doc.slides[19].dicomMeta!.sliceKey);
+    expect(restoredLast?.pixels?.[0]).toBe(400);
+    tightStore.releaseDocument(doc.id);
+  });
+
+  it('[BUG-06] authorizes secondary multi-pane DICOM study tokens via getActiveDicomSyncForToken while rejecting closed/revoked studies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-dcm-multi-'));
+    tempDirs.push(dir);
+    const primDcm = buildTestDicomCT({ sopUid: '1.2.840.99.6.1', instanceNumber: 1, pixelValueBase: 300 });
+    const secDcm = buildTestDicomCT({ sopUid: '1.2.840.99.6.2', instanceNumber: 1, pixelValueBase: 600 });
+    const realDir = fs.realpathSync(dir);
+    const primPath = path.join(realDir, 'primary.dcm');
+    const secPath = path.join(realDir, 'secondary.dcm');
+    fs.writeFileSync(primPath, primDcm);
+    fs.writeFileSync(secPath, secDcm);
+
+    const broker = new DicomStudyBroker();
+    const primToken = broker.registerDiskStudy({
+      ownerWindowId: 10,
+      realRoot: realDir,
+      files: [{ canonicalPath: primPath, relativePath: 'primary.dcm', sizeBytes: primDcm.byteLength }],
+    });
+    const secToken = broker.registerDiskStudy({
+      ownerWindowId: 10,
+      realRoot: realDir,
+      files: [{ canonicalPath: secPath, relativePath: 'secondary.dcm', sizeBytes: secDcm.byteLength }],
+    });
+
+    const coordinator = new MultiDisplaySyncCoordinator('shared');
+    const primDoc = createBlankDocument('PrimaryCT');
+    primDoc.sourceFormat = 'dicom';
+    const secDoc = createBlankDocument('SecondaryMR');
+    secDoc.sourceFormat = 'dicom';
+
+    const primDesc = {
+      docId: primDoc.id,
+      studyToken: primToken,
+      sourceKind: 'disk-backed' as const,
+      syncGeneration: 1,
+      expectedSliceCount: 1,
+      expectedFileCount: 1,
+      totalBytes: primDcm.byteLength,
+      fileManifest: [{ fileName: 'primary.dcm', sizeBytes: primDcm.byteLength, sliceKeys: ['primary.dcm#0'] }],
+    };
+    const secDesc = {
+      docId: secDoc.id,
+      studyToken: secToken,
+      sourceKind: 'disk-backed' as const,
+      syncGeneration: 2,
+      expectedSliceCount: 1,
+      expectedFileCount: 1,
+      totalBytes: secDcm.byteLength,
+      fileManifest: [{ fileName: 'secondary.dcm', sizeBytes: secDcm.byteLength, sliceKeys: ['secondary.dcm#0'] }],
+    };
+
+    coordinator.processStudioSync({
+      document: primDoc,
+      additionalDocuments: { [secDoc.id]: secDoc },
+      dicomSync: primDesc,
+      additionalDicomSyncs: { [secDoc.id]: secDesc },
+      presenterState: {
+        ...createPresenterState(primDoc.id, 1),
+        multiPane: {
+          layout: '1x2',
+          activePaneId: 'pane-1',
+          splitRatio: 0.5,
+          sync: { ...DEFAULT_PANE_SYNC_OPTIONS },
+          retainedPanes: {},
+          version: 1,
+          panes: [
+            {
+              paneId: 'pane-1',
+              documentId: primDoc.id,
+              slideIndex: 0,
+              slideId: primDoc.slides[0].id,
+              normalizedViewport: { centerSlideX: 480, centerSlideY: 270, relativeZoom: 1 },
+              annotationScopeKey: primDoc.slides[0].id,
+            },
+            {
+              paneId: 'pane-2',
+              documentId: secDoc.id,
+              slideIndex: 0,
+              slideId: secDoc.slides[0].id,
+              normalizedViewport: { centerSlideX: 480, centerSlideY: 270, relativeZoom: 1 },
+              annotationScopeKey: `${secDoc.id}::${secDoc.slides[0].id}`,
+            },
+          ],
+        },
+      },
+    });
+
+    const secRead = await broker.readFile({
+      studyToken: secToken,
+      fileName: 'secondary.dcm',
+      syncGeneration: 2,
+      role: 'audience',
+      senderWebContentsId: 20,
+      getActiveAudienceSync: () => coordinator.getActiveDicomSyncForToken(secToken),
+    });
+    expect(secRead.ok).toBe(true);
+    expect(secRead.bytes?.byteLength).toBe(secDcm.byteLength);
+
+    // Switching back to 1x1 clears additionalDicomSyncs; stale secondary token is rejected
+    coordinator.processStudioSync({
+      presenterState: {
+        ...createPresenterState(primDoc.id, 1),
+        multiPane: null,
+      },
+    });
+    const staleRead = await broker.readFile({
+      studyToken: secToken,
+      fileName: 'secondary.dcm',
+      syncGeneration: 2,
+      role: 'audience',
+      senderWebContentsId: 20,
+      getActiveAudienceSync: () => coordinator.getActiveDicomSyncForToken(secToken),
+    });
+    expect(staleRead.ok).toBe(false);
+    expect(staleRead.code).toBe('STALE_SYNC_GENERATION');
   });
 });
 

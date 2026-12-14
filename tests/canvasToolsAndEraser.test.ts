@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AnnotationStore } from '@engine/annotations/annotationEngine';
 import {
@@ -200,5 +202,62 @@ describe('Task D — Partial Ink Eraser, Annotation Selection & Full-Workspace T
     expect(matchesAction(vOnly, 'toolSelect', keymap)).toBe(false);
     expect(matchesAction(shiftV, 'toolSelect', keymap)).toBe(true);
     expect(matchesAction(shiftV, 'toolPan', keymap)).toBe(false);
+  });
+
+  it('[BUG-08] SlideCanvas handleDoubleClick includes annotationSettings and polygon commit dependencies', () => {
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/SlideCanvas.tsx'),
+      'utf8'
+    );
+    const match = src.match(/const handleDoubleClick = useCallback\(([\s\S]*?)\n  \);/);
+    expect(match).not.toBeNull();
+    const block = match![1];
+    const depSection = block.slice(block.lastIndexOf('['));
+    for (const dep of [
+      'annotationSettings',
+      'effectiveSlideId',
+      'annotationStore',
+      'onAnnotationsChanged',
+      'onBlockedLockedLayer',
+      'onAnnotationAdded',
+    ]) {
+      expect(depSection).toContain(dep);
+    }
+  });
+
+  it('[BUG-10] FloatingAnnotationDock and QuickSmartBoardDock commit drag position once on release instead of on every pointermove', () => {
+    const toolbarSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/AnnotationToolbar.tsx'),
+      'utf8'
+    );
+    const dockMoveMatch = toolbarSrc.match(/onPointerMove:\s*\(e\)\s*=>\s*\{([\s\S]*?)\},\s*onPointerUp:/);
+    expect(dockMoveMatch).not.toBeNull();
+    expect(dockMoveMatch![1]).not.toContain('updatePlacement(');
+    expect(dockMoveMatch![1]).not.toContain('onChangePlacement(');
+    expect(dockMoveMatch![1]).toContain('setDragPosOverride');
+
+    const quickDockSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/QuickSmartBoardDock.tsx'),
+      'utf8'
+    );
+    const quickMoveMatch = quickDockSrc.match(/onPointerMove=\{[\s\S]*?=>\s*\{([\s\S]*?)\}\}\s*onPointerUp=/);
+    expect(quickMoveMatch).not.toBeNull();
+    expect(quickMoveMatch![1]).not.toContain('onChangeFreePos(');
+    expect(quickMoveMatch![1]).not.toContain('onChangeDockPosition(');
+    expect(quickMoveMatch![1]).toContain('setDragFreePosOverride');
+
+    // Simulate 40 move updates clamped in memory followed by single release snap
+    let lastPos = { x: 200, y: 200 };
+    for (let i = 1; i <= 40; i++) {
+      lastPos = clampToolboxPosition(
+        { x: 200 + i * 5, y: 200 + i * 2 },
+        { width: 480, height: 50 },
+        { width: 1280, height: 800 },
+        8
+      );
+    }
+    const finalSnap = computeEdgeSnap(lastPos, { width: 480, height: 50 }, { width: 1280, height: 800 }, 22, 10);
+    expect(finalSnap.x).toBe(400);
+    expect(finalSnap.snappedEdge).toBe('free');
   });
 });

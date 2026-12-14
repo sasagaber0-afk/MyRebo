@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AnnotationStore,
@@ -302,5 +304,76 @@ describe('Phase 8 — Clinical Measurements, Cross-Doc/2x2 Compare & Teaching Ca
     expect(store.getForSlide(slideId).map((i) => i.id)).toEqual([opCobb.id]);
     expect(store.redoForOwner('board')).toBe(true);
     expect(store.getForSlide(slideId).map((i) => i.id)).toEqual([opCobb.id, brdRoi.id]);
+  });
+
+  it('6. [BUG-02] Z-Lock projects onto target normal and rejects orthogonal planes', () => {
+    // Target is Axial with normal (0, 0, +1) at IPP [0, 0, 20]
+    const axialTarget: Pick<SlideModel, 'dicomMeta'> = {
+      dicomMeta: makeSliceMeta({
+        imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+        imagePositionPatient: [0, 0, 20],
+      }),
+    };
+
+    // Candidate series has flipped normal [-1, 0, 0, 0, 1, 0] -> cross = (0, 0, -1)
+    const flippedCandidates: Array<Pick<SlideModel, 'dicomMeta'>> = [
+      { dicomMeta: makeSliceMeta({ imageOrientationPatient: [-1, 0, 0, 0, 1, 0], imagePositionPatient: [0, 0, -20] }) },
+      { dicomMeta: makeSliceMeta({ imageOrientationPatient: [-1, 0, 0, 0, 1, 0], imagePositionPatient: [0, 0, 0] }) },
+      { dicomMeta: makeSliceMeta({ imageOrientationPatient: [-1, 0, 0, 0, 1, 0], imagePositionPatient: [0, 0, 20] }) },
+    ];
+    // Previously matched index 0 (-20) because -1 * (-20) === +20! Now matches index 2 (world +20).
+    expect(findNearestSlideByPatientZ(axialTarget, flippedCandidates)).toBe(2);
+
+    // Orthogonal Coronal series (normal (0, 1, 0)) must NOT match Axial
+    const coronalCandidates: Array<Pick<SlideModel, 'dicomMeta'>> = [
+      { dicomMeta: makeSliceMeta({ imageOrientationPatient: [1, 0, 0, 0, 0, -1], imagePositionPatient: [0, 20, 0] }) },
+    ];
+    expect(findNearestSlideByPatientZ(axialTarget, coronalCandidates)).toBe(-1);
+  });
+
+  it('7. [BUG-19 & BUG-20] SlideCanvas blocks cobbAngle/roiEllipse/roiPolygon on locked layers & AnnotationStore.pruneDocument clears closed doc state accurately', () => {
+    const canvasSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/SlideCanvas.tsx'),
+      'utf8'
+    );
+    const lockCheck = canvasSrc.match(/const isDrawStartTool =([\s\S]*?);/);
+    expect(lockCheck).not.toBeNull();
+    expect(lockCheck![1]).toContain("'cobbAngle'");
+    expect(lockCheck![1]).toContain("'roiEllipse'");
+    expect(lockCheck![1]).toContain("'roiPolygon'");
+
+    const store = new AnnotationStore();
+    const closedTmp = createAnnotationItem(
+      'closed_s1',
+      'pen',
+      { ...DEFAULT_ANNOTATION_SETTINGS, temporary: true },
+      [{ x: 10, y: 10 }, { x: 20, y: 20 }]
+    );
+    const closedPaneItem = createAnnotationItem(
+      'pane::pane-2::closed_doc::closed_s1',
+      'pen',
+      DEFAULT_ANNOTATION_SETTINGS,
+      [{ x: 15, y: 15 }, { x: 30, y: 30 }]
+    );
+    const keepTmp = createAnnotationItem(
+      'open_s1',
+      'pen',
+      { ...DEFAULT_ANNOTATION_SETTINGS, temporary: true },
+      [{ x: 50, y: 50 }, { x: 80, y: 80 }]
+    );
+    store.addItem(closedTmp);
+    store.addItem(closedPaneItem);
+    store.addItem(keepTmp);
+    expect(store.getTemporaryCount()).toBe(2);
+    expect(store.canUndo('closed_s1')).toBe(true);
+
+    expect(store.pruneDocument('closed_doc', ['closed_s1'])).toBe(true);
+    expect(store.getForSlide('closed_s1')).toHaveLength(0);
+    expect(store.getForSlide('pane::pane-2::closed_doc::closed_s1')).toHaveLength(0);
+    expect(store.canUndo('closed_s1')).toBe(false);
+    expect(store.getForSlide('open_s1')).toHaveLength(1);
+    expect(store.getTemporaryCount()).toBe(1);
+    store.clearSlide('open_s1');
+    expect(store.getTemporaryCount()).toBe(0);
   });
 });

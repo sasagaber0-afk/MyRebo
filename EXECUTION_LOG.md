@@ -4,7 +4,7 @@
 - **Starting Baseline Commit:** `1db4662` (`feat(controls): add Pro Mouse, Smart Board suite, Split View upgrades and release v2.1.0`)
 - **DICOM Hardening Baseline Commit:** `fb03dac` (preserved untouched on `feat/windows-migration`)
 - **Engineering Governance Commit:** `ac0de07` (`docs(engineering): add autonomous skill, master roadmap, and execution log`)
-- **Current Phase:** **Workstream B — Multi-Pane Independence, Annotation Isolation, Audience Mirroring & Medical Video Cine (Round 2B Closure)** ([PR #3](https://github.com/sasagaber0-afk/MyRebo/pull/3) -> stacked on open [PR #2](https://github.com/sasagaber0-afk/MyRebo/pull/2); [Draft Prerelease v2.1.1-beta.1 (406446f / untouched)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf))
+- **Current Phase:** **Workstream B + Full-Codebase 21-Bug Remediation (`BUG-01`..`BUG-21`)** ([PR #3](https://github.com/sasagaber0-afk/MyRebo/pull/3) -> stacked on open [PR #2](https://github.com/sasagaber0-afk/MyRebo/pull/2); [Draft Prerelease v2.1.1-beta.1 (406446f / untouched)](https://github.com/sasagaber0-afk/MyRebo/releases/tag/untagged-1fb339247868ed8ef4cf))
 - **Active Blockers:** Unsigned builds (no Apple Developer ID / Notarization or Windows Authenticode secrets configured), Windows physical GPU acceleration (`SOFTWARE_SWIFTSHADER` on CI -> `HARDWARE-GATED (Not Verified)`), physical low-end 8 GB PC (`SIMULATED_RESOURCE_PROFILE`), physical multi-monitor EDID + hardware Smart Board 20–30s lecture reproduction (`SMARTBOARD-WIN-HANG-20261209-LECTURE-01`, `INCIDENT NOT REPRODUCED` offline; `PHYSICAL HARDWARE VALIDATION PENDING` / `ENVIRONMENT/HARDWARE BLOCKED` in [qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md](qa-reports/SMARTBOARD_PHYSICAL_HARDWARE_CHECKLIST.md) awaiting on-site capture via `Run-SlideFlow-SmartBoard-Diagnostics.bat`), and 3D Slicer absent on host (`pydicom 3.0.2 + numpy 2.5.5` used instead).
 
 ---
@@ -19,6 +19,37 @@
 ---
 
 ## Milestone History
+
+### [2026-12-15] Full-Codebase 21-Bug Remediation (`BUG-01`–`BUG-21`) — Completed Locally
+- **Wave 1 (`P0 Critical` & `P1 High`, `BUG-01`–`BUG-12`):**
+  - `BUG-01`: Preserved `Int8Array` signed 8-bit DICOM pixels in [src/engine/dicom/dicomDecodeWorker.ts](src/engine/dicom/dicomDecodeWorker.ts).
+  - `BUG-02`: Updated `findNearestSlideByPatientZ` in [src/shared/clinicalTools.ts](src/shared/clinicalTools.ts) to enforce co-planar normals (`|dot| >= 0.95`) and project both IPPs onto the target reference normal.
+  - `BUG-03`: Added `resolveSlideMmPerPt` in [src/shared/clinicalTools.ts](src/shared/clinicalTools.ts) and wired per-pane `mmPerPt` across [src/renderer/App.tsx](src/renderer/App.tsx), [src/renderer/hooks/useDicomClinicalState.ts](src/renderer/hooks/useDicomClinicalState.ts), [src/renderer/components/SlideCanvas.tsx](src/renderer/components/SlideCanvas.tsx), [src/renderer/components/PresenterDashboard.tsx](src/renderer/components/PresenterDashboard.tsx), [src/renderer/components/SmartBoardWorkspace.tsx](src/renderer/components/SmartBoardWorkspace.tsx), and [src/renderer/components/AudienceView.tsx](src/renderer/components/AudienceView.tsx).
+  - `BUG-04`: Rendered DICOM pixel/bitmap backdrops during PDF/Handout/PNG/JPEG exports in [src/engine/export/exportEngine.ts](src/engine/export/exportEngine.ts) (via dynamic `@engine/dicom/dicomPixelPipeline` import to avoid Rollup chunk TDZ cycles) and forwarded `dicomWindowLevel` from `App.tsx`.
+  - `BUG-05`: Enforced `stat`-before-`readFile` size limits (`readFileWithinSizeLimit`, `resolveMaxIpcFileBytes`) in [src/main/security/fileCapabilities.ts](src/main/security/fileCapabilities.ts) and [src/main/index.ts](src/main/index.ts).
+  - `BUG-06`: Added `getActiveDicomSyncForToken` in [src/main/syncCoordinator.ts](src/main/syncCoordinator.ts) for secondary multi-pane DICOM broker reads in `src/main/index.ts` and surfaced secondary DICOM sync status/error banners in `AudienceView.tsx`.
+  - `BUG-07`: Added studio-only `recovery:reopen-source` IPC (`src/shared/ipc.ts`, `src/main/security/ipcAuthorization.ts`, `src/main/recoveryManager.ts`, `src/main/dicomStudyBroker.ts`, `src/main/preload.ts`, `src/main/index.ts`) with main-owned `trustedSource` stripping in `listRecoverySnapshots`, full PDF/DICOM/PPTX rehydration + `syncSessionSwitch` in `App.tsx`, and `clearRecovery` on `onCloseDocTab`.
+  - `BUG-08`: Fixed missing `handleDoubleClick` `useCallback` dependencies for `roiPolygon` commit in `SlideCanvas.tsx`.
+  - `BUG-09`: Added sliding FIFO decoded-pixel retention within 85% budget + `evictedCount` accounting in [src/engine/dicom/dicomSeries.ts](src/engine/dicom/dicomSeries.ts) and [src/engine/dicom/dicomPixelPipeline.ts](src/engine/dicom/dicomPixelPipeline.ts).
+  - `BUG-10`: Buffered drag coordinates locally during `onPointerMove` and committed placement once on release in [src/renderer/components/AnnotationToolbar.tsx](src/renderer/components/AnnotationToolbar.tsx) and [src/renderer/components/QuickSmartBoardDock.tsx](src/renderer/components/QuickSmartBoardDock.tsx).
+  - `BUG-11` & `BUG-12`: Gave `PresenterDashboard.tsx` full `1×2`/`2×2`/cross-doc/Quick Ink multi-pane parity, added `pointerPaneId` routing across Studio/Presenter/Smart Board/Audience, and wired pointer + calibration props into `SmartBoardWorkspace.tsx`.
+- **Wave 2 (`P2 Medium`, `BUG-13`–`BUG-18`):**
+  - `BUG-13`: Added `helpOpen`, `activeTourId`, and `recoveryEntries.length > 0` keyboard modal guards in `App.tsx` plus capture-phase `Escape` handling in [src/renderer/components/HelpOnboardingDialog.tsx](src/renderer/components/HelpOnboardingDialog.tsx).
+  - `BUG-14`: Added in-memory `cachedSettings` and serialized `updateSettings` in `StorageAndRecoveryManager` (`src/main/recoveryManager.ts`), used across `src/main/index.ts` with `broadcastSettingsChanged` in `displays:set-prefs`.
+  - `BUG-15`: Added `try/catch setPointerCapture`, `onPointerCancel`, and `onLostPointerCapture` across [src/renderer/components/MprViewer.tsx](src/renderer/components/MprViewer.tsx), `AnnotationToolbar.tsx`, and `QuickSmartBoardDock.tsx`, plus multi-touch capture and `onPointerLeave` guard in `SlideCanvas.tsx`.
+  - `BUG-16`: Rasterized JPEG Baseline DICOM frames via `extractDicomPixelsFromRgba` (`dicomPixelPipeline.ts`, `SlideCanvas.tsx`) so Window/Level, Presets, and Invert apply uniformly.
+  - `BUG-17`: Added `slideDimsByDocId` viewport aspect-ratio scaling to `setPaneDocument` in [src/shared/multiPane.ts](src/shared/multiPane.ts) and callers in `App.tsx`.
+  - `BUG-18`: Enforced decompressed per-entry and cumulative Zip limits (`PPTX_LIMITS`) in [src/engine/parser/pptxParser.ts](src/engine/parser/pptxParser.ts).
+- **Wave 3 (`P3 Low`, `BUG-19`–`BUG-21`):**
+  - `BUG-19`: Added `'cobbAngle'`, `'roiEllipse'`, and `'roiPolygon'` to `isDrawStartTool` locked-layer check in `SlideCanvas.tsx`.
+  - `BUG-20`: Added `AnnotationStore.pruneDocument` in [src/engine/annotations/annotationEngine.ts](src/engine/annotations/annotationEngine.ts) and pruned closed-doc annotations, Quick Ink, camera bookmarks, calibrations, and `liveAudienceDoc` in `App.tsx:onCloseDocTab`.
+  - `BUG-21`: Passed `onSwitchMode={handleChangeMode}` to `SpotlightTourOverlay` in `App.tsx` and tightened `isTrustedOnboardingVideoUrl` in [src/renderer/onboarding/demoVideoCatalog.ts](src/renderer/onboarding/demoVideoCatalog.ts) to the pinned `onboarding-videos-v1` release path.
+- **Verification Results:**
+  - `npm run typecheck`: exit `0` (`0` errors).
+  - `npm test`: exit `0` (**`36 / 36` test files, `291 / 291` tests passed**, `3.22s`).
+  - `npm run build`: exit `0` (`vite build` + `tsc -p tsconfig.electron.json`, `0` circular chunk warnings).
+  - `SLIDEFLOW_CI_SMOKE=1 npm run smoke:electron`: exit `0` (`loadedSampleTitle: true`, `loadWaitMs: 339`, `canvasCount: 6`, `nonZeroPixels: 6400`, `exceptions: []`).
+  - `node scripts/qa/qa_multipane_and_cine_ui.cjs`: exit `0` (**`5 / 5 PASS`**, `exceptions: 0`).
 
 ### [2026-12-13] Workstream B — Multi-Pane Independence, Annotation Isolation, Audience Mirroring & Medical Video Cine (`feat/multipane-independence-and-medical-cine`, Round 2B Closure) — Completed Locally, PR #3 Updated
 - **Completed Architecture & Remediation Work:**

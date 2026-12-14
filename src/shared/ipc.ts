@@ -151,6 +151,7 @@ export interface LivePresenterState {
   splitCompare?: SplitCompareState;
   multiPane?: MultiPaneWorkspaceState | null;
   mmPerPt?: number | null;
+  pointerPaneId?: string | null;
   laserPoint: { x: number; y: number; active: boolean } | null;
   spotlightPoint: { x: number; y: number; radius: number; dimOpacity?: number; active: boolean } | null;
   magnifierPoint: { x: number; y: number; scale: number; radius: number; active: boolean } | null;
@@ -192,7 +193,7 @@ export type AudienceInputPayload =
   | { type: 'slide-nav'; delta: 1 | -1; paneId?: string }
   | { type: 'slide-jump'; index: number; paneId?: string }
   | { type: 'pane-focus'; paneId: string }
-  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null }
+  | { type: 'pointer'; kind: 'laser' | 'spotlight' | 'magnifier'; pt: { x: number; y: number; active: boolean } | null; paneId?: string }
   | { type: 'radiology-filter'; filter: RadiologyFilter; paneId?: string }
   | { type: 'annotations-visible'; visible: boolean }
   | { type: 'whiteboard-toggle'; active?: boolean }
@@ -391,10 +392,17 @@ export interface RecoveryEntry {
   docId: string;
   title: string;
   filePath?: string;
+  sourceFileToken?: string;
+  sourceStudyToken?: string;
   savedAt: number;
   documentJson: string;
   sessionJson?: string;
 }
+
+export type RecoveryReopenResult =
+  | { ok: true; kind: 'file'; file: FileOpenResult }
+  | { ok: true; kind: 'dicom-dir'; dicomFolder: DicomFolderOpenResult }
+  | { ok: false; missing: boolean; message: string };
 
 export interface DisplayPreferences {
   presenterDisplayId: number | null;

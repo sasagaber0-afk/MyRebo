@@ -14,6 +14,7 @@ import {
 import {
   DicomSliceStore,
   computeAutoWindowLevel,
+  extractDicomPixelsFromRgba,
   renderDicomSliceToRgba,
   samplePixelValueAt,
 } from '../src/engine/dicom/dicomPixelPipeline';
@@ -610,5 +611,50 @@ describe('Phase 7 — Native 2D DICOM Engine, 16-bit LUT & Clinical Privacy', ()
     expect(snapAfter?.dicomSliceBuffers).toBeUndefined();
     expect(snapAfter?.presenterState.dicomWindowLevel).toBeUndefined();
     expect(computeAutoWindowLevel(undefined, parseDicomPart10(buildSyntheticDicom()).frames[0].meta).windowWidth).toBe(400);
+  });
+
+  it('[BUG-16] rasterizes JPEG Baseline DICOM RGBA frames to grayscale/RGB pixels so Window/Level and Invert apply', () => {
+    const rgbaGray = new Uint8ClampedArray([
+      40, 40, 40, 255,
+      120, 120, 120, 255,
+      200, 200, 200, 255,
+      250, 250, 250, 255,
+    ]);
+    const grayRes = extractDicomPixelsFromRgba(rgbaGray, 4, 1);
+    expect(grayRes.samplesPerPixel).toBe(1);
+    expect(Array.from(grayRes.pixels)).toEqual([40, 120, 200, 250]);
+
+    const baseMeta = {
+      ...parseDicomPart10(buildSyntheticDicom()).frames[0].meta,
+      columns: 2,
+      rows: 2,
+      samplesPerPixel: grayRes.samplesPerPixel,
+      photometricInterpretation: 'MONOCHROME2',
+      rescaleSlope: 1,
+      rescaleIntercept: 0,
+    };
+    const narrowHigh = renderDicomSliceToRgba(
+      { meta: baseMeta, pixels: grayRes.pixels },
+      { windowWidth: 40, windowCenter: 225, invert: false, presetId: 'custom' }
+    );
+    expect(narrowHigh[0]).toBe(0); // 40 <= 205 clipped black
+    expect(narrowHigh[12]).toBe(255); // 250 >= 245 clipped white
+
+    const inverted = renderDicomSliceToRgba(
+      { meta: baseMeta, pixels: grayRes.pixels },
+      { windowWidth: 40, windowCenter: 225, invert: true, presetId: 'custom' }
+    );
+    expect(inverted[0]).toBe(255);
+    expect(inverted[12]).toBe(0);
+
+    // Color RGB JPEG keeps 3 channels and applies invert safely without re-applying YBR conversion
+    const rgbaRgb = new Uint8ClampedArray([10, 50, 200, 255]);
+    const rgbRes = extractDicomPixelsFromRgba(rgbaRgb, 1, 3);
+    expect(rgbRes.samplesPerPixel).toBe(3);
+    const rgbInverted = renderDicomSliceToRgba(
+      { meta: { ...baseMeta, columns: 1, rows: 1, samplesPerPixel: 3, photometricInterpretation: 'RGB' }, pixels: rgbRes.pixels },
+      { windowWidth: 255, windowCenter: 128, invert: true, presetId: 'auto' }
+    );
+    expect(Array.from(rgbInverted)).toEqual([245, 205, 55, 255]);
   });
 });

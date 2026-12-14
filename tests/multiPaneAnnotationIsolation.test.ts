@@ -231,6 +231,7 @@ describe('Workstream B — Strict Per-Pane Annotation & Undo/Redo Isolation', ()
 });
 
 import { mergePaneAnnotationsForExport } from '@shared/multiPane';
+import { computeDicomRoiStats, resolveSlideMmPerPt } from '@shared/clinicalTools';
 import { computeMediaFrameInfo, STANDARD_VIDEO_FPS_PRESETS } from '@shared/mediaPlayback';
 
 describe('export merge of pane-scoped annotations', () => {
@@ -246,6 +247,55 @@ describe('export merge of pane-scoped annotations', () => {
     );
     expect(out.s1.map((i) => i.id).sort()).toEqual(['a', 'b']);
     expect(out.s1.every((i) => i.slideId === 's1')).toBe(true);
+  });
+
+  it('[BUG-03] resolveSlideMmPerPt isolates physical scale across two DICOM panes and PPTX+DICOM split', () => {
+    const dicomPane1 = { sourceFormat: 'dicom' as const, slideWidth: 512 };
+    const dicomSlide1 = {
+      id: 'dcm_1',
+      dicomMeta: { columns: 512, rows: 512, pixelSpacing: [0.25, 0.25] } as never,
+    };
+    const dicomPane2 = { sourceFormat: 'dicom' as const, slideWidth: 512 };
+    const dicomSlide2 = {
+      id: 'dcm_2',
+      dicomMeta: { columns: 512, rows: 512, pixelSpacing: [0.75, 0.75] } as never,
+    };
+    const pptxPane = { sourceFormat: 'pptx' as const, slideWidth: 960 };
+    const pptxSlide = { id: 'pptx_1', dicomMeta: undefined };
+
+    const mm1 = resolveSlideMmPerPt(dicomPane1, dicomSlide1, { [pptxSlide.id]: 0.5 });
+    const mm2 = resolveSlideMmPerPt(dicomPane2, dicomSlide2, { [pptxSlide.id]: 0.5 });
+    const mmPptxUncal = resolveSlideMmPerPt(pptxPane, pptxSlide, {});
+    const mmPptxCal = resolveSlideMmPerPt(pptxPane, pptxSlide, { [pptxSlide.id]: 0.5 });
+
+    expect(mm1).toBeCloseTo(0.25, 6);
+    expect(mm2).toBeCloseTo(0.75, 6);
+    expect(mmPptxUncal).toBeNull();
+    expect(mmPptxCal).toBe(0.5);
+
+    const roi1 = computeDicomRoiStats({
+      kind: 'roiEllipse',
+      points: [
+        { x: 100, y: 100 },
+        { x: 200, y: 200 },
+      ],
+      slideWidth: 512,
+      slideHeight: 512,
+      mmPerPt: mm1,
+      slice: null,
+    });
+    const roi2 = computeDicomRoiStats({
+      kind: 'roiEllipse',
+      points: [
+        { x: 100, y: 100 },
+        { x: 200, y: 200 },
+      ],
+      slideWidth: 512,
+      slideHeight: 512,
+      mmPerPt: mm2,
+      slice: null,
+    });
+    expect(roi2.areaMm2!).toBeCloseTo(roi1.areaMm2! * 9, 2);
   });
 });
 

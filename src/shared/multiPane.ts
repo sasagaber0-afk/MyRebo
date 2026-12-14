@@ -590,7 +590,8 @@ export function setPaneDocument(
   paneId: string,
   doc: PaneDocumentDescriptor,
   slideIndex = 0,
-  whiteboardActive = false
+  whiteboardActive = false,
+  slideDimsByDocId?: Record<string, SlideDimensions>
 ): MultiPaneWorkspaceState {
   const comparisonActive = state.layout !== '1x1';
   const clampedIdx = clampSlideIndex(slideIndex, doc);
@@ -598,11 +599,16 @@ export function setPaneDocument(
   const nextRetained = { ...state.retainedPanes };
   let changed = false;
 
+  const targetDims: SlideDimensions = { width: doc.slideWidth, height: doc.slideHeight };
+
   const panes = state.panes.map((p, idx) => {
     if (p.paneId !== paneId) return p;
     changed = true;
+    const sourceDims = slideDimsByDocId?.[p.documentId];
     const nextVp = state.sync.linkZoomPan
-      ? cloneNormalizedViewport(p.normalizedViewport)
+      ? sourceDims
+        ? computeScaledNormalizedViewport(p.normalizedViewport, sourceDims, targetDims)
+        : cloneNormalizedViewport(p.normalizedViewport)
       : createDefaultNormalizedViewport(doc.slideWidth, doc.slideHeight);
     const updated: PaneState = {
       ...clonePaneState(p),

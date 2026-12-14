@@ -69,7 +69,7 @@ import {
   type UpdateStateSnapshot,
   type WhiteboardState,
 } from '@shared/ipc';
-import { findNearestSlideByPatientZ } from '@shared/clinicalTools';
+import { findNearestSlideByPatientZ, resolveSlideMmPerPt } from '@shared/clinicalTools';
 import type { DicomWindowLevel } from '@shared/dicomModel';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type GestureActionId } from '@shared/settings';
 import { buildMediaStateKey, inferMediaMimeType, type LinkedMediaTargetSpec, type MediaControlCommand } from '@shared/mediaPlayback';
@@ -512,6 +512,7 @@ export const App: React.FC = () => {
     return { elementIds: Array.from(ids), activeElementId };
   }, [searchBarOpen, searchMatches, activeSearchMatchIdx, activeSession.activeSlideIndex]);
 
+  const dicomStudyTokensRef = useRef<Record<string, string>>({});
   const toastDurationRef = useRef(3500);
   const showToast = useCallback((msg: string, durationMs = 3500) => {
     toastDurationRef.current = durationMs;
@@ -973,6 +974,10 @@ export const App: React.FC = () => {
               docId,
               title: s.doc.title,
               filePath: s.doc.filePath,
+              ...(s.doc.fileToken ? { sourceFileToken: s.doc.fileToken } : {}),
+              ...(dicomStudyTokensRef.current[docId]
+                ? { sourceStudyToken: dicomStudyTokensRef.current[docId] }
+                : {}),
               savedAt: Date.now(),
               documentJson: JSON.stringify(lightweight),
               sessionJson: buildTeachingSessionSnapshot(s),
@@ -1305,13 +1310,19 @@ export const App: React.FC = () => {
   }, []);
 
   const handlePointerActivity = useCallback(
-    (kind: 'laser' | 'spotlight' | 'magnifier', pt: { x: number; y: number; active: boolean } | null) => {
+    (
+      kind: 'laser' | 'spotlight' | 'magnifier',
+      pt: { x: number; y: number; active: boolean } | null,
+      paneId?: string
+    ) => {
       if (pt) {
         lastPointerPosRef.current = { x: pt.x, y: pt.y };
       }
       const ann = annotationSettingsRef.current;
+      const resolvedPaneId = pt ? paneId ?? activePaneRef.current.paneId : null;
       setPresenterState((p) => ({
         ...p,
+        pointerPaneId: resolvedPaneId,
         laserPoint: kind === 'laser' ? pt : null,
         spotlightPoint:
           kind === 'spotlight' && pt
@@ -1461,7 +1472,20 @@ export const App: React.FC = () => {
       const nextDesc = toPaneDocDescriptor(nextDoc);
       applyMultiPaneUpdate((prev) => {
         const targetPaneId = prev.panes[0]?.paneId ?? 'pane-1';
-        let updated = setPaneDocument(prev, targetPaneId, nextDesc, nextIdx, whiteboardRef.current.active);
+        const slideDimsByDocId: Record<string, { width: number; height: number }> = {
+          [nextDoc.id]: { width: nextDoc.slideWidth, height: nextDoc.slideHeight },
+        };
+        for (const sess of sessionsRef.current) {
+          slideDimsByDocId[sess.doc.id] = { width: sess.doc.slideWidth, height: sess.doc.slideHeight };
+        }
+        let updated = setPaneDocument(
+          prev,
+          targetPaneId,
+          nextDesc,
+          nextIdx,
+          whiteboardRef.current.active,
+          slideDimsByDocId
+        );
         updated = resetPaneViewport(
           updated,
           targetPaneId,
@@ -1805,6 +1829,9 @@ export const App: React.FC = () => {
           : {}),
       });
       parsed.fileToken = file.fileToken;
+      if (file.dicomStudyToken) {
+        dicomStudyTokensRef.current[parsed.id] = file.dicomStudyToken;
+      }
       if (file.canWrite === false) {
         parsed.readOnlySource = true;
       }
@@ -1848,6 +1875,7 @@ export const App: React.FC = () => {
         const studyToken = folder.studyToken;
         parsed = await loadDicomStudyFromSource({
           title: folder.folderName,
+          filePath: folder.folderName,
           fileManifest: folder.fileManifest,
           studyToken,
           sourceKind: 'disk-backed',
@@ -1859,6 +1887,7 @@ export const App: React.FC = () => {
             void window.slideflow?.releaseDicomStudy?.(studyToken);
           },
         });
+        dicomStudyTokensRef.current[parsed.id] = studyToken;
       } else {
         const decodedFiles = (folder.files ?? []).map((f) => ({
           fileName: f.fileName,
@@ -2428,7 +2457,7 @@ export const App: React.FC = () => {
           setAnnotationsVersion((v) => v + 1);
         }
       } else if (ev.type === 'pointer') {
-        handlePointerActivity(ev.kind, ev.pt);
+        handlePointerActivity(ev.kind, ev.pt, ev.paneId);
       } else if (ev.type === 'radiology-filter') {
         const targetPaneId = ev.paneId ?? activePaneRef.current.paneId;
         handlePaneRadiologyChangeRef.current(targetPaneId, { radiologyFilter: ev.filter });
@@ -2692,8 +2721,12 @@ export const App: React.FC = () => {
       const found = sessionsRef.current.find((s) => s.doc.id === docId);
       if (!found) return;
       const desc = toPaneDocDescriptor(found.doc);
+      const slideDimsByDocId: Record<string, { width: number; height: number }> = {};
+      for (const sess of sessionsRef.current) {
+        slideDimsByDocId[sess.doc.id] = { width: sess.doc.slideWidth, height: sess.doc.slideHeight };
+      }
       applyMultiPaneUpdate((prev) =>
-        setPaneDocument(prev, paneId, desc, found.activeSlideIndex, whiteboardRef.current.active)
+        setPaneDocument(prev, paneId, desc, found.activeSlideIndex, whiteboardRef.current.active, slideDimsByDocId)
       );
     },
     [applyMultiPaneUpdate]
@@ -2860,12 +2893,19 @@ export const App: React.FC = () => {
       if (patch.compareDocId !== undefined && next.panes[1]) {
         const targetDocId = patch.compareDocId ?? activeDocRef.current.id;
         const targetDoc = resolveDocFromRef(targetDocId);
+        const slideDimsByDocId: Record<string, { width: number; height: number }> = {
+          [targetDoc.id]: { width: targetDoc.slideWidth, height: targetDoc.slideHeight },
+        };
+        for (const sess of sessionsRef.current) {
+          slideDimsByDocId[sess.doc.id] = { width: sess.doc.slideWidth, height: sess.doc.slideHeight };
+        }
         next = setPaneDocument(
           next,
           next.panes[1].paneId,
           toPaneDocDescriptor(targetDoc),
           patch.compareSlideIndex ?? 0,
-          whiteboardRef.current.active
+          whiteboardRef.current.active,
+          slideDimsByDocId
         );
       } else if (patch.compareSlideIndex !== undefined && next.panes[1]) {
         const p1Doc = resolveDocFromRef(next.panes[1].documentId);
@@ -3638,14 +3678,22 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       lastUserInteractionAtRef.current = Date.now();
       dicomWorkerPool.notifyUserInteraction(120);
-      if (
-        hit(e, 'findInPresentation') &&
-        !shortcutsOpen &&
-        !exportOpen &&
-        !displaysOpen &&
-        !settingsOpen &&
-        !warningsOpen
-      ) {
+      const anyModalOpen =
+        shortcutsOpen ||
+        exportOpen ||
+        displaysOpen ||
+        settingsOpen ||
+        warningsOpen ||
+        helpOpen ||
+        Boolean(activeTourId) ||
+        recoveryEntries.length > 0;
+      if (e.key === 'F1' && !activeTourId && recoveryEntries.length === 0) {
+        e.preventDefault();
+        setHelpSection('onboarding');
+        setHelpOpen((prev) => !prev);
+        return;
+      }
+      if (hit(e, 'findInPresentation') && !anyModalOpen) {
         e.preventDefault();
         setSearchBarOpen(true);
         setSearchFocusTrigger((v) => v + 1);
@@ -3658,35 +3706,28 @@ export const App: React.FC = () => {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (e.key === 'Escape' && !mod && slideBrowserOpen) {
+      if (e.key === 'Escape' && !mod && slideBrowserOpen && !anyModalOpen) {
         e.preventDefault();
         setSlideBrowserOpen(false);
         return;
       }
-      if (e.key === 'Escape' && !mod && searchBarOpen) {
+      if (e.key === 'Escape' && !mod && searchBarOpen && !anyModalOpen) {
         e.preventDefault();
         setSearchBarOpen(false);
         return;
       }
-      if (
-        hit(e, 'openSlideBrowser') &&
-        !shortcutsOpen &&
-        !exportOpen &&
-        !displaysOpen &&
-        !settingsOpen &&
-        !warningsOpen
-      ) {
+      if (hit(e, 'openSlideBrowser') && !anyModalOpen) {
         e.preventDefault();
         setSlideBrowserOpen((v) => !v);
         return;
       }
 
-      if (hit(e, 'openShortcuts') || (!mod && e.key === '?')) {
+      if ((hit(e, 'openShortcuts') || (!mod && e.key === '?')) && !helpOpen && !activeTourId && recoveryEntries.length === 0) {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
         return;
       }
-      if (shortcutsOpen || exportOpen || displaysOpen || settingsOpen || warningsOpen) {
+      if (anyModalOpen) {
         return;
       }
 
@@ -3728,12 +3769,6 @@ export const App: React.FC = () => {
         } else {
           handleRedo();
         }
-        return;
-      }
-      if (e.key === 'F1') {
-        e.preventDefault();
-        setHelpSection('onboarding');
-        setHelpOpen((prev) => !prev);
         return;
       }
       if (hit(e, 'newDeck')) {
@@ -4309,6 +4344,9 @@ export const App: React.FC = () => {
           !displaysOpen &&
           !settingsOpen &&
           !warningsOpen &&
+          !helpOpen &&
+          !activeTourId &&
+          recoveryEntries.length === 0 &&
           !isEditableTarget(e.target);
         spaceHeldRef.current = false;
         spaceUsedForPanRef.current = false;
@@ -4340,6 +4378,9 @@ export const App: React.FC = () => {
     displaysOpen,
     settingsOpen,
     warningsOpen,
+    helpOpen,
+    activeTourId,
+    recoveryEntries.length,
     searchBarOpen,
     slideBrowserOpen,
     activeDoc,
@@ -4509,6 +4550,7 @@ export const App: React.FC = () => {
             visibleLayerIds,
             layout: opts.layout ?? 'standard',
             radiologyFilter,
+            dicomWindowLevel,
           });
           if (window.slideflow) {
             const out = await window.slideflow.saveFileDialog({
@@ -4540,7 +4582,7 @@ export const App: React.FC = () => {
                 opts.format,
                 opts.scaleFactor,
                 opts.includeAnnotations ? mergePaneAnnotationsForExport(annotationStore.getVisibleAll(), activeDoc)[slide.id] : undefined,
-                { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds }
+                { pdfBundle: batchPdfLease?.bundle, radiologyFilter, visibleLayerIds, dicomWindowLevel }
               );
               if (window.slideflow) {
                 const out = await window.slideflow.saveFileDialog({
@@ -4562,7 +4604,7 @@ export const App: React.FC = () => {
         showToast(formatFileWriteErrorMessage(err, { action: 'export', fileName: activeDoc.title }), 6500);
       }
     },
-    [activeDoc, activeSession, annotationStore, radiologyFilter, showToast, visibleLayerIds]
+    [activeDoc, activeSession, annotationStore, dicomWindowLevel, radiologyFilter, showToast, visibleLayerIds]
   );
 
   return (
@@ -4623,7 +4665,59 @@ export const App: React.FC = () => {
           if (closingSession?.doc.fileToken) {
             void window.slideflow?.revokeFileCapability(closingSession.doc.fileToken);
           }
+          delete dicomStudyTokensRef.current[id];
+          lastAutosavedRevRef.current.delete(id);
+          void window.slideflow?.clearRecovery(id);
+
+          const closedSlideIds = new Set(closingSession?.doc.slides.map((s) => s.id) ?? []);
+          if (annotationStore.pruneDocument(id, closedSlideIds)) {
+            setAnnotationsVersion((v) => v + 1);
+          }
+          const matchesClosedScopeKey = (scopeKey: string): boolean => {
+            if (closedSlideIds.has(scopeKey)) return true;
+            const parsed = parsePaneAnnotationScopeKey(scopeKey);
+            return parsed.isPaneScoped && (parsed.documentId === id || closedSlideIds.has(parsed.slideId));
+          };
+          setQuickInkBySlide((prev) => {
+            const next: typeof prev = {};
+            let pruned = false;
+            for (const [k, val] of Object.entries(prev)) {
+              if (matchesClosedScopeKey(k)) pruned = true;
+              else next[k] = val;
+            }
+            return pruned ? next : prev;
+          });
+          if (closedSlideIds.size > 0) {
+            setCameraBookmarksBySlide((prev) => {
+              const next: typeof prev = {};
+              let pruned = false;
+              for (const [k, val] of Object.entries(prev)) {
+                if (closedSlideIds.has(k)) pruned = true;
+                else next[k] = val;
+              }
+              return pruned ? next : prev;
+            });
+            setCalibrationsBySlide((prev) => {
+              const next: typeof prev = {};
+              let pruned = false;
+              for (const [k, val] of Object.entries(prev)) {
+                if (closedSlideIds.has(k)) pruned = true;
+                else next[k] = val;
+              }
+              return pruned ? next : prev;
+            });
+          }
+
           const fallbackDoc = remaining[0].doc;
+          if (liveAudienceDoc?.id === id) {
+            const replacementDoc = remaining.find((s) => s.doc.id === activeDocId)?.doc ?? fallbackDoc;
+            if (presenterState.isPresenting && replacementDoc) {
+              const { originalPptxBase64: _omit, ...restDoc } = replacementDoc;
+              setLiveAudienceDoc(structuredClone(restDoc) as SlideFlowDocument);
+            } else {
+              setLiveAudienceDoc(null);
+            }
+          }
           applyMultiPaneUpdate((prev) =>
             pruneClosedDocumentFromPanes(
               prev,
@@ -4942,6 +5036,7 @@ export const App: React.FC = () => {
             onLiveViewportChange={sendLiveViewportToAudience}
             annotationsBySlide={visibleAnnotationsBySlide}
             annotationStore={annotationStore}
+            calibrationsBySlide={calibrationsBySlide}
             annotationLayers={annotationLayers}
             onSelectLayer={handleSelectLayer}
             onToggleLayerVisible={handleToggleLayerVisible}
@@ -5061,6 +5156,17 @@ export const App: React.FC = () => {
             onAddQuickOverlayStroke={handleAddQuickOverlayStroke}
             activeSplitPane={activeSplitPane}
             onPaneFocus={(p) => handleFocusPane(p === 'compare' ? secondaryPane.paneId : primaryPane.paneId)}
+            onFocusPaneId={handleFocusPane}
+            allDocs={sessions.map((s) => s.doc)}
+            multiPane={multiPane}
+            getPaneViewport={getViewportForPane}
+            onPaneViewportChange={handlePaneViewportChange}
+            onPaneLiveViewportChange={handlePaneLiveViewportChange}
+            onPaneSelectSlide={handlePaneSelectSlide}
+            onPaneSelectDoc={handlePaneSelectDoc}
+            onClosePane={handleClosePane}
+            onPaneRadiologyChange={handlePaneRadiologyChange}
+            quickInkBySlide={quickInkBySlide}
             primaryPaneId={primaryPane.paneId}
             primaryAnnotationScopeKey={primaryPane.annotationScopeKey}
             comparePaneId={secondaryPane.paneId}
@@ -5093,6 +5199,7 @@ export const App: React.FC = () => {
           onLiveViewportChange={sendLiveViewportToAudience}
           annotationsBySlide={visibleAnnotationsBySlide}
           annotationStore={annotationStore}
+          calibrationsBySlide={calibrationsBySlide}
           annotationLayers={annotationLayers}
           onSelectLayer={handleSelectLayer}
           onToggleLayerVisible={handleToggleLayerVisible}
@@ -5151,6 +5258,14 @@ export const App: React.FC = () => {
           onExitSmartBoard={() => {
             setMode('reading');
           }}
+          pointerPaneId={presenterState.pointerPaneId}
+          laserPoint={presenterState.showPointer ? presenterState.laserPoint : null}
+          spotlightPoint={presenterState.showPointer ? presenterState.spotlightPoint : null}
+          magnifierPoint={presenterState.showPointer ? presenterState.magnifierPoint : null}
+          onPointerActivity={handlePointerActivity}
+          calibratingRuler={calibratingRuler}
+          onCompleteCalibrationLine={handleCompleteCalibrationLine}
+          onAdjustPointerSize={adjustPointerSize}
           controlsModes={controlsModes}
           onApplyControlsPreset={handleApplyControlsPreset}
           onPatchControlsModes={handlePatchControlsModes}
@@ -5789,7 +5904,10 @@ export const App: React.FC = () => {
                         onLiveViewportChange={(nextVp) => handlePaneLiveViewportChange(pane.paneId, nextVp)}
                         annotations={visibleAnnotationsBySlide[pane.annotationScopeKey] ?? []}
                         annotationStore={annotationStore}
-                        annotationSettings={annotationSettings}
+                        annotationSettings={{
+                          ...annotationSettings,
+                          mmPerPt: resolveSlideMmPerPt(paneDoc, paneSlide, calibrationsBySlide),
+                        }}
                         onAnnotationsChanged={() => setAnnotationsVersion((v) => v + 1)}
                         onBlockedLockedLayer={handleBlockedLockedLayer}
                         radiologyFilter={effRad}
@@ -5801,10 +5919,22 @@ export const App: React.FC = () => {
                           handlePaneRadiologyChange(pane.paneId, { dicomWindowLevel: wl })
                         }
                         dicomPrivacyMask={effMask}
-                        laserPoint={isPrimarySlot ? presenterState.laserPoint : undefined}
-                        spotlightPoint={isPrimarySlot ? presenterState.spotlightPoint : undefined}
-                        magnifierPoint={isPrimarySlot ? presenterState.magnifierPoint : undefined}
-                        onPointerActivity={handlePointerActivity}
+                        laserPoint={
+                          (presenterState.pointerPaneId ?? primaryPane.paneId) === pane.paneId
+                            ? presenterState.laserPoint
+                            : undefined
+                        }
+                        spotlightPoint={
+                          (presenterState.pointerPaneId ?? primaryPane.paneId) === pane.paneId
+                            ? presenterState.spotlightPoint
+                            : undefined
+                        }
+                        magnifierPoint={
+                          (presenterState.pointerPaneId ?? primaryPane.paneId) === pane.paneId
+                            ? presenterState.magnifierPoint
+                            : undefined
+                        }
+                        onPointerActivity={(kind, pt) => handlePointerActivity(kind, pt, pane.paneId)}
                         onNextSlide={() => stepPaneSlideRelative(pane.paneId, 1)}
                         onPrevSlide={() => stepPaneSlideRelative(pane.paneId, -1)}
                         onJumpToSlide={(sIdx) => handlePaneSelectSlide(pane.paneId, sIdx)}
@@ -6572,7 +6702,7 @@ export const App: React.FC = () => {
           <SpotlightTourOverlay
             tourId={activeTourId}
             currentMode={mode}
-            onSwitchMode={setMode}
+            onSwitchMode={handleChangeMode}
             onClose={() => setActiveTourId(null)}
           />
         </React.Suspense>
@@ -6581,33 +6711,150 @@ export const App: React.FC = () => {
       <RecoveryDialog
         entries={recoveryEntries}
         onRestore={(entry) => {
-          try {
-            const doc = JSON.parse(entry.documentJson) as SlideFlowDocument;
-            setSessions((prev) => [
-              ...prev,
-              {
-                doc,
-                history: new HistoryManager(),
-                activeSlideIndex: 0,
-                selectedSlideIds: doc.slides[0] ? [doc.slides[0].id] : [],
-                selectedElementIds: [],
-              },
-            ]);
-            setActiveDocId(doc.id);
-            if (entry.sessionJson) {
-              try {
-                const parsed = parseTeachingSessionJson(entry.sessionJson);
-                applyTeachingSession(parsed.session, doc);
-              } catch {
-                // Ignore corrupt session payload while still restoring document
+          void (async () => {
+            try {
+              const recoveredDoc = JSON.parse(entry.documentJson) as SlideFlowDocument;
+              let finalDoc: SlideFlowDocument = recoveredDoc;
+              let sourceWarning: string | null = null;
+
+              const needsSourceRehydrate =
+                recoveredDoc.sourceFormat === 'pdf' ||
+                recoveredDoc.sourceFormat === 'dicom' ||
+                recoveredDoc.sourceFormat === 'media' ||
+                (recoveredDoc.sourceFormat === 'pptx' && !recoveredDoc.originalPptxBase64);
+
+              if (needsSourceRehydrate && window.slideflow?.reopenRecoverySource) {
+                try {
+                  const reopened = await window.slideflow.reopenRecoverySource(entry.docId);
+                  if (reopened.ok && reopened.kind === 'file') {
+                    const f = reopened.file;
+                    if (recoveredDoc.sourceFormat === 'pptx') {
+                      finalDoc = {
+                        ...recoveredDoc,
+                        originalPptxBase64: f.base64,
+                        fileToken: f.fileToken,
+                        readOnlySource: f.canWrite === false,
+                      };
+                    } else {
+                      const studyToken = f.dicomStudyToken;
+                      const freshDoc = await loadDocumentFromBase64(f.base64, {
+                        filePath: f.filePath,
+                        fileName: f.fileName,
+                        extension: f.extension,
+                        ...(studyToken && typeof window.slideflow?.readDicomStudyFile === 'function'
+                          ? {
+                              dicomStudySource: {
+                                sourceKind: 'disk-backed' as const,
+                                studyToken,
+                                readFileBytes: async (fileName: string) => {
+                                  const res = await window.slideflow!.readDicomStudyFile({
+                                    studyToken,
+                                    fileName,
+                                  });
+                                  return res.ok && res.bytes ? res.bytes : null;
+                                },
+                                onRelease: () => {
+                                  void window.slideflow?.releaseDicomStudy?.(studyToken);
+                                },
+                              },
+                            }
+                          : {}),
+                      });
+                      freshDoc.fileToken = f.fileToken;
+                      if (studyToken) {
+                        dicomStudyTokensRef.current[freshDoc.id] = studyToken;
+                      }
+                      if (f.canWrite === false) freshDoc.readOnlySource = true;
+                      finalDoc = {
+                        ...freshDoc,
+                        title: recoveredDoc.title || freshDoc.title,
+                        dirty: recoveredDoc.dirty,
+                        bookmarks: recoveredDoc.bookmarks,
+                        slides: freshDoc.slides.map((sl, sIdx) => {
+                          const recSlide = recoveredDoc.slides[sIdx];
+                          return recSlide
+                            ? {
+                                ...sl,
+                                notes: recSlide.notes,
+                                hidden: recSlide.hidden,
+                                title: recSlide.title || sl.title,
+                              }
+                            : sl;
+                        }),
+                      };
+                    }
+                  } else if (reopened.ok && reopened.kind === 'dicom-dir') {
+                    const folder = reopened.dicomFolder;
+                    if (
+                      folder.studyToken &&
+                      folder.fileManifest &&
+                      folder.fileManifest.length > 0 &&
+                      typeof window.slideflow?.readDicomStudyFile === 'function'
+                    ) {
+                      const studyToken = folder.studyToken;
+                      const freshDoc = await loadDicomStudyFromSource({
+                        title: recoveredDoc.title || folder.folderName,
+                        filePath: folder.folderName,
+                        fileManifest: folder.fileManifest,
+                        studyToken,
+                        sourceKind: 'disk-backed',
+                        readFileBytes: async (fileName) => {
+                          const res = await window.slideflow!.readDicomStudyFile({ studyToken, fileName });
+                          return res.ok && res.bytes ? res.bytes : null;
+                        },
+                        onRelease: () => {
+                          void window.slideflow?.releaseDicomStudy?.(studyToken);
+                        },
+                      });
+                      dicomStudyTokensRef.current[freshDoc.id] = studyToken;
+                      finalDoc = {
+                        ...freshDoc,
+                        bookmarks: recoveredDoc.bookmarks,
+                        dirty: recoveredDoc.dirty,
+                      };
+                    }
+                  } else if (!reopened.ok) {
+                    sourceWarning = reopened.message;
+                  }
+                } catch (err) {
+                  sourceWarning = err instanceof Error ? err.message : String(err);
+                }
               }
+
+              setSessions((prev) => [
+                ...prev,
+                {
+                  doc: finalDoc,
+                  history: new HistoryManager(),
+                  activeSlideIndex: 0,
+                  selectedSlideIds: finalDoc.slides[0] ? [finalDoc.slides[0].id] : [],
+                  selectedElementIds: [],
+                },
+              ]);
+              setActiveDocId(finalDoc.id);
+
+              let restoredSlideIdx = 0;
+              if (entry.sessionJson) {
+                try {
+                  const parsed = parseTeachingSessionJson(entry.sessionJson);
+                  const remapped = applyTeachingSession(parsed.session, finalDoc);
+                  restoredSlideIdx = remapped.activeSlideIndex;
+                } catch {
+                  // Ignore corrupt session payload while still restoring document
+                }
+              }
+              syncSessionSwitch(finalDoc, restoredSlideIdx);
+              setRecoveryEntries((prev) => prev.filter((e) => e.docId !== entry.docId));
+              void window.slideflow?.clearRecovery(entry.docId);
+              if (sourceWarning) {
+                showToast(`Recovered "${finalDoc.title}" with warning: ${sourceWarning}`, 6500);
+              } else {
+                showToast(`Recovered "${finalDoc.title}"`);
+              }
+            } catch {
+              setRecoveryEntries([]);
             }
-            setRecoveryEntries((prev) => prev.filter((e) => e.docId !== entry.docId));
-            void window.slideflow?.clearRecovery(entry.docId);
-            showToast(`Recovered "${doc.title}"`);
-          } catch {
-            setRecoveryEntries([]);
-          }
+          })();
         }}
         onDiscardAll={() => {
           setRecoveryEntries([]);

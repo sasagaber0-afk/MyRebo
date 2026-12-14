@@ -469,12 +469,13 @@ export const HelpOnboardingDialog: React.FC<HelpOnboardingDialogProps> = ({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, [open, onClose]);
 
   const toggleLanguage = (nextLang: HelpLang) => {

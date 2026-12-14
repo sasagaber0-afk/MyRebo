@@ -45,7 +45,9 @@ import type { GestureActionId, GestureSettings, SmartBoardSettings } from '@shar
 import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import { formatMenuShortcut } from '@shared/platform';
 import { formatShortcut, type ResolvedShortcutMap } from '@shared/shortcuts';
+import { resolveSlideMmPerPt } from '@shared/clinicalTools';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import type { MultiPaneWorkspaceState, PaneState } from '@shared/multiPane';
 import { SlideRenderer } from '@engine/renderer/slideRenderer';
 import type { ViewportState } from '@engine/zoom/zoomEngine';
 import type { DicomWindowLevel } from '@shared/dicomModel';
@@ -147,7 +149,8 @@ interface PresenterDashboardProps {
   onSetCountdownMinutes: (mins: number) => void;
   onPointerActivity: (
     kind: 'laser' | 'spotlight' | 'magnifier',
-    pt: { x: number; y: number; active: boolean } | null
+    pt: { x: number; y: number; active: boolean } | null,
+    paneId?: string
   ) => void;
   onToggleAudienceWindow: (windowed: boolean) => void;
   onOpenDisplays: () => void;
@@ -158,11 +161,29 @@ interface PresenterDashboardProps {
   onAddQuickOverlayStroke?: (slideId: string, stroke: QuickInkStroke) => void;
   activeSplitPane?: 'primary' | 'compare';
   onPaneFocus?: (pane: 'primary' | 'compare') => void;
+  onFocusPaneId?: (paneId: string) => void;
   primaryPaneId?: string;
   primaryAnnotationScopeKey?: string;
   comparePaneId?: string;
   compareAnnotationScopeKey?: string;
   activeAnnotationScopeKey?: string;
+  allDocs?: SlideFlowDocument[];
+  multiPane?: MultiPaneWorkspaceState;
+  getPaneViewport?: (pane: PaneState) => ViewportState;
+  onPaneViewportChange?: (paneId: string, next: ViewportState) => void;
+  onPaneLiveViewportChange?: (paneId: string, next: ViewportState) => void;
+  onPaneSelectSlide?: (paneId: string, slideIndex: number) => void;
+  onPaneSelectDoc?: (paneId: string, docId: string) => void;
+  onClosePane?: (paneId: string) => void;
+  onPaneRadiologyChange?: (
+    paneId: string,
+    patch: {
+      radiologyFilter?: RadiologyFilter | null;
+      dicomWindowLevel?: DicomWindowLevel | null;
+      dicomPrivacyMask?: boolean;
+    }
+  ) => void;
+  quickInkBySlide?: Record<string, QuickInkStroke[]>;
   annotationLayers?: AnnotationLayerState[];
   onSelectLayer?: (id: AnnotationLayerId) => void;
   onToggleLayerVisible?: (id: AnnotationLayerId) => void;
@@ -171,6 +192,7 @@ interface PresenterDashboardProps {
   onBlockedLockedLayer?: (id: AnnotationLayerId) => void;
   mediaStates?: Record<string, MediaPlaybackState>;
   onMediaCommand?: (cmd: MediaControlCommand) => void;
+  calibrationsBySlide?: Record<string, number>;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -281,11 +303,22 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   compareQuickOverlayStrokes,
   onAddQuickOverlayStroke,
   onPaneFocus,
+  onFocusPaneId,
   primaryPaneId,
   primaryAnnotationScopeKey,
   comparePaneId,
   compareAnnotationScopeKey,
   activeAnnotationScopeKey,
+  allDocs,
+  multiPane,
+  getPaneViewport,
+  onPaneViewportChange,
+  onPaneLiveViewportChange,
+  onPaneSelectSlide,
+  onPaneSelectDoc,
+  onClosePane,
+  onPaneRadiologyChange,
+  quickInkBySlide,
   annotationLayers,
   onSelectLayer,
   onToggleLayerVisible,
@@ -294,6 +327,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
   onBlockedLockedLayer,
   mediaStates,
   onMediaCommand,
+  calibrationsBySlide,
 }) => {
   const [notesFontSize, setNotesFontSize] = useState(15);
   const [localLeftOpen, setLocalLeftOpen] = useState(true);
@@ -1077,19 +1111,263 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
           )}
 
           <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
+            {multiPane && multiPane.layout !== '1x1' && multiPane.panes.length > 1 && !whiteboard.active ? (
+              <div
+                data-presenter-layout={multiPane.layout}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  display: multiPane.layout === '2x2' ? 'grid' : 'flex',
+                  ...(multiPane.layout === '2x2'
+                    ? {
+                        gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                        gridTemplateRows:
+                          multiPane.panes.length > 2 ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+                        gap: 4,
+                        background: 'var(--border-subtle)',
+                      }
+                    : {}),
+                }}
+              >
+                {multiPane.panes.map((pane, idx, list) => {
+                  const isPrimarySlot = idx === 0;
+                  const paneDoc =
+                    allDocs?.find((d) => d.id === pane.documentId) ?? doc;
+                  const paneSlideIdx = Math.max(
+                    0,
+                    Math.min(Math.max(0, paneDoc.slides.length - 1), pane.slideIndex)
+                  );
+                  const paneSlide = paneDoc.slides[paneSlideIdx] ?? curSlide;
+                  const paneVp = getPaneViewport
+                    ? getPaneViewport(pane)
+                    : idx === 1 && compareViewport
+                    ? compareViewport
+                    : viewport;
+                  const isPaneActive = multiPane.activePaneId === pane.paneId;
+                  const isSplit1x2 = multiPane.layout === '1x2';
+                  const effRad = multiPane.sync.linkRadiology
+                    ? radiologyFilter
+                    : pane.radiologyFilter ?? radiologyFilter;
+                  const effWl = multiPane.sync.linkRadiology
+                    ? dicomWindowLevel
+                    : pane.dicomWindowLevel !== undefined
+                    ? pane.dicomWindowLevel
+                    : dicomWindowLevel;
+                  const effMask = multiPane.sync.linkRadiology
+                    ? dicomPrivacyMask
+                    : pane.dicomPrivacyMask ?? dicomPrivacyMask;
+                  const pointerTargetPaneId =
+                    presenterState.pointerPaneId ?? list[0]?.paneId ?? 'pane-1';
+                  const showPointerHere =
+                    presenterState.showPointer && pointerTargetPaneId === pane.paneId;
+                  return (
+                    <div
+                      key={pane.paneId}
+                      data-split-pane={isPrimarySlot ? 'primary' : idx === 1 ? 'compare' : pane.paneId}
+                      data-pane-id={pane.paneId}
+                      data-pane-active={isPaneActive ? 'true' : 'false'}
+                      onPointerDownCapture={() => {
+                        if (onFocusPaneId) onFocusPaneId(pane.paneId);
+                        else onPaneFocus?.(idx === 1 ? 'compare' : 'primary');
+                      }}
+                      className={isPaneActive ? 'sf-pane-active-ring' : undefined}
+                      style={{
+                        flex: isSplit1x2 && idx === 0 ? `0 0 ${multiPane.splitRatio * 100}%` : 1,
+                        minWidth: 0,
+                        minHeight: 0,
+                        position: 'relative',
+                        display: 'flex',
+                        borderLeft: isSplit1x2 && idx > 0 ? '1px solid var(--border-subtle)' : undefined,
+                      }}
+                    >
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'absolute',
+                          top: 8,
+                          left: 8,
+                          zIndex: 18,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div className="sf-hud-pill sf-tabular" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+                          <span>P{idx + 1}</span>
+                          {allDocs && allDocs.length > 1 && onPaneSelectDoc && (
+                            <select
+                              className="sf-select"
+                              aria-label={`Presenter pane ${idx + 1} document`}
+                              value={paneDoc.id}
+                              onChange={(e) => onPaneSelectDoc(pane.paneId, e.target.value)}
+                              style={{ height: 20, fontSize: 10.5, padding: '0 4px', maxWidth: 110 }}
+                            >
+                              {allDocs.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.title}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {onPaneSelectSlide && (
+                            <select
+                              className="sf-select"
+                              aria-label={`Presenter pane ${idx + 1} slide`}
+                              value={paneSlideIdx}
+                              onChange={(e) => onPaneSelectSlide(pane.paneId, Number(e.target.value))}
+                              style={{ height: 20, fontSize: 10.5, padding: '0 4px', maxWidth: 120 }}
+                            >
+                              {paneDoc.slides.map((s, sIdx) => (
+                                <option key={s.id} value={sIdx}>
+                                  {sIdx + 1}. {s.title || `Slide ${sIdx + 1}`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {onClosePane && (
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              aria-label={`Close Presenter pane ${idx + 1}`}
+                              onClick={() => onClosePane(pane.paneId)}
+                              style={{ height: 20, padding: '0 4px', fontSize: 10 }}
+                            >
+                              <X size={10} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <SlideCanvas
+                        doc={paneDoc}
+                        slide={paneSlide}
+                        mode="presenter"
+                        paneId={pane.paneId}
+                        annotationScopeKey={pane.annotationScopeKey}
+                        renderer={renderer}
+                        viewport={paneVp}
+                        onViewportChange={(nvp) =>
+                          onPaneViewportChange ? onPaneViewportChange(pane.paneId, nvp) : onViewportChange(nvp)
+                        }
+                        onLiveViewportChange={(nvp) =>
+                          onPaneLiveViewportChange
+                            ? onPaneLiveViewportChange(pane.paneId, nvp)
+                            : isPrimarySlot
+                            ? onLiveViewportChange?.(nvp)
+                            : undefined
+                        }
+                        annotations={annotationsBySlide[pane.annotationScopeKey] ?? []}
+                        annotationStore={annotationStore}
+                        annotationSettings={{
+                          ...annotationSettings,
+                          mmPerPt: resolveSlideMmPerPt(paneDoc, paneSlide, calibrationsBySlide),
+                        }}
+                        onAnnotationsChanged={onAnnotationsChanged}
+                        radiologyFilter={effRad}
+                        onRadiologyFilterChange={(f) =>
+                          onPaneRadiologyChange
+                            ? onPaneRadiologyChange(pane.paneId, { radiologyFilter: f })
+                            : onRadiologyFilterChange?.(f)
+                        }
+                        dicomWindowLevel={effWl}
+                        onDicomWindowLevelChange={(wl) =>
+                          onPaneRadiologyChange
+                            ? onPaneRadiologyChange(pane.paneId, { dicomWindowLevel: wl })
+                            : onDicomWindowLevelChange?.(wl)
+                        }
+                        dicomPrivacyMask={effMask}
+                        laserPoint={showPointerHere ? presenterState.laserPoint : null}
+                        spotlightPoint={showPointerHere ? presenterState.spotlightPoint : null}
+                        magnifierPoint={showPointerHere ? presenterState.magnifierPoint : null}
+                        onPointerActivity={(kind, pt) => onPointerActivity(kind, pt, pane.paneId)}
+                        onAdjustPointerSize={onAdjustPointerSize}
+                        onBlockedLockedLayer={onBlockedLockedLayer}
+                        onTogglePin={onTogglePin}
+                        calibratingRuler={Boolean(calibratingRuler && isPaneActive)}
+                        onCompleteCalibrationLine={onCompleteCalibrationLine}
+                        hideAnnotations={!annotationsVisible}
+                        cineScrollMode={cineScrollMode}
+                        onNextSlide={() =>
+                          onPaneSelectSlide && paneDoc.slides.length > 0
+                            ? onPaneSelectSlide(
+                                pane.paneId,
+                                Math.min(paneDoc.slides.length - 1, paneSlideIdx + 1)
+                              )
+                            : isPrimarySlot
+                            ? onNextSlide()
+                            : undefined
+                        }
+                        onPrevSlide={() =>
+                          onPaneSelectSlide && paneDoc.slides.length > 0
+                            ? onPaneSelectSlide(pane.paneId, Math.max(0, paneSlideIdx - 1))
+                            : isPrimarySlot
+                            ? onPrevSlide()
+                            : undefined
+                        }
+                        onJumpToSlide={(sIdx) =>
+                          onPaneSelectSlide ? onPaneSelectSlide(pane.paneId, sIdx) : onJumpToSlide(sIdx)
+                        }
+                        smartBoardSettings={smartBoardSettings}
+                        gestureSettings={gestureSettings}
+                        onGestureAction={onGestureAction}
+                        searchHighlight={isPrimarySlot ? searchHighlight : undefined}
+                        audienceFrame={
+                          isPrimarySlot
+                            ? {
+                                visible: showAudienceFrame,
+                                aspectRatio: audienceAspectRatio,
+                                mirrorMode,
+                                outputState: presenterState.outputState,
+                              }
+                            : undefined
+                        }
+                        controlsModes={controlsModes}
+                        onPaneFocus={() => {
+                          if (onFocusPaneId) onFocusPaneId(pane.paneId);
+                          else onPaneFocus?.(idx === 1 ? 'compare' : 'primary');
+                        }}
+                        quickOverlayStrokes={
+                          quickInkBySlide?.[pane.annotationScopeKey] ??
+                          (isPrimarySlot
+                            ? quickOverlayStrokes
+                            : idx === 1
+                            ? compareQuickOverlayStrokes
+                            : undefined)
+                        }
+                        onAddQuickOverlayStroke={
+                          onAddQuickOverlayStroke
+                            ? (stroke) => onAddQuickOverlayStroke(pane.annotationScopeKey, stroke)
+                            : undefined
+                        }
+                        canPrevSlide={paneSlideIdx > 0}
+                        canNextSlide={paneSlideIdx < paneDoc.slides.length - 1}
+                        mediaStates={mediaStates ?? presenterState.mediaStates}
+                        onMediaCommand={onMediaCommand}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+            <>
             {(() => {
               const primaryScope = primaryAnnotationScopeKey ?? (whiteboard.active ? '__whiteboard__' : curSlide.id);
+              const effPrimaryPaneId = primaryPaneId ?? 'pane-1';
+              const pointerTargetPaneId = presenterState.pointerPaneId ?? effPrimaryPaneId;
+              const showPrimaryPointer =
+                presenterState.showPointer && pointerTargetPaneId === effPrimaryPaneId;
               return (
             <div
               data-split-pane="primary"
-              data-pane-id={primaryPaneId ?? 'pane-1'}
+              data-pane-id={effPrimaryPaneId}
               style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex' }}
             >
               <SlideCanvas
                 doc={doc}
                 slide={curSlide}
                 mode="presenter"
-                paneId={primaryPaneId ?? 'pane-1'}
+                paneId={effPrimaryPaneId}
                 annotationScopeKey={primaryScope}
                 renderer={renderer}
                 viewport={viewport}
@@ -1097,17 +1375,20 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 onLiveViewportChange={onLiveViewportChange}
                 annotations={annotationsBySlide[primaryScope] ?? []}
                 annotationStore={annotationStore}
-                annotationSettings={annotationSettings}
+                annotationSettings={{
+                  ...annotationSettings,
+                  mmPerPt: resolveSlideMmPerPt(doc, curSlide, calibrationsBySlide),
+                }}
                 onAnnotationsChanged={onAnnotationsChanged}
                 radiologyFilter={radiologyFilter}
                 onRadiologyFilterChange={onRadiologyFilterChange}
                 dicomWindowLevel={dicomWindowLevel}
                 onDicomWindowLevelChange={onDicomWindowLevelChange}
                 dicomPrivacyMask={dicomPrivacyMask}
-                laserPoint={presenterState.showPointer ? presenterState.laserPoint : null}
-                spotlightPoint={presenterState.showPointer ? presenterState.spotlightPoint : null}
-                magnifierPoint={presenterState.showPointer ? presenterState.magnifierPoint : null}
-                onPointerActivity={onPointerActivity}
+                laserPoint={showPrimaryPointer ? presenterState.laserPoint : null}
+                spotlightPoint={showPrimaryPointer ? presenterState.spotlightPoint : null}
+                magnifierPoint={showPrimaryPointer ? presenterState.magnifierPoint : null}
+                onPointerActivity={(kind, pt) => onPointerActivity(kind, pt, effPrimaryPaneId)}
                 onAdjustPointerSize={onAdjustPointerSize}
                 onBlockedLockedLayer={onBlockedLockedLayer}
                 onTogglePin={onTogglePin}
@@ -1131,7 +1412,7 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 }}
                 controlsModes={controlsModes}
                 onPaneFocus={() => onPaneFocus?.('primary')}
-                quickOverlayStrokes={quickOverlayStrokes}
+                quickOverlayStrokes={quickInkBySlide?.[primaryScope] ?? quickOverlayStrokes}
                 onAddQuickOverlayStroke={
                   onAddQuickOverlayStroke
                     ? (stroke) => onAddQuickOverlayStroke(primaryScope, stroke)
@@ -1150,30 +1431,43 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
               const cmpSlide = doc.slides[splitCompare.compareSlideIndex] ?? curSlide;
               const cmpVp = compareViewport ?? viewport;
               const cmpScope = compareAnnotationScopeKey ?? cmpSlide.id;
+              const effComparePaneId = comparePaneId ?? 'pane-2';
+              const pointerTargetPaneId = presenterState.pointerPaneId ?? (primaryPaneId ?? 'pane-1');
+              const showCmpPointer =
+                presenterState.showPointer && pointerTargetPaneId === effComparePaneId;
               return (
                 <div
                   data-split-pane="compare"
-                  data-pane-id={comparePaneId ?? 'pane-2'}
+                  data-pane-id={effComparePaneId}
                   style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderLeft: '1px solid var(--border-subtle)' }}
                 >
                   <SlideCanvas
                     doc={doc}
                     slide={cmpSlide}
                     mode="presenter"
-                    paneId={comparePaneId ?? 'pane-2'}
+                    paneId={effComparePaneId}
                     annotationScopeKey={cmpScope}
                     renderer={renderer}
                     viewport={cmpVp}
                     onViewportChange={(nvp) => (onCompareViewportChange ?? onViewportChange)(nvp)}
+                    onLiveViewportChange={onLiveViewportChange}
                     annotations={annotationsBySlide[cmpScope] ?? []}
                     annotationStore={annotationStore}
-                    annotationSettings={annotationSettings}
+                    annotationSettings={{
+                      ...annotationSettings,
+                      mmPerPt: resolveSlideMmPerPt(doc, cmpSlide, calibrationsBySlide),
+                    }}
                     onAnnotationsChanged={onAnnotationsChanged}
                     radiologyFilter={radiologyFilter}
                     onRadiologyFilterChange={onRadiologyFilterChange}
                     dicomWindowLevel={dicomWindowLevel}
                     onDicomWindowLevelChange={onDicomWindowLevelChange}
                     dicomPrivacyMask={dicomPrivacyMask}
+                    laserPoint={showCmpPointer ? presenterState.laserPoint : null}
+                    spotlightPoint={showCmpPointer ? presenterState.spotlightPoint : null}
+                    magnifierPoint={showCmpPointer ? presenterState.magnifierPoint : null}
+                    onPointerActivity={(kind, pt) => onPointerActivity(kind, pt, effComparePaneId)}
+                    onAdjustPointerSize={onAdjustPointerSize}
                     hideAnnotations={!annotationsVisible}
                     onBlockedLockedLayer={onBlockedLockedLayer}
                     cineScrollMode={cineScrollMode}
@@ -1189,11 +1483,13 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                       })
                     }
                     smartBoardSettings={smartBoardSettings}
+                    gestureSettings={gestureSettings}
+                    onGestureAction={onGestureAction}
                     controlsModes={controlsModes}
                     mediaStates={mediaStates ?? presenterState.mediaStates}
                     onMediaCommand={onMediaCommand}
                     onPaneFocus={() => onPaneFocus?.('compare')}
-                    quickOverlayStrokes={compareQuickOverlayStrokes}
+                    quickOverlayStrokes={quickInkBySlide?.[cmpScope] ?? compareQuickOverlayStrokes}
                     onAddQuickOverlayStroke={
                       onAddQuickOverlayStroke ? (stroke) => onAddQuickOverlayStroke(cmpScope, stroke) : undefined
                     }
@@ -1203,6 +1499,8 @@ export const PresenterDashboard: React.FC<PresenterDashboardProps> = ({
                 </div>
               );
             })()}
+            </>
+            )}
 
             {/* Movable, Resizable (Width, Height & Both), Toggleable Floating Toolbar */}
             <FloatingAnnotationDock

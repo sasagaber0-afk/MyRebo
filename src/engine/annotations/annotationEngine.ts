@@ -502,6 +502,47 @@ export class AnnotationStore {
     return true;
   }
 
+  public pruneDocument(docId: string, slideIds: Iterable<string>): boolean {
+    const slideIdSet = new Set(slideIds);
+    const belongsToClosedDoc = (scopeKey: string): boolean => {
+      if (slideIdSet.has(scopeKey)) return true;
+      if (scopeKey.startsWith('pane::')) {
+        const parts = scopeKey.split('::');
+        const scopeDocId = parts[2];
+        const scopeSlideId = parts[3];
+        return scopeDocId === docId || (scopeSlideId ? slideIdSet.has(scopeSlideId) : false);
+      }
+      return false;
+    };
+
+    let changed = false;
+    const nextBySlide: Record<string, AnnotationItem[]> = {};
+    for (const [k, items] of Object.entries(this.bySlide)) {
+      if (belongsToClosedDoc(k)) {
+        changed = true;
+      } else {
+        nextBySlide[k] = items;
+      }
+    }
+    this.bySlide = nextBySlide;
+
+    const prevUndoLen = this.undoStack.length;
+    this.undoStack = this.undoStack.filter((e) => !belongsToClosedDoc(e.slideId));
+    if (this.undoStack.length !== prevUndoLen) changed = true;
+
+    const prevRedoLen = this.redoStack.length;
+    this.redoStack = this.redoStack.filter((e) => !belongsToClosedDoc(e.slideId));
+    if (this.redoStack.length !== prevRedoLen) changed = true;
+
+    if (this.activeTransaction && belongsToClosedDoc(this.activeTransaction.slideId)) {
+      this.activeTransaction = null;
+      this.transactionDirty = false;
+    }
+
+    this.recalculateTemporaryCount();
+    return changed;
+  }
+
   public pruneExpiredTemporary(maxAgeMs = 5000, nowMs = Date.now()): boolean {
     if (this.temporaryCount === 0) return false;
     let changed = false;

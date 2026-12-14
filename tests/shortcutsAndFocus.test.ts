@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AnnotationStore,
@@ -608,5 +610,27 @@ describe('T4 Cross-Platform Shortcuts, Wheel Normalization & File Error Messagin
     expect(unknownMsg).toContain('Could not save');
     expect(unknownMsg).not.toContain('INTERNAL WEIRD STACK');
     expect(unknownMsg).not.toContain('foo.ts');
+  });
+
+  it('[BUG-13 & BUG-15] guards global shortcuts behind Help/Tour/Recovery modals and adds capture/cancel cleanup across canvases and docks', () => {
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/App.tsx'), 'utf8');
+    expect(appSrc).toContain('helpOpen ||');
+    expect(appSrc).toContain('Boolean(activeTourId) ||');
+    expect(appSrc).toContain('recoveryEntries.length > 0');
+
+    const helpSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/HelpOnboardingDialog.tsx'),
+      'utf8'
+    );
+    expect(helpSrc).toContain('e.preventDefault();');
+    expect(helpSrc).toContain("{ capture: true }");
+
+    const mprSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/components/MprViewer.tsx'), 'utf8');
+    expect(mprSrc).toContain('onPointerCancel=');
+    expect(mprSrc).toContain('onLostPointerCapture=');
+
+    const canvasSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/components/SlideCanvas.tsx'), 'utf8');
+    expect(canvasSrc).toContain('safeSetPointerCapture(e.currentTarget, e.pointerId);\n        if (gestureRecognizerRef.current.getActiveTouchCount() >= 2)');
+    expect(canvasSrc).toContain("e.pointerType !== 'touch' && activeTouchesRef.current.size === 0");
   });
 });

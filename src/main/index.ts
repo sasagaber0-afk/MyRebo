@@ -10,6 +10,7 @@ import type {
   DicomFolderOpenResult,
   DisplayDescriptor,
   FileOpenResult,
+  RecoveryReopenResult,
   SampleFileDescriptor,
   SaveFileResult,
   SessionFileOpenResult,
@@ -27,11 +28,15 @@ import {
   DICOM_EXTENSIONS,
   FileCapabilityManager,
   IMAGE_EXTENSIONS,
+  MAX_IMAGE_FILE_IPC_BYTES,
+  MAX_MEDIA_FILE_IPC_BYTES,
   MEDIA_EXTENSIONS,
   PRESENTATION_EXTENSIONS,
   WRITABLE_PRESENTATION_EXTENSIONS,
   collectDicomFilesInDirectory,
   isPathInsideRoot,
+  readFileWithinSizeLimit,
+  resolveMaxIpcFileBytes,
   validateRawFilePath,
 } from './security/fileCapabilities';
 import {
@@ -227,7 +232,13 @@ async function openAuthorizedFileForWindow(params: {
     allowedRoot: params.allowedRoot,
   });
 
-  const buf = await fs.promises.readFile(cap.canonicalPath);
+  let buf: Buffer;
+  try {
+    buf = await readFileWithinSizeLimit(cap.canonicalPath, resolveMaxIpcFileBytes(cap.extension));
+  } catch (err) {
+    fileCapabilities.revokeToken(cap.token, params.ownerWindowId);
+    throw err;
+  }
   let dicomStudyToken: string | undefined;
   if (DICOM_EXTENSIONS.has(cap.extension)) {
     dicomStudyToken = dicomStudyBroker.registerDiskStudy({
@@ -242,10 +253,11 @@ async function openAuthorizedFileForWindow(params: {
     const rec = fileCapabilities.registerTrustedRecentFile(cap.canonicalPath);
     recentId = rec.id;
     if (storageManager) {
-      const currentSettings = storageManager.loadSettings();
-      currentSettings.recentFiles = fileCapabilities.getPersistedRecentFiles();
-      await storageManager.saveSettings(currentSettings);
-      broadcastSettingsChanged(currentSettings);
+      const updatedSettings = await storageManager.updateSettings((cur) => ({
+        ...cur,
+        recentFiles: fileCapabilities.getPersistedRecentFiles(),
+      }));
+      broadcastSettingsChanged(updatedSettings);
     }
   }
 
@@ -759,7 +771,7 @@ function registerIpcHandlers(): void {
     if (!IMAGE_EXTENSIONS.has(ext)) {
       throw new Error(`Unsupported image extension: .${ext}`);
     }
-    const buf = await fs.promises.readFile(canonicalPath);
+    const buf = await readFileWithinSizeLimit(canonicalPath, MAX_IMAGE_FILE_IPC_BYTES);
     const fileName = path.basename(canonicalPath);
     return {
       filePath: fileName,
@@ -794,11 +806,7 @@ function registerIpcHandlers(): void {
     if (!MEDIA_EXTENSIONS.has(ext)) {
       throw new Error(`Unsupported media extension: .${ext}`);
     }
-    const MAX_MEDIA_BYTES = 120 * 1024 * 1024;
-    if (stat.size > MAX_MEDIA_BYTES) {
-      throw new Error(`Media file exceeds maximum size (${MAX_MEDIA_BYTES} bytes).`);
-    }
-    const buf = await fs.promises.readFile(canonicalPath);
+    const buf = await readFileWithinSizeLimit(canonicalPath, MAX_MEDIA_FILE_IPC_BYTES);
     const fileName = path.basename(canonicalPath);
     return {
       filePath: fileName,
@@ -828,7 +836,7 @@ function registerIpcHandlers(): void {
       syncGeneration: valid.syncGeneration,
       role: auth.role,
       senderWebContentsId: auth.webContentsId,
-      getActiveAudienceSync: () => syncCoordinator.getActiveDicomSync(),
+      getActiveAudienceSync: () => syncCoordinator.getActiveDicomSyncForToken(valid.studyToken),
     });
   });
 
@@ -847,7 +855,7 @@ function registerIpcHandlers(): void {
       syncGeneration,
       role: auth.role,
       senderWebContentsId: auth.webContentsId,
-      activeAudienceSync: syncCoordinator.getActiveDicomSync(),
+      activeAudienceSync: syncCoordinator.getActiveDicomSyncForToken(studyToken),
     });
   });
 
@@ -885,7 +893,7 @@ function registerIpcHandlers(): void {
 
   handleAuthorized('file:read-authorized', async (auth, _e, fileToken: unknown) => {
     const cap = fileCapabilities.authorizeRead(fileToken, auth.webContentsId);
-    const buf = await fs.promises.readFile(cap.canonicalPath);
+    const buf = await readFileWithinSizeLimit(cap.canonicalPath, resolveMaxIpcFileBytes(cap.extension));
     return {
       filePath: cap.fileName,
       fileToken: cap.token,
@@ -935,10 +943,11 @@ function registerIpcHandlers(): void {
         allowedExtensions: WRITABLE_PRESENTATION_EXTENSIONS,
       });
       const rec = fileCapabilities.registerTrustedRecentFile(cap.canonicalPath);
-      const currentSettings = storageManager.loadSettings();
-      currentSettings.recentFiles = fileCapabilities.getPersistedRecentFiles();
-      await storageManager.saveSettings(currentSettings);
-      broadcastSettingsChanged(currentSettings);
+      const updatedSettings = await storageManager.updateSettings((cur) => ({
+        ...cur,
+        recentFiles: fileCapabilities.getPersistedRecentFiles(),
+      }));
+      broadcastSettingsChanged(updatedSettings);
       return {
         fileToken: cap.token,
         fileName: cap.fileName,
@@ -1202,10 +1211,12 @@ function registerIpcHandlers(): void {
   handleAuthorized('displays:set-prefs', async (_auth, _e, prefs: unknown) => {
     const safePatch = assertValidDisplayPreferencesPatch(prefs);
     const next = displayManager.updatePreferences(safePatch);
-    const settings = storageManager.loadSettings();
-    settings.displays = next;
     syncCoordinator.setControlAuthority(next.controlAuthority ?? 'shared');
-    await storageManager.saveSettings(settings);
+    const updatedSettings = await storageManager.updateSettings((cur) => ({
+      ...cur,
+      displays: next,
+    }));
+    broadcastSettingsChanged(updatedSettings);
     if (audienceWindows.size > 0) {
       createOrUpdateAudienceWindows(next.windowedAudience);
     }
@@ -1291,17 +1302,19 @@ function registerIpcHandlers(): void {
   );
   handleAuthorized('settings:save', async (_auth, _e, rawSettings: unknown) => {
     const merged = migrateAndValidateSettings(rawSettings);
-    // Main owns trusted recentFiles; never accept renderer-injected file paths.
-    merged.recentFiles = fileCapabilities.getPersistedRecentFiles();
     const myEpoch = ++settingsSaveEpoch;
-    await storageManager.saveSettings(merged);
+    const saved = await storageManager.updateSettings(() => ({
+      ...merged,
+      // Main owns trusted recentFiles; never accept renderer-injected file paths.
+      recentFiles: fileCapabilities.getPersistedRecentFiles(),
+    }));
     if (myEpoch !== settingsSaveEpoch) {
       return;
     }
-    displayManager.updatePreferences(merged.displays);
-    syncCoordinator.setControlAuthority(merged.displays.controlAuthority ?? 'shared');
-    updateManager?.updateSettings(merged.updates);
-    broadcastSettingsChanged(merged);
+    displayManager.updatePreferences(saved.displays);
+    syncCoordinator.setControlAuthority(saved.displays.controlAuthority ?? 'shared');
+    updateManager?.updateSettings(saved.updates);
+    broadcastSettingsChanged(saved);
   });
 
   handleAuthorized('updater:get-state', () => updateManager!.getState());
@@ -1314,13 +1327,14 @@ function registerIpcHandlers(): void {
     ipcGuard.authorizeEvent('updater:dismiss', event);
     const clean = typeof version === 'string' && version.length <= 64 ? version : '';
     const snapshot = updateManager!.dismissUpdate(clean);
-    const currentSettings = storageManager.loadSettings();
-    currentSettings.updates.dismissedVersion = snapshot.dismissedVersion;
-    await storageManager.saveSettings(currentSettings);
+    const updatedSettings = await storageManager.updateSettings((cur) => ({
+      ...cur,
+      updates: { ...cur.updates, dismissedVersion: snapshot.dismissedVersion },
+    }));
     if (studioWindow && !studioWindow.isDestroyed()) {
-      studioWindow.webContents.send('settings:changed', createSanitizedSettingsForRole(currentSettings, 'studio'));
+      studioWindow.webContents.send('settings:changed', createSanitizedSettingsForRole(updatedSettings, 'studio'));
     }
-    const audienceSettings = createSanitizedSettingsForRole(currentSettings, 'audience');
+    const audienceSettings = createSanitizedSettingsForRole(updatedSettings, 'audience');
     for (const managed of audienceWindows.values()) {
       if (!managed.win.isDestroyed()) {
         managed.win.webContents.send('settings:changed', audienceSettings);
@@ -1341,9 +1355,29 @@ function registerIpcHandlers(): void {
     updateManager?.setPresentationActive(active === true);
   });
 
-  handleAuthorized('recovery:write', (_auth, _e, entry: unknown) => {
+  handleAuthorized('recovery:write', (auth, _e, entry: unknown) => {
     const validEntry = assertValidRecoveryEntry(entry);
-    return storageManager.writeRecoverySnapshot(validEntry);
+    let trustedSource: { kind: 'file' | 'dicom-dir'; canonicalPath: string } | undefined;
+    if (validEntry.sourceFileToken) {
+      try {
+        const cap = fileCapabilities.authorizeRead(validEntry.sourceFileToken, auth.webContentsId);
+        trustedSource = { kind: 'file', canonicalPath: cap.canonicalPath };
+      } catch {
+        // Ignore expired or mismatched capability token
+      }
+    } else if (validEntry.sourceStudyToken) {
+      const root = dicomStudyBroker.getDiskStudyRoot(validEntry.sourceStudyToken, auth.webContentsId);
+      if (root) {
+        trustedSource = { kind: 'dicom-dir', canonicalPath: root };
+      }
+    }
+    if (!trustedSource) {
+      trustedSource = storageManager.getRecoverySnapshot(validEntry.docId)?.trustedSource;
+    }
+    return storageManager.writeRecoverySnapshot({
+      ...validEntry,
+      ...(trustedSource ? { trustedSource } : {}),
+    });
   });
   handleAuthorized('recovery:clear', (_auth, _e, docId: unknown) => {
     const validId = assertValidDocId(docId);
@@ -1351,6 +1385,54 @@ function registerIpcHandlers(): void {
   });
   handleAuthorized('recovery:list', () => storageManager.listRecoverySnapshots());
   handleAuthorized('recovery:clear-all', () => storageManager.clearAllRecoverySnapshots());
+  handleAuthorized('recovery:reopen-source', async (auth, _e, docId: unknown): Promise<RecoveryReopenResult> => {
+    const validId = assertValidDocId(docId);
+    const snapshot = storageManager.getRecoverySnapshot(validId);
+    const src = snapshot?.trustedSource;
+    if (!src) {
+      return {
+        ok: false,
+        missing: true,
+        message: 'Original source location was not recorded for this recovery entry.',
+      };
+    }
+    try {
+      const validatedPath = validateRawFilePath(src.canonicalPath);
+      if (!fs.existsSync(validatedPath) || fs.lstatSync(validatedPath).isSymbolicLink()) {
+        return {
+          ok: false,
+          missing: true,
+          message: 'Original source file or folder no longer exists or is unsafe to reopen.',
+        };
+      }
+      const realTarget = await fs.promises.realpath(validatedPath);
+      const st = await fs.promises.stat(realTarget);
+      if (src.kind === 'dicom-dir') {
+        if (!st.isDirectory()) {
+          return { ok: false, missing: true, message: 'Original DICOM directory is missing.' };
+        }
+        const dicomFolder = openAuthorizedDicomFolderForWindow(realTarget, auth.webContentsId);
+        return { ok: true, kind: 'dicom-dir', dicomFolder };
+      }
+      if (!st.isFile()) {
+        return { ok: false, missing: true, message: 'Original file could not be found.' };
+      }
+      const file = await openAuthorizedFileForWindow({
+        filePath: realTarget,
+        ownerWindowId: auth.webContentsId,
+        scope: 'recent',
+        allowWrite: true,
+        recordRecent: false,
+      });
+      return { ok: true, kind: 'file', file };
+    } catch (err) {
+      return {
+        ok: false,
+        missing: true,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
 
   handleAuthorized('app:print', () => {
     if (studioWindow && !studioWindow.isDestroyed()) {

@@ -24,6 +24,7 @@ import type {
   FileOpenResult,
   InstallUpdateResult,
   RecoveryEntry,
+  RecoveryReopenResult,
   SampleFileDescriptor,
   SaveFileOptions,
   SaveFileResult,
@@ -82,6 +83,7 @@ export interface SlideFlowBridge {
   clearRecovery: (docId: string) => Promise<void>;
   listRecoveries: () => Promise<RecoveryEntry[]>;
   clearAllRecoveries: () => Promise<void>;
+  reopenRecoverySource?: (docId: string) => Promise<RecoveryReopenResult>;
   printCurrentWindow: () => Promise<void>;
   toggleWindowFullscreen?: () => Promise<boolean>;
   getWindowFullscreen?: () => Promise<boolean>;
@@ -200,6 +202,7 @@ const api: SlideFlowBridge = {
   clearRecovery: (docId) => ipcRenderer.invoke('recovery:clear', docId),
   listRecoveries: () => ipcRenderer.invoke('recovery:list'),
   clearAllRecoveries: () => ipcRenderer.invoke('recovery:clear-all'),
+  reopenRecoverySource: (docId) => ipcRenderer.invoke('recovery:reopen-source', docId),
   printCurrentWindow: () => ipcRenderer.invoke('app:print'),
   toggleWindowFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
   getWindowFullscreen: () => ipcRenderer.invoke('window:get-fullscreen'),

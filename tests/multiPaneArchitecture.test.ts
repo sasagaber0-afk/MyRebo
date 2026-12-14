@@ -535,4 +535,40 @@ describe('Workstream B — Unified Multi-Pane State Architecture', () => {
     expect(remapped.paneAnnotationsByScope?.[outScope2]?.[0].slideId).toBe(outScope2);
     expect(remapped.paneAnnotationsByScope?.['target_s1']).toBeUndefined();
   });
+
+  it('[BUG-17] setPaneDocument scales linked normalized viewport center & zoom across different document aspect ratios', () => {
+    const docWide = createBlankDocument('Wide 16:9');
+    const docSquare = createBlankDocument('Square CT');
+    docSquare.slideWidth = 512;
+    docSquare.slideHeight = 512;
+
+    const descWide: PaneDocumentDescriptor = {
+      id: docWide.id,
+      slideWidth: docWide.slideWidth,
+      slideHeight: docWide.slideHeight,
+      slides: docWide.slides,
+    };
+    const descSquare: PaneDocumentDescriptor = {
+      id: docSquare.id,
+      slideWidth: docSquare.slideWidth,
+      slideHeight: docSquare.slideHeight,
+      slides: docSquare.slides,
+    };
+
+    let mp = createInitialMultiPaneState(descWide, 0);
+    mp = setMultiPaneLayout(mp, '1x2', () => descWide, descWide);
+    mp = setLinkZoomPan(mp, true, { [docWide.id]: { width: docWide.slideWidth, height: docWide.slideHeight } });
+    // Center in wide doc is (480, 270); offset quarter width/height -> (240, 135)
+    mp = updatePaneViewport(mp, 'pane-2', { centerSlideX: 240, centerSlideY: 135, relativeZoom: 2 });
+
+    // Switch pane-2 from Wide (960x540) to Square (512x512) with linkZoomPan=true
+    const next = setPaneDocument(mp, 'pane-2', descSquare, 0, false, {
+      [docWide.id]: { width: docWide.slideWidth, height: docWide.slideHeight },
+    });
+    const p2 = next.panes.find((p) => p.paneId === 'pane-2')!;
+    // Center X=240/960=0.25 -> 128 on 512; Center Y=135/540=0.25 -> 128 on 512
+    expect(p2.normalizedViewport.centerSlideX).toBeCloseTo(128, 2);
+    expect(p2.normalizedViewport.centerSlideY).toBeCloseTo(128, 2);
+    expect(p2.normalizedViewport.relativeZoom).toBeCloseTo(2, 4);
+  });
 });

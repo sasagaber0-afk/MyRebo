@@ -160,6 +160,18 @@ export class MultiDisplaySyncCoordinator {
     return this.cachedDicomSync ?? null;
   }
 
+  public getActiveDicomSyncForToken(studyToken: string): DicomAudienceSyncDescriptor | null {
+    if (this.cachedDicomSync && this.cachedDicomSync.studyToken === studyToken) {
+      return this.cachedDicomSync;
+    }
+    for (const desc of Object.values(this.cachedAdditionalDicomSyncs)) {
+      if (desc.studyToken === studyToken) {
+        return desc;
+      }
+    }
+    return null;
+  }
+
   public updateAudienceDicomSyncStatus(status: DicomAudienceSyncStatus): DicomAudienceSyncStatus | null {
     if (!this.cachedDicomSync) {
       return null;

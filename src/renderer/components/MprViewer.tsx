@@ -235,12 +235,20 @@ const MprPlanePane: React.FC<MprPlanePaneProps> = ({
             initWw: eff.windowWidth,
             initWc: eff.windowCenter,
           };
-          e.currentTarget.setPointerCapture?.(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          } catch {
+            // ignore
+          }
           return;
         }
         if (e.button === 0) {
           dragModeRef.current = { kind: 'crosshair' };
-          e.currentTarget.setPointerCapture?.(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          } catch {
+            // ignore
+          }
           updateCursorFromPointer(e.clientX, e.clientY);
         }
       }}
@@ -272,6 +280,19 @@ const MprPlanePane: React.FC<MprPlanePaneProps> = ({
             // ignore
           }
         }
+      }}
+      onPointerCancel={(e) => {
+        dragModeRef.current = { kind: 'none' };
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+        }
+      }}
+      onLostPointerCapture={() => {
+        dragModeRef.current = { kind: 'none' };
       }}
       onWheel={(e) => {
         e.preventDefault();

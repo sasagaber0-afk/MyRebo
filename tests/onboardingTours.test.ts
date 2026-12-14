@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   computeTourPopoverPosition,
@@ -102,17 +104,21 @@ describe('Onboarding Spotlight Tours & Demo Video Catalog', () => {
       expect(isSupportedOnboardingVideoBlob(item.suggestedFileName, 'video/webm')).toBe(true);
     }
 
+    // [BUG-21] Tightened entry URL allowlist rejects arbitrary asset CDN & wrong release tags
     expect(
       isTrustedOnboardingVideoUrl('https://objects.githubusercontent.com/github-production-release-asset/demo.webm')
-    ).toBe(true);
-    expect(isTrustedOnboardingVideoUrl('http://github.com/sasagaber0-afk/MyRebo/releases/download/v1/demo.webm')).toBe(
+    ).toBe(false);
+    expect(
+      isTrustedOnboardingVideoUrl('https://github.com/sasagaber0-afk/MyRebo/releases/download/v2.0.0/other.webm')
+    ).toBe(false);
+    expect(isTrustedOnboardingVideoUrl('http://github.com/sasagaber0-afk/MyRebo/releases/download/onboarding-videos-v1/01-welcome-overview.webm')).toBe(
       false
     );
     expect(isTrustedOnboardingVideoUrl('javascript:alert(1)')).toBe(false);
     expect(isTrustedOnboardingVideoUrl('file:///etc/passwd')).toBe(false);
     expect(isTrustedOnboardingVideoUrl('https://evil.example.com/demo.webm')).toBe(false);
     expect(
-      isTrustedOnboardingVideoUrl('https://github.com/other-org/other-repo/releases/download/v1/demo.webm')
+      isTrustedOnboardingVideoUrl('https://github.com/other-org/other-repo/releases/download/onboarding-videos-v1/demo.webm')
     ).toBe(false);
 
     expect(isSupportedOnboardingVideoBlob('walkthrough.mp4', 'video/mp4')).toBe(true);
@@ -129,5 +135,9 @@ describe('Onboarding Spotlight Tours & Demo Video Catalog', () => {
     const prodCsp = buildRendererCsp();
     expect(prodCsp).toContain("media-src 'self' blob: data:");
     expect(prodCsp).not.toContain('github.com');
+
+    // [BUG-21] App passes handleChangeMode (not raw setMode) to SpotlightTourOverlay
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/App.tsx'), 'utf8');
+    expect(appSrc).toContain('onSwitchMode={handleChangeMode}');
   });
 });

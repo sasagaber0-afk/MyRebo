@@ -8,10 +8,16 @@ import { StorageAndRecoveryManager } from '../src/main/recoveryManager';
 import {
   FileCapabilityError,
   FileCapabilityManager,
+  MAX_DICOM_SINGLE_FILE_IPC_BYTES,
+  MAX_GENERAL_IPC_FILE_BYTES,
+  MAX_IMAGE_FILE_IPC_BYTES,
+  MAX_MEDIA_FILE_IPC_BYTES,
   PRESENTATION_EXTENSIONS,
   WRITABLE_PRESENTATION_EXTENSIONS,
   type CapabilityFsOps,
   collectDicomFilesInDirectory,
+  readFileWithinSizeLimit,
+  resolveMaxIpcFileBytes,
   sanitizeSuggestedFileName,
   validateRawFilePath,
 } from '../src/main/security/fileCapabilities';
@@ -920,6 +926,86 @@ describe('Workstream B — Electron IPC, Capability & Filesystem Security Harden
       const cappedScan = collectDicomFilesInDirectory(scanDir, { maxFiles: 2 });
       expect(cappedScan.files).toHaveLength(2);
       expect(cappedScan.truncated).toBe(true);
+    });
+
+    it('27. [BUG-05] readFileWithinSizeLimit rejects oversized files via stat before calling readFile', async () => {
+      expect(resolveMaxIpcFileBytes('png')).toBe(MAX_IMAGE_FILE_IPC_BYTES);
+      expect(resolveMaxIpcFileBytes('mp4')).toBe(MAX_MEDIA_FILE_IPC_BYTES);
+      expect(resolveMaxIpcFileBytes('dcm')).toBe(MAX_DICOM_SINGLE_FILE_IPC_BYTES);
+      expect(resolveMaxIpcFileBytes('pptx')).toBe(MAX_GENERAL_IPC_FILE_BYTES);
+
+      let readCalled = 0;
+      await expect(
+        readFileWithinSizeLimit('/virtual/huge.pptx', MAX_GENERAL_IPC_FILE_BYTES, {
+          statFn: async () => ({ isFile: () => true, size: MAX_GENERAL_IPC_FILE_BYTES + 1 }),
+          readFileFn: async () => {
+            readCalled += 1;
+            return Buffer.alloc(10);
+          },
+        })
+      ).rejects.toThrow(/exceeds maximum allowed size/);
+      expect(readCalled).toBe(0);
+
+      const okBuf = await readFileWithinSizeLimit('/virtual/small.png', MAX_IMAGE_FILE_IPC_BYTES, {
+        statFn: async () => ({ isFile: () => true, size: 4 }),
+        readFileFn: async () => {
+          readCalled += 1;
+          return Buffer.from([1, 2, 3, 4]);
+        },
+      });
+      expect(readCalled).toBe(1);
+      expect(okBuf.byteLength).toBe(4);
+    });
+
+    it('28. [BUG-07] recovery:reopen-source is studio-only and StorageAndRecoveryManager keeps trustedSource internal while stripping it from renderer listRecoveries', async () => {
+      expect(CHANNEL_ROLE_POLICIES['recovery:reopen-source']).toBe('studio');
+      const userData = path.join(tmpRoot, 'rec-source-mgr');
+      fs.mkdirSync(userData, { recursive: true });
+      const mgr = new StorageAndRecoveryManager(userData);
+      await mgr.writeRecoverySnapshot({
+        docId: 'rec_pdf_1',
+        title: 'CT Atlas',
+        filePath: 'CTAtlas.pdf',
+        savedAt: 1000,
+        documentJson: '{"id":"rec_pdf_1","slides":[]}',
+        trustedSource: { kind: 'file', canonicalPath: '/secret/private/CTAtlas.pdf' },
+      });
+
+      const listed = mgr.listRecoverySnapshots();
+      expect(listed).toHaveLength(1);
+      expect((listed[0] as unknown as Record<string, unknown>).trustedSource).toBeUndefined();
+      expect(listed[0].filePath).toBe('CTAtlas.pdf');
+
+      const internal = mgr.getRecoverySnapshot('rec_pdf_1');
+      expect(internal?.trustedSource).toEqual({
+        kind: 'file',
+        canonicalPath: '/secret/private/CTAtlas.pdf',
+      });
+    });
+
+    it('29. [BUG-14] serializes concurrent StorageAndRecoveryManager.updateSettings mutations without losing disjoint fields', async () => {
+      const userData = path.join(tmpRoot, 'concurrent-settings');
+      fs.mkdirSync(userData, { recursive: true });
+      const mgr = new StorageAndRecoveryManager(userData);
+
+      await Promise.all([
+        mgr.updateSettings((cur) => ({ ...cur, theme: 'light' })),
+        mgr.updateSettings((cur) => ({
+          ...cur,
+          displays: { ...cur.displays, windowedAudience: true },
+        })),
+        mgr.updateSettings((cur) => ({
+          ...cur,
+          updates: { ...cur.updates, dismissedVersion: '9.9.9' },
+        })),
+      ]);
+      await mgr.flushPendingWrites();
+
+      const freshMgr = new StorageAndRecoveryManager(userData);
+      const reloaded = freshMgr.loadSettings();
+      expect(reloaded.theme).toBe('light');
+      expect(reloaded.displays.windowedAudience).toBe(true);
+      expect(reloaded.updates.dismissedVersion).toBe('9.9.9');
     });
   });
 });

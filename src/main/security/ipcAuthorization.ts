@@ -98,6 +98,7 @@ export const CHANNEL_ROLE_POLICIES: Record<string, IpcRolePolicy> = {
   'recovery:clear': 'studio',
   'recovery:list': 'studio',
   'recovery:clear-all': 'studio',
+  'recovery:reopen-source': 'studio',
   'app:print': 'studio',
   'app:consume-pending-file': 'studio',
   'app:consume-pending-dicom-folder': 'studio',
@@ -391,10 +392,21 @@ export function assertValidRecoveryEntry(entry: unknown): RecoveryEntry {
     safeSessionJson = raw.sessionJson;
   }
 
+  let safeSourceFileToken: string | undefined;
+  if (typeof raw.sourceFileToken === 'string' && /^sfcap_[0-9a-f]{64}$/.test(raw.sourceFileToken)) {
+    safeSourceFileToken = raw.sourceFileToken;
+  }
+  let safeSourceStudyToken: string | undefined;
+  if (typeof raw.sourceStudyToken === 'string' && /^sfdcm_[0-9a-f]{48}$/.test(raw.sourceStudyToken)) {
+    safeSourceStudyToken = raw.sourceStudyToken;
+  }
+
   return {
     docId,
     title: raw.title.replace(/[\x00-\x1f]/g, '').slice(0, 300),
     ...(safeFilePath ? { filePath: safeFilePath } : {}),
+    ...(safeSourceFileToken ? { sourceFileToken: safeSourceFileToken } : {}),
+    ...(safeSourceStudyToken ? { sourceStudyToken: safeSourceStudyToken } : {}),
     savedAt: raw.savedAt,
     documentJson: raw.documentJson,
     ...(safeSessionJson ? { sessionJson: safeSessionJson } : {}),

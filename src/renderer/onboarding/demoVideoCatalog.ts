@@ -133,13 +133,10 @@ export function isTrustedOnboardingVideoUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
-    if (host === 'github.com') {
-      return parsed.pathname.startsWith('/sasagaber0-afk/MyRebo/releases/download/');
-    }
-    if (host === 'objects.githubusercontent.com' || host === 'release-assets.githubusercontent.com') {
-      return true;
-    }
-    return false;
+    return (
+      host === 'github.com' &&
+      parsed.pathname.startsWith('/sasagaber0-afk/MyRebo/releases/download/onboarding-videos-v1/')
+    );
   } catch {
     return false;
   }

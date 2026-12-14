@@ -49,6 +49,49 @@ export const PRESENTATION_EXTENSIONS = new Set([
 export const WRITABLE_PRESENTATION_EXTENSIONS = new Set(['pptx']);
 export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif']);
 
+export const MAX_IMAGE_FILE_IPC_BYTES = 64 * 1024 * 1024;
+export const MAX_MEDIA_FILE_IPC_BYTES = 120 * 1024 * 1024;
+export const MAX_DICOM_SINGLE_FILE_IPC_BYTES = 128 * 1024 * 1024;
+export const MAX_GENERAL_IPC_FILE_BYTES = 250 * 1024 * 1024;
+
+export function resolveMaxIpcFileBytes(extension: string): number {
+  const ext = extension.trim().toLowerCase().replace(/^\./, '');
+  if (IMAGE_EXTENSIONS.has(ext)) return MAX_IMAGE_FILE_IPC_BYTES;
+  if (MEDIA_EXTENSIONS.has(ext)) return MAX_MEDIA_FILE_IPC_BYTES;
+  if (DICOM_EXTENSIONS.has(ext)) return MAX_DICOM_SINGLE_FILE_IPC_BYTES;
+  return MAX_GENERAL_IPC_FILE_BYTES;
+}
+
+export async function readFileWithinSizeLimit(
+  filePath: string,
+  maxBytes: number,
+  deps?: {
+    statFn?: (targetPath: string) => Promise<{ isFile(): boolean; size: number }>;
+    readFileFn?: (targetPath: string) => Promise<Buffer>;
+  }
+): Promise<Buffer> {
+  const statFn = deps?.statFn ?? ((p) => fs.promises.stat(p));
+  const readFileFn = deps?.readFileFn ?? ((p) => fs.promises.readFile(p));
+  const stat = await statFn(filePath);
+  if (!stat.isFile()) {
+    throw new FileCapabilityError('INVALID_PATH', `Target "${path.basename(filePath)}" is not a regular file.`);
+  }
+  if (!Number.isFinite(stat.size) || stat.size < 0 || stat.size > maxBytes) {
+    throw new FileCapabilityError(
+      'PERMISSION_DENIED',
+      `File "${path.basename(filePath)}" (${stat.size} bytes) exceeds maximum allowed size (${maxBytes} bytes).`
+    );
+  }
+  const buf = await readFileFn(filePath);
+  if (buf.byteLength > maxBytes) {
+    throw new FileCapabilityError(
+      'PERMISSION_DENIED',
+      `File "${path.basename(filePath)}" (${buf.byteLength} bytes) exceeds maximum allowed size (${maxBytes} bytes).`
+    );
+  }
+  return buf;
+}
+
 const TOKEN_RE = /^sfcap_[0-9a-f]{64}$/;
 const RECENT_ID_RE = /^sfrec_[0-9a-f]{32}$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f]/;

@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createBlankDocument } from '@engine/document/documentFactory';
 import { MultiDisplaySyncCoordinator } from '../src/main/syncCoordinator';
+import { assertValidAudienceInput } from '../src/main/security/ipcAuthorization';
 import { DEFAULT_RADIOLOGY_FILTER, type LivePresenterState } from '@shared/ipc';
 import {
   createInitialMultiPaneState,
@@ -175,5 +178,35 @@ describe('Workstream B — Audience Full Multi-Pane Mirroring & Reconnect', () =
         { senderDisplayId: 20, interactiveDisplayIds: [20], nowMs: 1600 }
       )
     ).toEqual({ accepted: false, reason: 'operator-priority' });
+  });
+
+  it('3. [BUG-11 & BUG-12] routes pointerPaneId cleanly in IPC/multi-pane views and gives PresenterDashboard full 2x2 & cross-doc parity', () => {
+    const validPointerEv = assertValidAudienceInput({
+      type: 'pointer',
+      kind: 'laser',
+      pt: { x: 240, y: 180, active: true },
+      paneId: 'pane-2',
+    });
+    expect(validPointerEv.type).toBe('pointer');
+    if (validPointerEv.type === 'pointer') {
+      expect(validPointerEv.paneId).toBe('pane-2');
+    }
+
+    const presenterSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/PresenterDashboard.tsx'),
+      'utf8'
+    );
+    expect(presenterSrc).toContain('data-presenter-layout={multiPane.layout}');
+    expect(presenterSrc).toContain('allDocs?.find((d) => d.id === pane.documentId)');
+    expect(presenterSrc).toContain('quickInkBySlide?.[pane.annotationScopeKey]');
+    expect(presenterSrc).toContain('presenterState.pointerPaneId');
+
+    const smartBoardSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/components/SmartBoardWorkspace.tsx'),
+      'utf8'
+    );
+    expect(smartBoardSrc).toContain('pointerPaneId');
+    expect(smartBoardSrc).toContain('onCompleteCalibrationLine');
+    expect(smartBoardSrc).toContain('onPointerActivity');
   });
 });

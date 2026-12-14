@@ -45,6 +45,7 @@ import {
 } from '@shared/smartBoardTouch';
 import type { ResolvedShortcutMap } from '@shared/shortcuts';
 import { AnnotationStore, type AnnotationToolSettings } from '@engine/annotations/annotationEngine';
+import { resolveSlideMmPerPt } from '@shared/clinicalTools';
 import type { SlideRenderer } from '@engine/renderer/slideRenderer';
 import type { ToolboxPlacementState } from '@engine/ui/toolboxLayout';
 import type { ViewportState } from '@engine/zoom/zoomEngine';
@@ -145,6 +146,19 @@ export interface SmartBoardWorkspaceProps {
   ) => void;
   quickInkBySlide?: Record<string, QuickInkStroke[]>;
   onAddQuickOverlayStrokeForScope?: (scopeKey: string, stroke: QuickInkStroke) => void;
+  calibrationsBySlide?: Record<string, number>;
+  pointerPaneId?: string | null;
+  laserPoint?: { x: number; y: number; active: boolean } | null;
+  spotlightPoint?: { x: number; y: number; radius: number; dimOpacity?: number; active: boolean } | null;
+  magnifierPoint?: { x: number; y: number; scale: number; radius: number; active: boolean } | null;
+  onPointerActivity?: (
+    kind: 'laser' | 'spotlight' | 'magnifier',
+    pt: { x: number; y: number; active: boolean } | null,
+    paneId?: string
+  ) => void;
+  calibratingRuler?: boolean;
+  onCompleteCalibrationLine?: (distPt: number) => void;
+  onAdjustPointerSize?: (delta: number) => void;
 }
 
 const SmartBoardClock: React.FC = React.memo(() => {
@@ -260,6 +274,15 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
   onPaneRadiologyChange,
   quickInkBySlide,
   onAddQuickOverlayStrokeForScope,
+  calibrationsBySlide,
+  pointerPaneId,
+  laserPoint,
+  spotlightPoint,
+  magnifierPoint,
+  onPointerActivity,
+  calibratingRuler,
+  onCompleteCalibrationLine,
+  onAdjustPointerSize,
 }) => {
   const [slidesDrawerOpen, setSlidesDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
@@ -762,7 +785,10 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                         }
                         annotations={annotationsBySlide[pane.annotationScopeKey] ?? []}
                         annotationStore={annotationStore}
-                        annotationSettings={annotationSettings}
+                        annotationSettings={{
+                          ...annotationSettings,
+                          mmPerPt: resolveSlideMmPerPt(paneDoc, paneSlide, calibrationsBySlide),
+                        }}
                         onAnnotationsChanged={onAnnotationsChanged}
                         radiologyFilter={effRad}
                         onRadiologyFilterChange={(f) =>
@@ -773,6 +799,17 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                           onPaneRadiologyChange ? onPaneRadiologyChange(pane.paneId, { dicomWindowLevel: wl }) : onDicomWindowLevelChange?.(wl)
                         }
                         dicomPrivacyMask={effMask}
+                        laserPoint={(pointerPaneId ?? list[0]?.paneId ?? 'pane-1') === pane.paneId ? laserPoint : undefined}
+                        spotlightPoint={(pointerPaneId ?? list[0]?.paneId ?? 'pane-1') === pane.paneId ? spotlightPoint : undefined}
+                        magnifierPoint={(pointerPaneId ?? list[0]?.paneId ?? 'pane-1') === pane.paneId ? magnifierPoint : undefined}
+                        onPointerActivity={
+                          onPointerActivity
+                            ? (kind, pt) => onPointerActivity(kind, pt, pane.paneId)
+                            : undefined
+                        }
+                        onAdjustPointerSize={onAdjustPointerSize}
+                        calibratingRuler={Boolean(calibratingRuler && isActive)}
+                        onCompleteCalibrationLine={onCompleteCalibrationLine}
                         smartBoardSettings={smartBoardSettings}
                         gestureSettings={gestureSettings}
                         onGestureAction={onGestureAction}
@@ -822,13 +859,27 @@ export const SmartBoardWorkspace: React.FC<SmartBoardWorkspaceProps> = ({
                   onLiveViewportChange={onLiveViewportChange}
                   annotations={annotationsBySlide[activeSlideId] ?? []}
                   annotationStore={annotationStore}
-                  annotationSettings={annotationSettings}
+                  annotationSettings={{
+                    ...annotationSettings,
+                    mmPerPt: resolveSlideMmPerPt(doc, curSlide, calibrationsBySlide),
+                  }}
                   onAnnotationsChanged={onAnnotationsChanged}
                   radiologyFilter={radiologyFilter}
                   onRadiologyFilterChange={onRadiologyFilterChange}
                   dicomWindowLevel={dicomWindowLevel}
                   onDicomWindowLevelChange={onDicomWindowLevelChange}
                   dicomPrivacyMask={dicomPrivacyMask}
+                  laserPoint={laserPoint}
+                  spotlightPoint={spotlightPoint}
+                  magnifierPoint={magnifierPoint}
+                  onPointerActivity={
+                    onPointerActivity
+                      ? (kind, pt) => onPointerActivity(kind, pt, activePane?.paneId ?? 'pane-1')
+                      : undefined
+                  }
+                  onAdjustPointerSize={onAdjustPointerSize}
+                  calibratingRuler={calibratingRuler}
+                  onCompleteCalibrationLine={onCompleteCalibrationLine}
                   smartBoardSettings={smartBoardSettings}
                   gestureSettings={gestureSettings}
                   onGestureAction={onGestureAction}

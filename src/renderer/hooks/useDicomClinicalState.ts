@@ -2,12 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import {
   createDefaultTeachingCase,
+  resolveSlideMmPerPt,
   type TeachingCaseData,
 } from '@shared/clinicalTools';
-import {
-  getEffectivePixelSpacing,
-  type DicomWindowLevel,
-} from '@shared/dicomModel';
+import type { DicomWindowLevel } from '@shared/dicomModel';
 import type { SlideFlowDocument, SlideModel } from '@shared/documentModel';
 import type { AnnotationToolSettings } from '@engine/annotations/annotationEngine';
 import { scrubDicomMetadataBytes } from '@engine/dicom/dicomParser';
@@ -104,31 +102,22 @@ export function useDicomClinicalState({
   }, [activeDoc.id, activeDoc.sourceFormat, activeDoc.slides]);
 
   useEffect(() => {
-    const savedPerSlide = calibrationsBySlide[activeSlide.id];
-    if (savedPerSlide && savedPerSlide > 0) {
-      setAnnotationSettings((prev) =>
-        prev.mmPerPt === savedPerSlide ? prev : { ...prev, mmPerPt: savedPerSlide }
-      );
-      return;
-    }
-    const sp = getEffectivePixelSpacing(activeSlide.dicomMeta);
-    if (activeDoc.sourceFormat === 'dicom' && sp && activeSlide.dicomMeta) {
-      const nextMmPerPt = (sp[1] * activeSlide.dicomMeta.columns) / Math.max(1, activeDoc.slideWidth);
+    const nextMmPerPt = resolveSlideMmPerPt(activeDoc, activeSlide, calibrationsBySlide);
+    if (
+      activeDoc.sourceFormat === 'dicom' &&
+      nextMmPerPt !== null &&
+      calibrationsBySlide[activeSlide.id] === undefined
+    ) {
       setCalibrationsBySlide((prev) =>
         prev[activeSlide.id] === nextMmPerPt ? prev : { ...prev, [activeSlide.id]: nextMmPerPt }
       );
-      setAnnotationSettings((prev) =>
-        prev.mmPerPt === nextMmPerPt ? prev : { ...prev, mmPerPt: nextMmPerPt }
-      );
-    } else {
-      setAnnotationSettings((prev) => (prev.mmPerPt === null ? prev : { ...prev, mmPerPt: null }));
     }
+    setAnnotationSettings((prev) =>
+      prev.mmPerPt === nextMmPerPt ? prev : { ...prev, mmPerPt: nextMmPerPt }
+    );
   }, [
-    activeDoc.id,
-    activeDoc.sourceFormat,
-    activeDoc.slideWidth,
-    activeSlide.id,
-    activeSlide.dicomMeta,
+    activeDoc,
+    activeSlide,
     calibrationsBySlide,
     setAnnotationSettings,
   ]);

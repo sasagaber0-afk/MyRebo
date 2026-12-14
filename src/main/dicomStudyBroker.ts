@@ -364,6 +364,14 @@ export class DicomStudyBroker {
     return { ok: true, record };
   }
 
+  public getDiskStudyRoot(studyToken: string, ownerWindowId: number): string | null {
+    const rec = this.studies.get(studyToken);
+    if (!rec || rec.kind !== 'disk-backed' || rec.ownerWindowId !== ownerWindowId) {
+      return null;
+    }
+    return rec.realRoot;
+  }
+
   private validateDiskEntryOnRead(
     record: DiskBackedStudyRecord,
     canonicalPath: string,

@@ -15,6 +15,7 @@ import type {
   LivePresenterState,
   NormalizedAudienceViewport,
 } from '@shared/ipc';
+import { resolveSlideMmPerPt } from '@shared/clinicalTools';
 import { AudienceDicomSyncController } from '@engine/dicom/audienceDicomSync';
 import { applyAnnotationDeltaToMap } from '@shared/ipc';
 import { resolveAdaptiveResourcePolicy, type AdaptiveResourcePolicy } from '@shared/resourcePolicy';
@@ -132,6 +133,9 @@ export const AudienceView: React.FC = () => {
   );
   const [localMirrorTick, setLocalMirrorTick] = useState(0);
   const [dicomSyncStatus, setDicomSyncStatus] = useState<DicomAudienceSyncStatus | null>(null);
+  const [secondaryDicomSyncStatuses, setSecondaryDicomSyncStatuses] = useState<
+    Record<string, DicomAudienceSyncStatus>
+  >({});
   const [frozenSnapshot, setFrozenSnapshot] = useState<{
     doc: SlideFlowDocument | null;
     additionalDocs: Record<string, SlideFlowDocument>;
@@ -490,6 +494,12 @@ export const AudienceView: React.FC = () => {
         if (!neededDicomDocIds.has(secDocId)) {
           ctrl.dispose();
           secondaryDicomControllersRef.current.delete(secDocId);
+          setSecondaryDicomSyncStatuses((prev) => {
+            if (!(secDocId in prev)) return prev;
+            const next = { ...prev };
+            delete next[secDocId];
+            return next;
+          });
           if (secDocId !== effectiveDoc?.id && secDocId !== frozenDocId) {
             dicomRuntimeStore.releaseDocument(secDocId);
           }
@@ -523,7 +533,12 @@ export const AudienceView: React.FC = () => {
                   }
                   return window.slideflow.verifyDicomStudyManifest(req);
                 },
-                onStatusChanged: () => {},
+                onStatusChanged: (nextStatus) => {
+                  setSecondaryDicomSyncStatuses((prev) => ({
+                    ...prev,
+                    [desc.docId]: nextStatus,
+                  }));
+                },
               },
               dicomRuntimeStore
             );
@@ -1149,7 +1164,17 @@ export const AudienceView: React.FC = () => {
                 }
                 annotations={paneAnns}
                 annotationStore={caps.canInteract ? mirrorStore : undefined}
-                annotationSettings={caps.canInteract ? annSettings : undefined}
+                annotationSettings={
+                  caps.canInteract
+                    ? {
+                        ...annSettings,
+                        mmPerPt:
+                          paneDoc.sourceFormat === 'dicom'
+                            ? resolveSlideMmPerPt(paneDoc, paneSlide)
+                            : annSettings.mmPerPt,
+                      }
+                    : undefined
+                }
                 onAnnotationsChanged={
                   caps.canInteract
                     ? () => {
@@ -1196,12 +1221,30 @@ export const AudienceView: React.FC = () => {
                 dicomPrivacyMask={effMask}
                 hideAnnotations={effPState.annotationsVisible === false}
                 whiteboard={isPrimarySlot ? effPState.whiteboard ?? null : null}
-                laserPoint={isPrimarySlot && effPState.showPointer ? effPState.laserPoint : null}
-                spotlightPoint={isPrimarySlot && effPState.showPointer ? effPState.spotlightPoint : null}
-                magnifierPoint={isPrimarySlot && effPState.showPointer ? effPState.magnifierPoint : null}
+                laserPoint={
+                  effPState.showPointer && (effPState.pointerPaneId ?? renderedPanes[0]?.paneId) === pane.paneId
+                    ? effPState.laserPoint
+                    : null
+                }
+                spotlightPoint={
+                  effPState.showPointer && (effPState.pointerPaneId ?? renderedPanes[0]?.paneId) === pane.paneId
+                    ? effPState.spotlightPoint
+                    : null
+                }
+                magnifierPoint={
+                  effPState.showPointer && (effPState.pointerPaneId ?? renderedPanes[0]?.paneId) === pane.paneId
+                    ? effPState.magnifierPoint
+                    : null
+                }
                 onPointerActivity={
                   caps.canInteract
-                    ? (kind, pt) => window.slideflow?.sendAudienceInput({ type: 'pointer', kind, pt })
+                    ? (kind, pt) =>
+                        window.slideflow?.sendAudienceInput({
+                          type: 'pointer',
+                          kind,
+                          pt,
+                          paneId: pane.paneId,
+                        })
                     : undefined
                 }
                 onTogglePin={
@@ -1246,16 +1289,31 @@ export const AudienceView: React.FC = () => {
       {panelPosition === 'right' && slidePanelElement}
       {panelPosition === 'bottom' && slidePanelElement}
 
-      {effDoc.sourceFormat === 'dicom' &&
-        dicomSyncStatus &&
-        dicomSyncStatus.docId === effDoc.id &&
-        (dicomSyncStatus.phase === 'incomplete' ||
-          dicomSyncStatus.phase === 'error' ||
-          (dicomSyncStatus.phase === 'syncing' && !dicomSyncStatus.activeSliceReady)) && (
+      {(() => {
+        const primaryBanner =
+          effDoc.sourceFormat === 'dicom' &&
+          dicomSyncStatus &&
+          dicomSyncStatus.docId === effDoc.id &&
+          (dicomSyncStatus.phase === 'incomplete' ||
+            dicomSyncStatus.phase === 'error' ||
+            (dicomSyncStatus.phase === 'syncing' && !dicomSyncStatus.activeSliceReady))
+            ? dicomSyncStatus
+            : null;
+        const secondaryBanner = !primaryBanner
+          ? Object.values(secondaryDicomSyncStatuses).find(
+              (st) =>
+                renderedPanes.some((p) => p.documentId === st.docId) &&
+                (st.phase === 'incomplete' || st.phase === 'error' || (st.phase === 'syncing' && !st.activeSliceReady))
+            ) ?? null
+          : null;
+        const bannerStatus = primaryBanner ?? secondaryBanner;
+        if (!bannerStatus) return null;
+        return (
           <div
             role="status"
             data-testid="audience-dicom-sync-status"
-            data-sync-phase={dicomSyncStatus.phase}
+            data-sync-phase={bannerStatus.phase}
+            data-sync-doc-id={bannerStatus.docId}
             style={{
               position: 'fixed',
               top: 14,
@@ -1265,11 +1323,11 @@ export const AudienceView: React.FC = () => {
               padding: '8px 14px',
               borderRadius: 8,
               background:
-                dicomSyncStatus.phase === 'syncing'
+                bannerStatus.phase === 'syncing'
                   ? 'rgba(15, 23, 42, 0.88)'
                   : 'rgba(127, 29, 29, 0.94)',
               border:
-                dicomSyncStatus.phase === 'syncing'
+                bannerStatus.phase === 'syncing'
                   ? '1px solid rgba(56, 189, 248, 0.5)'
                   : '1px solid rgba(248, 113, 113, 0.75)',
               color: '#F8FAFC',
@@ -1280,12 +1338,13 @@ export const AudienceView: React.FC = () => {
               pointerEvents: 'none',
             }}
           >
-            {dicomSyncStatus.phase === 'syncing'
-              ? `Syncing DICOM slice (${dicomSyncStatus.verifiedFileCount}/${dicomSyncStatus.expectedFileCount} verified)…`
-              : dicomSyncStatus.errorMessage ||
-                `DICOM Sync ${dicomSyncStatus.phase.toUpperCase()}: ${dicomSyncStatus.missingFiles.length} missing slice(s).`}
+            {bannerStatus.phase === 'syncing'
+              ? `Syncing DICOM slice (${bannerStatus.verifiedFileCount}/${bannerStatus.expectedFileCount} verified)…`
+              : bannerStatus.errorMessage ||
+                `DICOM Sync ${bannerStatus.phase.toUpperCase()}: ${bannerStatus.missingFiles.length} missing slice(s).`}
           </div>
-        )}
+        );
+      })()}
 
       {/* Ergonomic Lower-Reach Interactive Board Pill ONLY on interactive displays */}
       {caps.canInteract && (
